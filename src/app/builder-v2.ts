@@ -1032,12 +1032,16 @@ export class BuilderV2 {
     return this.repo;
   }
 
-  private async write(puts: Array<{ path: string; base64: string }>, signal?: AbortSignal) {
+  private async write(puts: Array<{ path: string; base64: string }>, signal?: AbortSignal, deletes?: string[]) {
     const { repoId, branch } = await this.ensureRepo(signal);
     const result = await this.call<{ commit: string }>("/repos/" + encodeURIComponent(repoId) + "/write", {
-      ref: branch, puts, message: "Builder attachment",
+      ref: branch, puts, deletes, message: "Builder attachment",
     }, signal);
     return result.commit;
+  }
+
+  async putFiles(puts: Array<{ path: string; data: Uint8Array }>, deletes: string[]) {
+    return this.write(puts.map(({ path, data }) => ({ path, base64: Buffer.from(data).toString("base64") })), undefined, deletes);
   }
 
   async upload(folder: string, name: string, data: Uint8Array, contentType: string, signal?: AbortSignal): Promise<V2File> {

@@ -1619,9 +1619,9 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
   row stays 90 days). Each limit logs `limitHit`; each signed-in caller's refusal is a log line with its reason and,
   for the check, the moderation id and score.
 - **Posting.** A `pic_…` id where an image URL goes in `send`, `edit`, `reply` or `dm` is attached when it is this bot's
-  and the message goes to the picture's own server (a DM: the event's server), read after the send's rate checks, at
-  most 10 an event. Another server's, a removed or an unknown one is left out; the message still goes and the activity
-  says why.
+  and the message goes to the picture's own server (a DM: to a member of it, through it), read after the send's rate
+  checks, at most 10 an event. Another server's, a removed or an unknown one is left out; the message still goes and the
+  activity says why.
 - **Off until ready.** With no bucket, the route answers 503 `pictures_off` and the field says "Picture upload isn't on
   yet." A Form holding it still saves its other fields.
 - **Takedown.** `scripts/ops.ts pictures <bot|server|user>` lists rows; `scripts/ops.ts picture remove <id> [reason]`

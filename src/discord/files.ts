@@ -34,7 +34,7 @@ const ALLOWED = new Set(Object.values(FILE_TYPES));
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.([A-Za-z0-9]+)$/;
 
 /** Check a message's files: their count, names (unique), types and sizes. Returns them with their content types. */
-export function checkFiles(value: unknown): Array<Required<OutgoingFile>> {
+export function checkFiles(value: unknown): Array<Required<Omit<OutgoingFile, "guild">>> {
   if (!Array.isArray(value)) throw new ValidationError("files must be an array");
   if (value.length > FILE_LIMITS.files) throw new ValidationError(`files has ${value.length} items; the limit is ${FILE_LIMITS.files}`);
   const names = new Set<string>();

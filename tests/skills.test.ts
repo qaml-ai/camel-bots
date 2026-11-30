@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
-import { Builder, definitionKey, userAgentKey } from "../src/api/builder.ts";
+import { Builder, camelBuilderSkills, definitionKey, userAgentKey, withMadeWithSwitch } from "../src/api/builder.ts";
 import { managerDefinitionKey, managerKey, managerV2Instructions } from "../src/api/bot-managers.ts";
 import { BotWorkers, healKey, workerDefinitionKey, workerV2Instructions } from "../src/api/bot-workers.ts";
 import { TOPICS } from "../src/api/guides.ts";
@@ -15,9 +15,11 @@ import {
   coveredGuideTopics,
   encodeSkillSlug,
   parseSdkDeclarations,
+  skillCatalogHash,
   skillContentHash,
   syncCamelRunSkills,
   type CamelRunSkillSummary,
+  type SkillSyncCacheEntry,
 } from "../src/api/skills.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_RUNTIME, BUILDER_V2_TOOLS_PATH, MANAGER_V2_COMPACT_ON_IDLE, MANAGER_V2_COMPACT_THRESHOLD_TOKENS, V2_COMPACT_ON_IDLE, V2_COMPACT_THRESHOLD_TOKENS } from "../src/app/builder-v2.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
@@ -133,7 +135,28 @@ test("camelRunSkillsEnabled parses CAMELRUN_SKILLS cleanly", () => {
   assert.equal(encodeSkillSlug("camel-bots/sql-storage"), "camel-bots/sql-storage");
 });
 
-test("syncCamelRunSkills is idempotent, updates only changed skills, prunes stale skills, and supports non-fatal mode", async () => {
+test("skillCatalogHash is stable for the same catalog and changes with a skill's markdown", () => {
+  const catalog = buildCamelBotSkills();
+  const hash = skillCatalogHash(catalog);
+  assert.equal(hash, skillCatalogHash(CAMEL_BOT_SKILLS));
+  const changed = catalog.map((skill, index) => index === 0 ? { ...skill, markdown: `${skill.markdown}\nUpdated.\n` } : skill);
+  assert.notEqual(hash, skillCatalogHash(changed));
+});
+
+test("camelBuilderSkills memoizes the paid catalog with the builder's made-with switch", () => {
+  const catalog = camelBuilderSkills({ templates: true, paid: true });
+  assert.strictEqual(catalog, camelBuilderSkills({ templates: true, paid: true }));
+  const expected = buildCamelBotSkills({ templates: true, transformBuilderChat: text => withMadeWithSwitch(text, true, "builder") });
+  const builderChat = catalog.find(skill => skill.slug === "camel-bots/builder-chat");
+  assert.ok(builderChat);
+  assert.equal(builderChat.markdown, expected.find(skill => skill.slug === builderChat.slug)?.markdown);
+  // Paid credits change builder-chat's words (the made-with switch), so the two settings sync different catalogs.
+  const unpaid = camelBuilderSkills({ templates: true, paid: false }).find(skill => skill.slug === builderChat.slug);
+  assert.notEqual(builderChat.markdown, unpaid?.markdown);
+  assert.notEqual(skillCatalogHash(catalog), skillCatalogHash(camelBuilderSkills({ templates: true, paid: false })));
+});
+
+test("syncCamelRunSkills is idempotent, updates only changed skills, prunes stale skills, and supports non-fatal mode", async (t) => {
   const remote = new Map<string, { slug: string; name?: string; description?: string; tags?: string[]; markdown: string; files?: Record<string, string>; version: number; contentHash: string }>();
   // Pre-seed a stale camel-bots skill and an unrelated skill outside the prefix.
   remote.set("camel-bots/legacy-obsolete", {
@@ -215,12 +238,13 @@ test("syncCamelRunSkills is idempotent, updates only changed skills, prunes stal
     assert.fail(`Unexpected request: ${method} ${url.pathname}${url.search}`);
   };
 
-  const client = new CamelRun({
+  const newClient = () => new CamelRun({
     url: "https://run.example",
     apiKey: "unused",
     v2: { url: "https://run.example/v2", apiKey: "cr_test_key" },
     fetch: fakeFetch,
   });
+  const client = newClient();
 
   // 1st sync: uploads all skills and prunes camel-bots/legacy-obsolete (keeps other-team/keep-me).
   const first = await syncCamelRunSkills(client, { prefix: CAMEL_BOTS_SKILL_PREFIX, log: false });
@@ -233,12 +257,7 @@ test("syncCamelRunSkills is idempotent, updates only changed skills, prunes stal
 
   // 2nd sync (even with a brand new CamelRun client instance): 0 PUTs and 0 DELETEs!
   requests.length = 0;
-  const freshClient = new CamelRun({
-    url: "https://run.example",
-    apiKey: "unused",
-    v2: { url: "https://run.example/v2", apiKey: "cr_test_key" },
-    fetch: fakeFetch,
-  });
+  const freshClient = newClient();
   const second = await syncCamelRunSkills(freshClient, { prefix: CAMEL_BOTS_SKILL_PREFIX, log: false });
   assert.equal(second.ok, true);
   assert.equal(second.upserted.length, 0);
@@ -267,6 +286,22 @@ test("syncCamelRunSkills is idempotent, updates only changed skills, prunes stal
   assert.equal(opaqueRepeat.upserted.length, 0);
   assert.equal(opaqueRepeat.unchanged.length, CAMEL_BOT_SKILLS.length);
   assert.equal(requests.filter(r => r.method === "PUT").length, 0);
+
+  await t.test("an explicit cache remembers opaque hashes across different clients", async () => {
+    const cache = new Map<string, SkillSyncCacheEntry>();
+    const slugs = CAMEL_BOT_SKILLS.map(skill => skill.slug);
+    const first = await syncCamelRunSkills(newClient(), { cache, log: false });
+    assert.deepEqual(first.upserted, slugs);
+
+    requests.length = 0;
+    const second = await syncCamelRunSkills(newClient(), { cache, log: false });
+    assert.deepEqual(second.upserted, []);
+    assert.deepEqual(second.unchanged, slugs);
+    assert.deepEqual(requests, [{ method: "GET", path: "/v2/skills?prefix=camel-bots%2F" }]);
+
+    const withEmptyCache = await syncCamelRunSkills(newClient(), { cache: new Map(), log: false });
+    assert.deepEqual(withEmptyCache.upserted, slugs);
+  });
 
   // Non-fatal mode when CamelRun is unreachable: never throws!
   failAll = true;

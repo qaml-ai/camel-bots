@@ -36,6 +36,7 @@ import { activityChecklist, appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import { LIVE_REF, MAIN_REF, reach, versionRef, type CamelFsDiffResponse, type Draft, type Drafts } from "./drafts.ts";
 import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
+import type { BotImageAssets } from "./image-assets.ts";
 import { assertBotNotBanned } from "../app/bans.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
@@ -255,6 +256,8 @@ export interface BotsDeps {
   runs?: PreviewRuns;
   /** Their files: attachments sent to the bot, and the files it attached. */
   previewFiles?: PreviewFiles;
+  /** Delete the bot's saved card pictures from object storage with the bot. */
+  imageAssets?: Pick<BotImageAssets, "removeAll">;
   /** Bots' source: their camelRun projects (src/api/drafts.ts), which the saved code and each version are snapshots of. */
   drafts: Drafts;
   /** Per-server profiles on the shared app (the node's worker applies them); made here when not given. */
@@ -1615,6 +1618,8 @@ export class Bots {
     await this.deps.db.query("delete from bot_secrets where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_releases where bot = $1", [bot]);
     await this.deps.db.query("delete from bot_versions where bot = $1", [bot]);
+    await this.deps.imageAssets?.removeAll(bot);
+    await this.deps.db.query("delete from bot_image_assets where bot_id = $1", [bot]);
     await this.deps.db.query("delete from app_bots where bot = $1", [bot]);
     await deleteBotVersionBlobs(this.deps.versions?.objects ?? getVersionBlobStore(this.deps.db), bot);
   }
@@ -2937,6 +2942,13 @@ export class Bots {
     if (!file) return null;
     const { rowCount } = await this.deps.db.query("select 1 from app_bots where bot = $1 and owner = $2", [file.bot, owner]);
     return rowCount ? file : null;
+  }
+
+  /** A file from the bot whose preview the caller may run. */
+  async previewFileOfBot(bot: string, ref: string) {
+    const id = /(pf_[0-9a-f]{32})(?:[?#].*)?$/.exec(ref)?.[1];
+    const file = id ? await this.deps.previewFiles?.read(id) : null;
+    return file?.bot === bot ? file : null;
   }
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */

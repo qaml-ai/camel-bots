@@ -65,7 +65,7 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
 - A moderation bot starts from the `moderation` template (`use_template`), and changes its rules to fit.
 - Thresholds (delete above 0.9, flag 0.5 to 0.9): tune from preview logs (`camel: ctx.decide …`). For `{ items }` backlogs, check `result.error` before `result.answers`.
 - Allowance: $0.25/bot/UTC day first, then bot AI budget (previews use builder budget). Exhaustion sets `error.limit === "day"` (agents: `error.code === "budget"`, `error.limit: "day" | "turn"`, or `stopped === "budget"` + `stoppedBy`).
-- Cards/banners/charts: `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` or `encodePng({ width, height, rgba, name? })` (free PNGs, no JS encoders; inline `data:image/png;base64,...`, no external URLs/DOCTYPE; max 256 KiB, 2048px, 16/event).
+- Cards/banners/charts: `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` or `encodePng({ width, height, rgba, name? })` (free PNGs, no JS encoders; `<image href>` takes `data:` PNG/JPEG, `asset:`, `pic_` ids and avatars, no other URLs/DOCTYPE; max 256 KiB, 2048px, 16/event).
 
 ## Limits
 <!-- index: limits: before saying it can't: camel-bots and Discord limits, API keys -->

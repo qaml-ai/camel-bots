@@ -69,6 +69,22 @@ test("outbound: https only, no credentials, no private, loopback, link-local or 
   await assert.rejects(outbound.fetch("bot", "https://example.com/", { method: "CONNECT" }), /fetch takes/);
 });
 
+test("avatar downloads share the outbound request window across isolates", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const policy = { perMinute: 2, perMinuteBytes: 1, fetch: async () => new Response("x") };
+  const a = new Outbound(policy), b = new Outbound(policy);
+  const url = "https://93.184.216.34/";
+  await a.fetch("cards", url);
+  assert.equal(a.takeRequest("cards"), true); // Even with the byte allowance spent.
+  assert.equal(a.takeRequest("cards"), false);
+  b.merge(a.windows("cards"));
+  await assert.rejects(b.fetch("cards", url), /2 requests a minute per bot/);
+  assert.equal(b.takeRequest("other"), true);
+  now += 60_000;
+  assert.equal((await b.fetch("cards", url)).status, 200);
+});
+
 test("outbound: connects to the address it checked, caps time, size and rate, and follows no redirects", async () => {
   const server = await serve((req, res) => {
     if (req.url === "/big") return res.end("x".repeat(2 * 1024 * 1024));

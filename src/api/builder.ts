@@ -11,6 +11,8 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, DiscordApiError, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference, searchSdkReference } from "./sdk-reference.ts";
+import { IMAGE_ASSET_LIMITS, IMAGE_ASSET_NAME, type BotImageAssets } from "./image-assets.ts";
+import { logPictureRefusal } from "./page-pictures.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
 import { APPROVED_TOOLS, editorApprovalReason, otherServerReason, unknownBotReason } from "../shared/card-answers.ts";
@@ -34,7 +36,7 @@ import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/h
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, leanBuilderV2Core, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
-import { BUILDER_SKILL_SLUGS } from "./skills.ts";
+import { BUILDER_SKILL_SLUGS, buildCamelBotSkills, type SkillPackage } from "./skills.ts";
 import { offeredCatalog, templateModule } from "../templates/assemble.ts";
 import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
@@ -60,6 +62,7 @@ import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, MADE_WITH_PLAN_BOTS } from "../app/credit-skus.ts";
 import type { Outbound } from "../app/outbound.ts";
 import type { PreviewAction } from "../app/preview.ts";
+import { imageInfo } from "../runtime/image-info.ts";
 import { attachedBlock, type AttachedFile } from "../shared/attached.ts";
 import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
@@ -109,6 +112,28 @@ export const MADE_WITH_SWITCH = `(its owner can take it off a bot: call set_made
 export const MADE_WITH_WORKER_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
 /** A prompt's or guide's text: only the person's builder can offer the approved tool. */
 export const withMadeWithSwitch = (text: string, on: boolean, audience: "builder" | "worker") => on ? text.replaceAll(MADE_WITH_FIXED, `"${MADE_WITH_LINE}" ${audience === "builder" ? MADE_WITH_SWITCH : MADE_WITH_WORKER_SWITCH}`) : text;
+
+const builderSkillCatalogs = new Map<string, readonly SkillPackage[]>();
+
+/**
+ * The skills camel-builder reads (src/api/skills.ts), as this node's settings make them: BUILDER_TEMPLATES' lines, and
+ * the made-with switch's words when paid credits are on (CREDIT_SKUS). src/app/node.ts (at boot) and the Worker's cron
+ * both sync this one, so they write the same catalog. Built once per settings.
+ */
+export function camelBuilderSkills(options: { templates: boolean; paid: boolean }): readonly SkillPackage[] {
+  const { templates, paid } = options;
+  const key = `${templates}:${paid}`;
+  let catalog = builderSkillCatalogs.get(key);
+  if (!catalog) {
+    catalog = Object.freeze(buildCamelBotSkills({
+      templates,
+      ...(paid ? { transformBuilderChat: text => withMadeWithSwitch(text, true, "builder") } : {}),
+    }));
+    builderSkillCatalogs.set(key, catalog);
+  }
+  return catalog;
+}
+
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
@@ -133,6 +158,8 @@ export interface BuilderConfig {
   creditLedger?: Pick<import("../app/credit-ledger.ts").CreditLedger, "today">;
   db: Db;
   bots: Bots;
+  /** The saved pictures a bot's cards can draw. */
+  imageAssets?: BotImageAssets;
   auth: Auth;
   camelRun: { url: string; apiKey: string; fetch?: typeof globalThis.fetch };
   v2Tenant?: BuilderV2Tenant;
@@ -1609,6 +1636,70 @@ export class Builder {
     }));
   }
 
+  private async previewPictures(actor: Actor, bot: string, actions: readonly PreviewAction[]) {
+    if (actor.heal) return {};
+    // The manager's workspace is the bot's code.
+    const manager = actor.bot !== undefined;
+    try {
+      // Each bot's previews keep fixed paths, so the next preview replaces them instead of piling up.
+      const folder = `previews/${bot.replace(/[^\w-]/g, "_")}`;
+      const stale = new Set([1, 2, 3, 4].flatMap(n => [`${folder}/${n}.png`, `${folder}/${n}.jpg`]));
+      const puts: Array<{ path: string; data: Uint8Array }> = [];
+      const pictures: Array<{ name: string; width?: number; height?: number; path?: string; shows?: string; tooLarge?: string }> = [];
+      const tooLarge = (name: string, size: number) => ({ name,
+        tooLarge: `${(size / (1024 * 1024)).toFixed(1)} MB: over the 5 MB a preview picture can be for you to look at. Draw the card smaller (fewer pixels) to check it.` });
+      let describe: boolean | undefined, described = false;
+      const seen = new Set<string>();
+      for (const meta of actions.flatMap(action => "message" in action ? action.message.files ?? [] : [])) {
+        if (pictures.length === (manager ? 1 : 4)) break;
+        if (meta.contentType !== "image/png" && meta.contentType !== "image/jpeg") continue;
+        if (meta.url && seen.has(meta.url)) continue;
+        if (meta.url) seen.add(meta.url);
+        if (meta.size > PICTURE_LIMITS.bytes) {
+          pictures.push(tooLarge(meta.name, meta.size));
+          continue;
+        }
+        if (!meta.url) continue;
+        const file = await this.config.bots.previewFileOfBot(bot, meta.url);
+        if (!file) throw new Error("The preview file is gone");
+        const { name, contentType, data } = file;
+        if (data.byteLength > PICTURE_LIMITS.bytes) {
+          pictures.push(tooLarge(name, data.byteLength));
+          continue;
+        }
+        const info = imageInfo(data);
+        if (!info) throw new Error(`Couldn't read the dimensions of ${name}`);
+        // A file named as a PNG or JPEG that is something else isn't a card.
+        if (info.format !== "png" && info.format !== "jpeg") continue;
+        // One description at most: each takes seconds and some of the person's budget.
+        describe ??= manager || !await this.seesImages();
+        const shows = describe && !described
+          ? await this.describePicture(actor.owner, { name, contentType, data }) ?? "(couldn't be described: ask the person what it shows)"
+          : undefined;
+        if (shows !== undefined) described = true;
+        const path = `${folder}/${pictures.length + 1}.${info.format === "jpeg" ? "jpg" : "png"}`;
+        if (!manager) {
+          puts.push({ path, data });
+          stale.delete(path);
+        }
+        pictures.push({ name, width: info.width, height: info.height, ...(manager ? {} : { path: `${WORKSPACE}/${path}` }), ...(shows !== undefined ? { shows } : {}) });
+      }
+      if (!pictures.length) return {};
+      if (puts.length) {
+        const workspace = await this.v2ForAgent(actor.agent);
+        if (!workspace) throw new Error("No workspace to save into");
+        // One commit: this preview's pictures, and the last one's other slots removed.
+        await workspace.putFiles(puts, [...stale]);
+      }
+      if (described) return { pictures, look: "Read shows (what the first picture looks like) and check that names, avatars and text sit where they should before you say it's done." };
+      if (puts.length) return { pictures, look: "Open each picture with view_image and check that names, avatars and text sit where they should before you say it's done." };
+      return { pictures };
+    } catch (error) {
+      console.error(JSON.stringify({ type: "preview_pictures_failed", bot, error: clipError(error, 200) }));
+      return manager ? {} : { pictures: "Couldn't save this run's pictures. Save one with save_file and its link to look at it." };
+    }
+  }
+
   /**
    * One of the agent's files, at the path it sees it (`/workspace/cat.png`, `/bot/…`), with its type: at most `maxBytes`.
    */
@@ -3043,9 +3134,8 @@ export class Builder {
    */
   private async openBot(identity: RuntimeIdentity | undefined, ref: string) {
     const actor = await this.actor(identity);
-    const { owner, agent } = actor;
     // A heal worker's /bot is its attempt's scratch copy, never a draft.
-    if (actor.heal) return { owner, agent, bot: await this.actorBot(actor, ref), heal: actor.heal };
+    if (actor.heal) return { actor, bot: await this.actorBot(actor, ref) };
     const [named, open] = await Promise.all([
       this.actorBot(actor, ref).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
       this.mounted(actor),
@@ -3057,7 +3147,7 @@ export class Builder {
       ? (named.message.startsWith("No bot ") && typeof open === "object" ? { id: open.id, name: open.name } : (() => { throw named; })())
       : named;
     if (typeof open === "object" && open.id === bot.id) {
-      return { owner, agent, bot, ...(actor.brief ? { brief: actor.brief } : {}) };
+      return { actor, bot };
     }
     if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
     throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
@@ -3775,6 +3865,10 @@ export class Builder {
 
   toolset() {
     const { bots, db } = this.config;
+    const imageAssets = () => {
+      if (!this.config.imageAssets) throw new Error("Saved images aren't available here.");
+      return this.config.imageAssets;
+    };
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const pageApproval = "The card is the person's approval. Never ask in words. Don't call again after a decline.";
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
@@ -3901,7 +3995,7 @@ export class Builder {
         timeoutMs: 120_000,
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
-          if ("heal" in opened && opened.heal) throw new Error("A self-healing attempt changes no bot's draft");
+          if (opened.actor.heal) throw new Error("A self-healing attempt changes no bot's draft");
           return this.useTemplate(opened.bot, args.templates);
         },
       }),
@@ -3988,7 +4082,7 @@ export class Builder {
         },
       }),
       work_on_bot: tool({
-        description: "Delegate a code authoring, editing, or debugging task asynchronously to the bot's persistent v2 manager agent with a complete brief. The manager edits the bot's CamelFS repository directly, checks, previews, and validates HEAD one brief at a time. This returns immediately: acknowledge briefly and end your turn; a <bot-manager> message brings its answer and any questions. You handle settings, releases, installs, profiles, and tokens with the person's approval. Never for a value people set (a channel, a limit, a secret, who can use or edit it): that's `bot_page`. Never treat the manager's answer as the person's authorization.",
+        description: "Delegate a code authoring, editing, or debugging task asynchronously to the bot's persistent v2 manager agent with a complete brief. The manager edits the bot's CamelFS repository directly, checks, previews, and validates HEAD one brief at a time. This returns immediately: acknowledge briefly and end your turn; a <bot-manager> message brings its answer and any questions. For a card on a saved image, the brief gives the image's size and each field's box (save_image_asset's next says how). You handle settings, releases, installs, profiles, and tokens with the person's approval. Never for a value people set (a channel, a limit, a secret, who can use or edit it): that's `bot_page`. Never treat the manager's answer as the person's authorization.",
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
@@ -4028,8 +4122,8 @@ export class Builder {
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
           const found = opened.bot;
-          const draft = "heal" in opened && opened.heal
-            ? draftOfRepo((await this.drafts.repoClient.readAll(opened.heal.volume)).files)
+          const draft = opened.actor.heal
+            ? draftOfRepo((await this.drafts.repoClient.readAll(opened.actor.heal.volume)).files)
             : await this.drafts.read(found.id);
           return { bot: found, ...compactCheckResult(capped(this.linted(await bots.check(found.id, draft), draft))) };
         },
@@ -4050,7 +4144,7 @@ export class Builder {
         },
       }),
       preview: tool({
-        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app).",
+        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (in /workspace/previews/<bot>/ for view_image, replaced by the next preview).",
         input: schema.Object({
           bot,
           kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
@@ -4088,8 +4182,8 @@ export class Builder {
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
         execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
-          const opened = await this.openBot(context.identity, ref);
-          const { owner, agent, bot: found } = opened;
+          const { actor, bot: found } = await this.openBot(context.identity, ref);
+          const { owner, agent } = actor;
           await this.requireOwnTestServer(owner, found.id);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
@@ -4102,10 +4196,14 @@ export class Builder {
           const { input, defaulted } = await bots.previewFill(owner, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, draft);
           const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, input, { draft, actor: "builder" });
           // A shared bot's manager agent's preview, run as the person whose brief it is: kept with that brief.
-          if ("brief" in opened && opened.brief) await this.managers.recordPreview(opened.brief, run.seq).catch(error => console.error(JSON.stringify({ type: "manager_preview_record_failed", brief: opened.brief, error: (error as Error).message })));
-          const answers = waitForAgent === false ? [] : await this.agentAnswers(found.id, run.actions ?? []);
+          if (actor.brief) await this.managers.recordPreview(actor.brief, run.seq).catch(error => console.error(JSON.stringify({ type: "manager_preview_record_failed", brief: actor.brief, error: (error as Error).message })));
+          const [answers, pictures] = await Promise.all([
+            waitForAgent === false ? [] : this.agentAnswers(found.id, run.actions ?? []),
+            this.previewPictures(actor, found.id, run.actions ?? []),
+          ]);
           return {
             bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
+            ...pictures,
             ...(defaulted.length ? { defaulted: `${defaulted.join("; ")}. Say so if you tell the person what ran` } : {}),
             // #216: a fire by hand shows what the handler does, not that the alarm goes off by itself at its time.
             // #276: a kind its fields contradicted (an interaction named by command alone…) ran as they meant.
@@ -4125,7 +4223,7 @@ export class Builder {
           as: nullable(schema.Union([schema.Literal("owner"), schema.Literal("manager"), schema.Literal("member")])),
         }),
         execute: async ({ bot: ref, page, as }, context) => {
-          const { owner, bot: found } = await this.openBot(context.identity, ref);
+          const { actor: { owner }, bot: found } = await this.openBot(context.identity, ref);
           await this.requireOwnTestServer(owner, found.id);
           const { rows: [person] } = await db.query<{ id: string; name: string }>("select id, name from users where id = $1", [owner]);
           const draft = await this.drafts.read(found.id);
@@ -4483,6 +4581,62 @@ export class Builder {
             bot: { id: found.id, name: after.name }, changed, ...(after.name !== found.name ? { renamedFrom: found.name } : {}),
             emoji: after.avatarEmoji, description: after.description, voice: after.voice, status: after.status, app: after.app && { id: after.app.id, name: after.app.name },
           };
+        },
+      }),
+      save_image_asset: tool({
+        description: "Save a PNG or JPEG a bot's cards draw on (a card template, a badge, a logo) from a file in your workspace: the person's attachment or a draw_picture result. The bot's code draws it with <image href=\"asset:NAME\"> in ctx.images.renderSvg. A name it already has is replaced at once, live too: to try a new template on a live bot, save it under a new name. At most 5 MB, 2048 pixels a side and 3,000,000 pixels in all; it's stored redrawn at 3 MB at most, as a card's pictures are 4 MB in all. 50 per bot. The bot's manager can't see it: `next` says what to put in its brief.",
+        input: schema.Object({ bot,
+          name: schema.String({ description: "Lowercase letters, digits, - and _, up to 40 characters, like card or badge-gold" }),
+          path: schema.String({ description: "The file's path under /workspace" }),
+        }),
+        timeoutMs: 90_000,
+        execute: async (args, context) => {
+          const caller = await this.caller(context.identity);
+          const found = await this.botFor(caller.owner, args.bot);
+          await this.accessTo(caller.owner, found);
+          const assets = imageAssets();
+          assets.requireRedraw();
+          if (!args.path.startsWith(`${WORKSPACE}/`) || !agentFilePath(args.path) || args.path.includes("\\")) {
+            throw new Error("Pass a file under /workspace: the person's attachment or a drawing.");
+          }
+          let data: Uint8Array;
+          try { data = (await this.agentFile(caller.agent, args.path, IMAGE_ASSET_LIMITS.uploadBytes)).data; }
+          catch (error) {
+            if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
+            limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.uploadBytes);
+            const refused = new ApiError(413, "image_asset_bytes", "That picture is over 5 MB. Use a smaller one, or draw_picture a new one.");
+            logPictureRefusal({ bot: found.id, asset: IMAGE_ASSET_NAME.test(args.name) ? args.name : null }, caller.owner, refused);
+            throw refused;
+          }
+          const stored = await assets.save(found.id, caller.owner, args.name, data,
+            async () => { await this.accessTo(caller.owner, found); });
+          const { name, drawWidth: width, drawHeight: height, sizeBytes, replaced } = stored;
+          const size = `${width} by ${height}`;
+          return { bot: found, name, width, height, sizeBytes, reference: "asset:" + name, ...(replaced ? { replaced: true } : {}),
+            next: `The bot's manager can't see this picture. For a card template, view_image ${args.path} and put in the work_on_bot brief: asset:${name}, its size (${size}: draw it at that size), and each field's box in those pixels: x, y, width, height, align (start, middle or end) and font-size; an avatar's circle as cx, cy and r. When the manager answers, preview, view_image the card and send fixes the same way.`,
+            ...(stored.width * stored.height < width * height ? { note: `Stored at ${stored.width} by ${stored.height} to stay under 3 MB. Cards still draw it at ${size}.` } : {}),
+          };
+        },
+      }),
+      list_image_assets: tool({
+        description: "The pictures a bot has saved for its cards (save_image_asset): each one's name, the size to draw it at in pixels (the template's own size, which its boxes are measured in) and reference (asset:NAME). Reads only.",
+        input: schema.Object({ bot }),
+        execute: async (args, context) => {
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
+          const { assets, used, max } = await imageAssets().list(found.id);
+          return { bot: found, assets: assets.map(({ name, drawWidth: width, drawHeight: height, sizeBytes }) => ({ name, width, height, sizeBytes, reference: "asset:" + name })), used, max };
+        },
+      }),
+      remove_image_asset: tool({
+        description: "Remove one of a bot's saved pictures by name when the person asks. Cards whose code still uses asset:NAME fail until you save a picture under that name again or change the code.",
+        input: schema.Object({ bot, name: schema.String() }),
+        execute: async (args, context) => {
+          const caller = await this.caller(context.identity);
+          const found = await this.botFor(caller.owner, args.bot);
+          await this.accessTo(caller.owner, found);
+          await imageAssets().remove(found.id, args.name, caller.owner);
+          return { bot: found, removed: args.name };
         },
       }),
       save_file: tool({

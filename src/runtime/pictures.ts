@@ -1,9 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { limitHit } from "../ops/limit-hits.ts";
-import { checkPictureInput, PICTURE_FRAME_BYTES, PICTURE_LIMITS, PictureError, readPictureResponse, type RedrawnPicture } from "./picture.ts";
+import { checkPictureInput, PICTURE_FRAME_BYTES, PICTURE_LIMITS, PictureError, readPictureResponse, type RedrawnAsset, type RedrawnPicture } from "./picture.ts";
 import { Confined, sandboxDir } from "./sandbox.ts";
 
-type Waiting = { bytes: Uint8Array; resolve: (picture: RedrawnPicture) => void; reject: (error: unknown) => void };
+type Waiting = { bytes: Uint8Array; kind: "picture" | "asset"; resolve: (picture: RedrawnAsset) => void; reject: (error: unknown) => void };
 
 /** One decoder per node, at most 60 jobs a minute and four waiting. Unconfirmed exits pause it for 30 seconds. */
 export class PictureWorker {
@@ -23,8 +23,18 @@ export class PictureWorker {
       workerUrl: options.workerUrl ?? new URL("../parse-job.ts", import.meta.url), now: options.now ?? Date.now };
   }
 
-  async redraw(bytes: Uint8Array): Promise<RedrawnPicture> {
-    checkPictureInput(bytes);
+  redraw(bytes: Uint8Array): Promise<RedrawnPicture> {
+    return this.enqueue(bytes, "picture");
+  }
+
+  redrawAsset(bytes: Uint8Array): Promise<RedrawnAsset> {
+    return this.enqueue(bytes, "asset");
+  }
+
+  private enqueue(bytes: Uint8Array, kind: "picture"): Promise<RedrawnPicture>;
+  private enqueue(bytes: Uint8Array, kind: "asset"): Promise<RedrawnAsset>;
+  private async enqueue(bytes: Uint8Array, kind: Waiting["kind"]): Promise<RedrawnAsset> {
+    checkPictureInput(bytes, kind);
     if (this.closed || this.dirty) throw new PictureError("worker");
     const now = this.options.now();
     if (!this.rate.used || now - this.rate.at >= 60_000) this.rate = { at: now, used: 0 };
@@ -35,7 +45,7 @@ export class PictureWorker {
     if (this.busy && this.waiting.length >= PICTURE_LIMITS.queue) throw new PictureError("busy");
     this.rate.used++;
     return new Promise((resolve, reject) => {
-      this.waiting.push({ bytes, resolve, reject });
+      this.waiting.push({ bytes, kind, resolve, reject });
       void this.next();
     });
   }
@@ -61,9 +71,9 @@ export class PictureWorker {
       const worker = this.worker = this.spawn();
       let ended!: () => void;
       this.exited = new Promise<void>(resolve => { ended = resolve; });
-      const result = await new Promise<RedrawnPicture>((resolve, reject) => {
+      const result = await new Promise<RedrawnAsset>((resolve, reject) => {
         let settled = false;
-        const finish = (response: RedrawnPicture | PictureError) => {
+        const finish = (response: RedrawnAsset | PictureError) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
@@ -78,7 +88,7 @@ export class PictureWorker {
         })), this.options.wallMs);
         worker.listen(message => {
           if (settled) return;
-          try { finish(readPictureResponse(message)); }
+          try { finish(readPictureResponse(message, job.kind)); }
           catch (error) { finish(error instanceof PictureError ? error : new PictureError("worker")); }
         }, ({ code, signal, error }) => {
           // A broken socket does not confirm that the launcher reaped its child. Do not start another decoder.
@@ -86,7 +96,7 @@ export class PictureWorker {
           ended();
           finish(new PictureError("worker", { cause: new Error(`Picture worker exited (${error ?? (signal ? `signal ${signal}` : `code ${code}`)})`) }));
         });
-        try { worker.send({ bytes: Buffer.from(job.bytes).toString("base64") }); }
+        try { worker.send({ bytes: Buffer.from(job.bytes).toString("base64"), ...(job.kind === "asset" ? { kind: "asset" } : {}) }); }
         catch (error) { finish(new PictureError("worker", { cause: error })); }
       });
       await this.kill();

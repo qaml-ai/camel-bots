@@ -136,6 +136,10 @@ export const STEPS: Record<string, Step> = {
   template_updates: (args) => same(translateText("Checking {value1} for fixes to its ready-made parts", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Checked {value1} for fixes to its ready-made parts", { value1: String(botOf(args) ?? translateText("the bot")) }), translateText("Couldn't check {value1} for fixes", { value1: String(botOf(args) ?? translateText("the bot")) })),
   update_bot: same("Changing its settings", "Changed its settings"),
   save_file: same("Saving a file", "Saved a file", "Couldn't save a file"),
+  // A picture a bot's cards draw on (a template, a badge), saved with the bot.
+  save_image_asset: same("Saving a picture for its cards", "Saved a picture for its cards", "Couldn't save a picture for its cards"),
+  list_image_assets: same("Looking at its saved pictures", "Looked at its saved pictures"),
+  remove_image_asset: same("Removing a saved picture", "Removed a saved picture", "Couldn't remove a saved picture"),
   draw_picture: (args) => (args.kind === "banner" ? same("Drawing a banner", "Drew a banner", "Didn't draw a banner") : same("Drawing an image", "Drew an image", "Didn't draw an image")),
   set_bot_profile: (args) => {
     // Its look in Discord (Camel's app), changed or removed (`clear`), once the person approves it.
@@ -256,7 +260,7 @@ export function workOutcome(parts: readonly ToolPart[], bot: string | null | und
 }
 
 /** Steps that only look around (open, list, read, search): left out when saying what a run of steps did. */
-const LOOKS = new Set(["open_bot", "bot_page", "list_bots", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "read_test_server", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
+const LOOKS = new Set(["open_bot", "bot_page", "list_bots", "list_image_assets", "list_apps", "list_installs", "list_channels", "read", "ls", "glob", "grep", "tool_search", "read_sdk_reference", "read_guide", "preview_transcript", "preview_data", "read_test_server", "versions", "read_version_file", "logs", "failures", "web_search", "web_fetch", "present_file"]);
 
 /** How long it worked, in words: "12s", "2m 5s"; null under a second (or not known). */
 export function workTime(ms: number | null | undefined): string | null {

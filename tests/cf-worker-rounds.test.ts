@@ -86,6 +86,8 @@ test("every Node background startup and interval is accounted for on Workers", (
   const worker = readFileSync(new URL("../cloudflare-worker/src/worker-node.ts", import.meta.url), "utf8");
   const cron = worker.slice(worker.indexOf("export async function runWorkerScheduled"), worker.indexOf("export interface QueueBatchSummary"));
   for (const kind of Object.values(queueCoverage)) assert.ok(cron.includes(`kind: "${kind}"`), `missing cron job ${kind}`);
+  // The ledger's regexes only see .start() and setInterval, so they missed the one-shot skills sync.
+  if (source.includes("syncCamelRunSkills(")) assert.ok(cron.includes("node.syncBuilderSkills"), "missing cron skills sync");
 });
 
 test("all 60 cron minutes have the expected rounds, delays and Twitch audit flag", () => {

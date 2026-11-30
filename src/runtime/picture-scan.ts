@@ -30,15 +30,20 @@ function validModeration(value: unknown): value is PictureModeration {
 export class PictureScanner {
   private readonly camelRun?: Pick<CamelRun, "moderateImage">;
   private readonly timeoutMs: number;
+  private readonly types: readonly ("image/jpeg" | "image/png")[];
   /** A shorter deadline lets tests exercise the same abort path. */
-  constructor(camelRun?: Pick<CamelRun, "moderateImage">, timeoutMs = 5_000) { this.camelRun = camelRun; this.timeoutMs = timeoutMs; }
+  constructor(camelRun?: Pick<CamelRun, "moderateImage">, timeoutMs = 5_000, types: readonly ("image/jpeg" | "image/png")[] = ["image/jpeg"]) {
+    this.camelRun = camelRun; this.timeoutMs = timeoutMs; this.types = types;
+  }
 
   async checkPicture(bytes: Uint8Array): ReturnType<PictureCheck> {
     return (await this.checkPictureDetails(bytes)).status;
   }
 
   async checkPictureDetails(bytes: Uint8Array): Promise<PictureScan> {
-    if (!this.camelRun || pictureType(bytes) !== "image/jpeg") return { status: "unavailable" };
+    const type = pictureType(bytes);
+    const contentType = this.types.find(allowed => allowed === type);
+    if (!this.camelRun || !contentType) return { status: "unavailable" };
     let signal: AbortSignal | undefined, stop: (() => void) | undefined;
     try {
       signal = AbortSignal.timeout(this.timeoutMs);
@@ -46,7 +51,7 @@ export class PictureScanner {
         stop = () => resolve(null);
         signal!.addEventListener("abort", stop, { once: true });
       });
-      const moderation = await Promise.race([this.camelRun.moderateImage(bytes, "image/jpeg", signal), deadline]);
+      const moderation = await Promise.race([this.camelRun.moderateImage(bytes, contentType, signal), deadline]);
       if (signal.aborted) return { status: "unavailable", timeoutMs: this.timeoutMs };
       if (!validModeration(moderation)) return { status: "unavailable" };
       // Other categories (and the aggregate flag) are recorded, but do not decide this policy.

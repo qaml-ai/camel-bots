@@ -639,7 +639,16 @@ export type LayoutContainer = { type: "container"; components: Array<Exclude<Lay
 export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | MessageRow;
 
 /** A file on a bot's message, as the bridge resolved it (the bot's bytes, or an image it made): src/discord/files.ts checks it. */
-export interface OutgoingFile { name: string; data: Uint8Array; contentType?: string }
+export interface OutgoingFile {
+  name: string;
+  data: Uint8Array;
+  contentType?: string;
+  /**
+   * Set by the bridge on a file ctx.images.renderSvg drew with one of a server's pictures (a pic_ id): like the picture
+   * itself, it posts only in that server (attachPictures), or in a DM sent from that server's events.
+   */
+  guild?: string;
+}
 
 /** `ctx.images.generate`'s request, as the bridge checked it: images to edit are an attachment's URL or bytes. */
 export interface ImageRequest {
@@ -674,6 +683,8 @@ export type DecisionResult =
 
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
+export type SvgPicture = { bytes: Uint8Array; contentType: "image/png" | "image/jpeg" };
+export type SvgPictureSize = { bytes: number; width: number; height: number };
 
 /** An image a model sees (`ctx.ai`'s, or an agent send's), as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
 export type AiImage = { url: string; name?: string; contentType?: string; size?: number } | { data: Uint8Array; name?: string; contentType?: string };
@@ -871,8 +882,23 @@ export interface BotHost {
   ai(request: { prompt?: string; messages?: Array<{ role: "user" | "assistant"; content: string }>; system?: string; model?: string; json?: boolean; audio?: AudioInput[]; images?: AiImage[] }, options?: { deadline?: number }): Promise<{ text: string; json?: unknown }>;
   /** camelRun's transcription of one audio attachment, billed to the owner's shared bots pool. */
   transcribe(audio: AudioInput, options: { language?: string; prompt?: string }): Promise<Transcript>;
-  /** An image camelRun makes (or edits), billed to the owner's shared bots pool. `deadline` (epoch ms): as `ai`'s. */
-  images: { generate(request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage> };
+  images: {
+    /** An image camelRun makes (or edits), billed to the owner's shared bots pool. `deadline` (epoch ms): as `ai`'s. */
+    generate(request: ImageRequest, options?: { deadline?: number }): Promise<GeneratedImage>;
+    /** renderSvg's `asset:NAME` (src/runtime/svg-pictures.ts): this bot's saved image (src/api/image-assets.ts), or null. */
+    asset?(name: string): Promise<SvgPicture | null>;
+    /** This bot's saved images' names, for an unknown name's error. */
+    assetNames?(): Promise<string[]>;
+    /** renderSvg's `pic_` ids: a page picture of the event's server (a test run's: the test server's), or null. */
+    picture?(id: string): Promise<SvgPicture | null>;
+    /** Stored bytes and dimensions by asset:NAME or pic_ id. Missing pictures are omitted. */
+    sizes?(refs: string[]): Promise<Map<string, SvgPictureSize>>;
+    /**
+     * Take one of the bot's ctx.fetch requests this minute for a new avatar or icon download. False past the limit.
+     * A host without it downloads none: links draw their default avatars.
+     */
+    takeFetch?(): boolean;
+  };
   /**
    * Typed answers with probabilities from camelRun's decision model, billed to the owner's shared bots pool as `ai` is.
    * `deadline` (epoch ms): when the call gives up, as `ai`'s.

@@ -50,7 +50,7 @@ export const workerV2Instructions = (templates = true, useSkills = true, prompt?
     : workerInstructions(prompt, templates);
 
 /** The builder tools a manager has (no release/approval/install tools, no direct `*_draft_file` tools). */
-export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "use_template", "check", "save", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures", "versions", "read_version_file"] as const;
+export const WORKER_TOOLS = ["search_voices", "read_sdk_reference", "read_guide", "use_template", "check", "save", "list_image_assets", "preview", "preview_ui", "preview_data", "preview_transcript", "read_test_server", "logs", "failures", "versions", "read_version_file"] as const;
 
 /** Tools available during a shadow self-healing attempt (read & check only). */
 export const HEAL_TOOLS = ["read_sdk_reference", "read_guide", "check", "logs", "failures", "versions", "read_version_file"] as const;

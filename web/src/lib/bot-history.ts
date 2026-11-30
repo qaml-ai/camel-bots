@@ -89,6 +89,15 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
       if (detail.color) return say(translateText("{who} changed its picture's color"));
       return say(translateText("{who} changed its picture"));
     }
+    case "image_asset_saved":
+    case "image_asset_removed": {
+      if (typeof detail.name !== "string" || !detail.name) break;
+      const name = { text: detail.name, code: true };
+      if (change.kind === "image_asset_saved") {
+        return say(detail.replaced ? translateText("{who} replaced the card picture {name}") : translateText("{who} saved the card picture {name}"), { name });
+      }
+      return say(detail.team ? translateText("The camelBots team removed the card picture {name}") : translateText("{who} removed the card picture {name}"), { name });
+    }
     case "voice": {
       const voice = fromTo(detail.voice);
       const [from, to] = [voiceName(voice?.from ?? null), voiceName(voice?.to ?? null)];
@@ -257,9 +266,8 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
       const editor = detail.editor as HistoryPerson | null | undefined;
       return editor ? say(translateText("{who} became the owner (from {editor})"), { editor: { text: personName(editor) } }) : say(translateText("{who} became the owner"));
     }
-    default:
-      return say(translateText("{who} changed it"));
   }
+  return say(translateText("{who} changed it"));
 }
 
 const channel = (name: unknown): Values => ({ channel: typeof name === "string" ? { text: `#${name}`, mention: true } : { text: translateText("a channel"), quiet: true } });

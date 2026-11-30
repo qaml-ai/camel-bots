@@ -60,6 +60,15 @@ async function fixture(configured = true, now?: Date, scanTimeoutMs = 5) {
   return { db, objects, bytes, state, access, bots, pictures, request, seed };
 }
 
+test("page picture sizes include only requested live rows in the event scope", async () => {
+  const { pictures, seed } = await fixture();
+  const [a, b] = await seed(3, { bytes: 123 });
+  const ids = [a, b, ...await seed(1, { removed: true }), ...await seed(1, { scope: { ...scope, bot: "other" } }),
+    ...await seed(1, { scope: { ...scope, guild: H } }), ...await seed(1, { scope: { ...scope, preview: true } })];
+  const size = { bytes: 123, width: 2, height: 3 };
+  assert.deepEqual(await pictures.sizes(scope, ids), new Map([[a, size], [b, size]]));
+});
+
 test("uploads scan the redrawn bytes and keep moderation fields and other categories on the row", async () => {
   const w = await fixture();
   const moderation = pictureModeration({ id: "mod_saved_picture", model: "image-moderation-saved", flagged: true,

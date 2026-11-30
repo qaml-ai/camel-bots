@@ -35,6 +35,7 @@ import { givenSteps, type MigrationRepair } from "../app/migration-repair.ts";
 import type { AlarmRepair } from "../app/alarm-repair.ts";
 import { validateSourcePatch, type SourceRepair } from "../app/source-repair.ts";
 import { PICTURE_ID, type PagePictures } from "../api/page-pictures.ts";
+import { IMAGE_ASSET_NAME, type BotImageAssets } from "../api/image-assets.ts";
 import type { Builder } from "../api/builder.ts";
 import type { WorkerdBotStore } from "../storage/workerd-store.ts";
 
@@ -57,10 +58,12 @@ import type { WorkerdBotStore } from "../storage/workerd-store.ts";
  * and with no bot lists the bots failing on their database steps in the last 24 hours.
  * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
  * GET /ops/pictures reads rows only; POST /ops/picture/remove deletes the object and records its removal on the row.
+ * GET /ops/images lists a bot's saved images. POST /ops/image/remove records a team removal in bot_changes.
  * POST /ops/scan-account manages dedicated scan accounts.
  */
 export interface OpsApiConfig {
   pictures?: PagePictures;
+  imageAssets?: Pick<BotImageAssets, "remove">;
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
@@ -178,6 +181,35 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       try {
         await config.pictures.removeById(body.id, body.author?.trim() || "operator", body.reason || null);
         return json({ id: body.id, removed: true });
+      } catch (error) { return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500); }
+    }
+    if (command === "images" && !rest.length) {
+      if (request.method !== "GET") return json({ error: "GET /ops/images?bot=<id or name>" }, 405);
+      const target = url.searchParams.get("bot")?.trim();
+      if (!target) return json({ error: "Choose a bot" }, 400);
+      try {
+        const bot = await oneBot(target);
+        if (bot instanceof Response) return bot;
+        const { rows } = await db.query(`select name, content_type, width, height, size_bytes, created_by, created_at, moderation_id, moderation_sexual
+          from bot_image_assets where bot_id = $1 order by name`, [bot]);
+        return json({ bot, images: rows });
+      } catch (error) { return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500); }
+    }
+    if (command === "image") {
+      if (rest.length !== 1 || rest[0] !== "remove") return json({ error: "unknown image command" }, 404);
+      if (request.method !== "POST") return json({ error: "POST /ops/image/remove" }, 405);
+      if (!config.imageAssets) return json({ error: "saved images unavailable" }, 503);
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body.bot !== "string" || !body.bot.trim() || typeof body.name !== "string" || !IMAGE_ASSET_NAME.test(body.name)
+        || body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000)
+        || body.author !== undefined && (typeof body.author !== "string" || !body.author.trim() || body.author.length > 100)) {
+        return json({ error: "A bot, saved image name, optional reason and operator name are required" }, 400);
+      }
+      try {
+        const bot = await oneBot(body.bot.trim());
+        if (bot instanceof Response) return bot;
+        await config.imageAssets.remove(bot, body.name, body.author?.trim() || "operator", { reason: body.reason || null, team: true });
+        return json({ bot, name: body.name, removed: true });
       } catch (error) { return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500); }
     }
     if (command === "public-links") {
@@ -402,10 +434,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "users": return json({ users: await Q.users(db, Math.min(Number(query.get("limit")) || 100, 500)) });
         case "bots": {
           if (!arg) return json({ error: "which bot: /ops/bots/<id or name>" }, 400);
-          const ids = await Q.findBots(db, arg);
-          if (!ids.length) return json({ error: `no bot ${arg}` }, 404);
-          if (ids.length > 1) return json({ error: `${ids.length} bots are named ${arg}: ask by id`, matches: ids }, 409);
-          return json({ bot: await Q.bot(db, ids[0]) });
+          const bot = await oneBot(arg);
+          return bot instanceof Response ? bot : json({ bot: await Q.bot(db, bot) });
         }
         // Who changed what on a bot (src/api/bot-changes.ts): /ops/changes/<bot id or name>, or ?by=<user> across bots;
         // limit (50, 500 at most), before (a change's id, to page).
@@ -785,6 +815,13 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     } catch (error) {
       return { source: "camel-bots", creditError: clip(error) };
     }
+  }
+
+  async function oneBot(target: string): Promise<string | Response> {
+    const ids = await Q.findBots(db, target);
+    if (!ids.length) return json({ error: `no bot ${target}` }, 404);
+    if (ids.length > 1) return json({ error: `${ids.length} bots are named ${target}: ask by id`, matches: ids }, 409);
+    return ids[0]!;
   }
 
   /** The one user `user` (an id or a name) is, or the answer that says there is none, or more than one. */

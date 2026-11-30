@@ -24,6 +24,7 @@ export type BotChangeKind =
   // Its look in Discord's servers on Camel's app (display name, About me, avatar, banner; the name only by value), or cleared.
   | "look"
   | "picture_uploaded" | "picture_removed"
+  | "image_asset_saved" | "image_asset_removed"
   // Its own Discord app: moved onto one or back to Camel's, the app's profile (picture, banner, About me, presence),
   // a new token (never the token), its settings (client secret set or removed, never the secret; intents turned on),
   // the app removed from under it.
@@ -83,6 +84,10 @@ export function fromTo<T>(from: T, to: T): { from: T; to: T } | undefined {
 export async function recordChange(db: Db, bot: string, person: string | null | undefined, kind: BotChangeKind, detail: Record<string, unknown> | null = null): Promise<void> {
   try {
     const kept = detail && small(detail) as Record<string, unknown>;
+    // The team's removal reason is kept here after the asset row is gone.
+    if (kind === "image_asset_removed" && kept && detail?.team === true && typeof detail.reason === "string") {
+      kept.reason = detail.reason.slice(0, 1000);
+    }
     await db.query("insert into bot_changes (bot, person, via, kind, detail) values ($1, $2, $3, $4, $5)",
       [bot, person ?? null, currentVia(), kind, kept && Object.keys(kept).length ? JSON.stringify(kept) : null]);
   } catch (error) {
@@ -245,6 +250,9 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
   const where = () => ({ server: typeof detail.guild === "string" ? names.server : undefined });
   switch (kind) {
     case "picture_uploaded": case "picture_removed": return only({ ...where(), id: typeof detail.id === "string" ? detail.id : undefined, preview: on(detail.preview) });
+    case "image_asset_saved": return only({ name: typeof detail.name === "string" ? detail.name : undefined,
+      replaced: typeof detail.replaced === "boolean" ? detail.replaced : undefined });
+    case "image_asset_removed": return only({ name: typeof detail.name === "string" ? detail.name : undefined, team: on(detail.team) });
     case "public_text": return only({ kind: detail.kind === "terms" || detail.kind === "privacy" ? detail.kind : undefined,
       chars: typeof detail.chars === "number" ? detail.chars : undefined, reset: on(detail.reset) });
     case "created": return only({ name: typeof detail.name === "string" ? detail.name : undefined });

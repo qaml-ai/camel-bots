@@ -456,12 +456,26 @@ function tightenSkillMarkdown(markdown: string): string {
 
 function buildImagesAndSvgGuide(): string {
   return [
-    "## Images, SVG Cards, and Binary Files",
     [
-      "- **SVG & PNG rendering (free, deterministic)**: use `ctx.images.renderSvg(svg, { width?, height?, background?, name? })` for rank/profile/TCG cards, leaderboards, welcome banners, charts, and badges; use `ctx.images.encodePng({ width, height, rgba, name? })` for procedural pixel art or heatmaps. Never hand-write JS PNG/CRC32/zlib encoders or pixel loops.",
-      "- **AI artwork (`ctx.images.generate`)**: bills the AI budget — use only for AI-generated artwork or image editing (`{ prompt, size?, quality?, images? }`).",
-      "- **Limits (`renderSvg` / `encodePng`)**: max 256 KiB SVG, 2048×2048 px (4,194,304 px total), 8 MiB PNG output, 16 renders/event shared. External URLs (`http:`, `https:`, `file:`) and `<!DOCTYPE`/`<!ENTITY` are refused; `#fragment` refs and inline `data:image/(png|jpeg|webp|gif);base64,...` URIs are allowed.",
-      "- **Reading attachments & files**: `ctx.files.read(file)` reads up to 8 MiB as `Uint8Array`; `ctx.files.info(file)` returns size, content type, and image format/dimensions without decoding.",
+      "- **Cards, charts, badges**: `ctx.images.renderSvg(svg, { width?, height?, background?, name? })`, free; `ctx.images.encodePng({ width, height, rgba })` for pixel art. Never hand-write PNG encoders or pixel loops. `ctx.images.generate` is AI art, billed.",
+      "- **Limits**: 256 KiB of SVG (64 KiB of `<style>`, text only), 2048×2048 px, 8 MiB PNG; 16 renders an event, one at a time; 256 `<use>` (10,000 elements copied at most); no `<image>` in `<use>` copies, patterns, masks or symbols; no nested patterns, masks or clip paths; no `<marker>`, `<tref>`, `<!DOCTYPE`/`<!ENTITY`.",
+      "- **Files**: `ctx.files.read(file)` (8 MiB), `ctx.files.info(file)` (type, size, width, height).",
+    ].join("\n"),
+    "## Picture cards (welcome, rank, ID cards)",
+    [
+      "- Text from people goes in `<textbox x y width height font-size=\"40\" align=\"middle\" fill=\"#fff\">…</textbox>` (`align` start/middle/end, `valign` top/middle/bottom): it shrinks long names and draws mixed scripts. A one-line field: a box one line tall. `font-size` on the textbox, not on `<tspan>`s; never `direction` or `unicode-bidi`.",
+      "- XML-escape every value from people:",
+      "  ```ts",
+      "  const esc = (s: string) => s.replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\")",
+      "    .replace(/>/g, \"&gt;\").replace(/\"/g, \"&quot;\").replace(/'/g, \"&apos;\");",
+      "  ```",
+      "- `<image href>` takes `asset:NAME` (a saved image), a `pic_` id (a picture setting) or `event.user.avatar` as it is. A card: 16 different pictures, its `data:` ones too; what the references load is 4 MB and 4,194,304 pixels at most (each placement counts). An event: 16 different avatar links, new ones within `ctx.fetch`'s 60 a minute.",
+      "- A card that draws a `pic_` can only be posted in that server or DMed to its members, and code can't read its bytes until it's posted: then it's an ordinary message.",
+      "- ID cards are roleplay: never a real government ID's look, Discord notices or badges.",
+      "- Round avatar: `<clipPath id=\"a\"><circle cx=\"100\" cy=\"100\" r=\"80\"/></clipPath>`, `clip-path=\"url(#a)\"` on its `<image>`.",
+      "- camel-builder: `save_image_asset` the template (an existing name changes the live bot at once), `view_image` it, and put its size and each field's x, y, width, height, align and font-size (an avatar's cx, cy, r) in the `work_on_bot` brief. After its answer, `preview`, `view_image` the card and send fixes.",
+      "- The bot's manager: draw the template at the brief's size (set width and height on its `<image>`), each field in its box. No boxes in the brief: ask for them, don't guess.",
+      "- Devanagari (Hindi) draws as `?` for now: leave a name mostly in U+0900–U+097F off the card and put it in the message text.",
     ].join("\n"),
   ].join("\n\n");
 }
@@ -565,7 +579,7 @@ const SKILL_SPECS: readonly SkillSpec[] = [
     slug: "camel-bots/images-and-svg",
     name: "Camel Bots Images, SVG Rendering & PNG Encoding",
     title: "Images, renderSvg, encodePng & Binary Files",
-    description: "Use before generating cards, banners, charts, pixel art, AI images, or reading image/file attachments with ctx.images and ctx.files.",
+    description: "Use before making cards, banners, charts, pixel art or AI images, or reading attachments, with ctx.images and ctx.files.",
     tags: ["camel-bots", "code", "images"],
     topics: [],
     extraSections: () => [buildImagesAndSvgGuide()],
@@ -615,13 +629,17 @@ export interface BuildSkillsOptions {
   sdk?: string;
 }
 
+let defaultSdkDeclarations: readonly ParsedSdkDeclaration[] | undefined;
+
 /**
  * Generate the full set of camel-bots CamelRun v2 skill packages directly from `docs/` and `src/runtime/bot-sdk.d.ts`.
  * Every top-level declaration in `bot-sdk.d.ts` and every guide topic in `TOPICS` is guaranteed to be included.
  */
 export function buildCamelBotSkills(options: BuildSkillsOptions = {}): SkillPackage[] {
   const templates = options.templates !== false;
-  const declarations = parseSdkDeclarations(options.sdk ?? BOT_SDK);
+  const declarations = options.sdk === undefined
+    ? (defaultSdkDeclarations ??= parseSdkDeclarations())
+    : parseSdkDeclarations(options.sdk);
   const declsBySkill = new Map<string, ParsedSdkDeclaration[]>();
   for (const decl of declarations) {
     const slug = skillForDeclaration(decl);
@@ -713,17 +731,26 @@ export function skillContentHash(skill: Pick<SkillPackage, "name" | "description
   return createHash("sha256").update(payload).digest("hex");
 }
 
+/** Identifies the exact catalog written by a sync. */
+export function skillCatalogHash(skills: readonly SkillPackage[]): string {
+  return createHash("sha256").update(JSON.stringify(skills.map(skill => [skill.slug, skillContentHash(skill)]))).digest("hex");
+}
+
+export type SkillSyncCacheEntry = { localHash: string; remoteHash: string };
+
 /**
  * In-process memory of `(client -> slug -> { localHash, remoteHash })` so repeated syncs stay idempotent
  * even if CamelRun computes `contentHash` with a different canonical serialization than `skillContentHash`.
  */
-const syncedHashes = new WeakMap<object, Map<string, { localHash: string; remoteHash: string }>>();
+const syncedHashes = new WeakMap<CamelRunSkillsClient, Map<string, SkillSyncCacheEntry>>();
 
 export interface SyncSkillsOptions {
   /** Prefix to list & prune stale skills under (defaults to `"camel-bots/"`). */
   prefix?: string;
   /** Explicit skills to sync (defaults to `CAMEL_BOT_SKILLS`). */
   skills?: readonly SkillPackage[];
+  /** Hash pairs remembered by slug from earlier syncs (defaults to the client's in-process cache). */
+  cache?: Map<string, SkillSyncCacheEntry>;
   /** Abort signal for all HTTP calls. */
   signal?: AbortSignal;
   /** Emit structured JSON logs (`camelrun_skills_synced` / `camelrun_skills_sync_failed`). Defaults to `true`. */
@@ -761,10 +788,10 @@ export async function syncCamelRunSkills(
   try {
     const remoteList = await client.listSkills(prefix, options.signal);
     const remoteBySlug = new Map<string, CamelRunSkillSummary>(remoteList.map(item => [item.slug, item]));
-    let cache = syncedHashes.get(client as object);
+    let cache = options.cache ?? syncedHashes.get(client);
     if (!cache) {
       cache = new Map();
-      syncedHashes.set(client as object, cache);
+      syncedHashes.set(client, cache);
     }
 
     const desiredSlugs = new Set<string>();

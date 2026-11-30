@@ -6,15 +6,17 @@
  * and `PictureError` invariants.
  */
 
-import { imageInfo } from "./image-info.ts";
 import {
+  ASSET_PICTURE,
   checkPictureInput,
+  PAGE_PICTURE_SIDES,
   PICTURE_LIMITS,
   PictureError,
+  pngHasAlpha,
+  redrawnPictureInfo,
+  type RedrawnAsset,
   type RedrawnPicture,
 } from "./picture.ts";
-
-const MAX_OUTPUT_SIDE = 2048;
 
 export interface CloudflareImagesTransformResult {
   response?(): Response;
@@ -94,83 +96,54 @@ async function readTransformOutput(result: unknown): Promise<Uint8Array> {
   throw new PictureError("worker");
 }
 
-/**
- * Create a picture redraw function backed by Cloudflare's `env.IMAGES` binding.
- *
- * - Validates upload bytes via `checkPictureInput(bytes)` (<= 10 MiB, PNG/JPEG/GIF/WebP magic).
- * - Checks decoded dimensions via `imagesBinding.info(...)` against `PICTURE_LIMITS.pixels`.
- * - Re-encodes as JPEG (quality 85, `scale-down` within 2048x2048), stripping EXIF/XMP metadata.
- * - Verifies output size <= `PICTURE_LIMITS.outputBytes` (2 MiB) and valid JPEG magic/header.
- */
-export function createCloudflareImagesRedraw(
-  imagesBinding: CloudflareImagesBinding,
-): (bytes: Uint8Array) => Promise<RedrawnPicture> {
-  return async (bytes: Uint8Array): Promise<RedrawnPicture> => {
+export function createCloudflareImagesRedraw(images: CloudflareImagesBinding): (bytes: Uint8Array) => Promise<RedrawnPicture> {
+  return async bytes => {
     checkPictureInput(bytes);
-
-    let info: CloudflareImagesInfo;
-    try {
-      info = await imagesBinding.info(bytesToStream(bytes));
-    } catch (error) {
-      if (error instanceof PictureError) throw error;
-      throw new PictureError("corrupt", { cause: error });
-    }
-
-    const inWidth = info?.width ?? 0;
-    const inHeight = info?.height ?? 0;
-    if (!Number.isInteger(inWidth) || !Number.isInteger(inHeight) || inWidth < 1 || inHeight < 1) {
-      throw new PictureError("corrupt");
-    }
-    if (inWidth * inHeight > PICTURE_LIMITS.pixels) {
-      throw new PictureError("pixels");
-    }
-
-    let outBytes: Uint8Array;
-    try {
-      const transformed = await imagesBinding
-        .input(bytesToStream(bytes))
-        .transform({ fit: "scale-down", width: MAX_OUTPUT_SIDE, height: MAX_OUTPUT_SIDE })
-        .output({ format: "image/jpeg", quality: 85 });
-      outBytes = await readTransformOutput(transformed);
-    } catch (error) {
-      if (error instanceof PictureError) throw error;
-      const msg = error instanceof Error ? error.message : "";
-      if (/pixel limit/i.test(msg)) throw new PictureError("pixels", { cause: error });
-      throw new PictureError("corrupt", { cause: error });
-    }
-
-    if (outBytes.byteLength === 0) {
-      throw new PictureError("corrupt");
-    }
-    if (outBytes.byteLength > PICTURE_LIMITS.outputBytes) {
-      throw new PictureError("output");
-    }
-    if (
-      outBytes.byteLength < 4 ||
-      outBytes[0] !== 0xff ||
-      outBytes[1] !== 0xd8 ||
-      outBytes[2] !== 0xff
-    ) {
-      throw new PictureError("worker");
-    }
-
-    const outInfo = imageInfo(outBytes);
-    if (
-      outInfo?.format !== "jpeg" ||
-      outInfo.width < 1 ||
-      outInfo.width > MAX_OUTPUT_SIDE ||
-      outInfo.height < 1 ||
-      outInfo.height > MAX_OUTPUT_SIDE ||
-      outInfo.width * outInfo.height > PICTURE_LIMITS.pixels
-    ) {
-      throw new PictureError("worker");
-    }
-
-    return {
-      bytes: outBytes,
-      width: outInfo.width,
-      height: outInfo.height,
-      format: "jpg",
-    };
+    return redraw(images, bytes, PAGE_PICTURE_SIDES, PICTURE_LIMITS.outputBytes, "jpg", 85);
   };
+}
+
+export function createCloudflareImagesAssetRedraw(images: CloudflareImagesBinding): (bytes: Uint8Array) => Promise<RedrawnAsset> {
+  return async bytes => {
+    checkPictureInput(bytes, "asset");
+    return redraw(images, bytes, ASSET_PICTURE.sides, ASSET_PICTURE.outputBytes, pngHasAlpha(bytes) ? "png" : "jpg", ASSET_PICTURE.jpegQuality);
+  };
+}
+
+async function redraw<F extends RedrawnAsset["format"]>(images: CloudflareImagesBinding, bytes: Uint8Array,
+  sides: readonly number[], maxBytes: number, format: F, jpegQuality: number) {
+  let info: CloudflareImagesInfo;
+  try {
+    info = await images.info(bytesToStream(bytes));
+  } catch (error) {
+    if (error instanceof PictureError) throw error;
+    throw new PictureError("corrupt", { cause: error });
+  }
+  const inWidth = info?.width ?? 0, inHeight = info?.height ?? 0;
+  if (!Number.isInteger(inWidth) || !Number.isInteger(inHeight) || inWidth < 1 || inHeight < 1) throw new PictureError("corrupt");
+  if (inWidth * inHeight > PICTURE_LIMITS.pixels) throw new PictureError("pixels");
+
+  const alpha = format === "png";
+  for (const side of sides) {
+    let output: Uint8Array;
+    try {
+      // Cloudflare defaults transparent pixels to white. Setting quality on a PNG selects palette PNG8.
+      const transformed = await images.input(bytesToStream(bytes))
+        .transform({ fit: "scale-down", width: side, height: side, ...(alpha ? { background: "rgba(0,0,0,0)" } : {}) })
+        .output(alpha ? { format: "image/png" } : { format: "image/jpeg", quality: jpegQuality });
+      output = await readTransformOutput(transformed);
+    } catch (error) {
+      if (error instanceof PictureError) throw error;
+      if (error instanceof Error && /pixel limit/i.test(error.message)) throw new PictureError("pixels", { cause: error });
+      throw new PictureError("corrupt", { cause: error });
+    }
+    if (!output.byteLength) throw new PictureError("corrupt");
+    if (output.byteLength > maxBytes) continue;
+    const size = redrawnPictureInfo(output, format, side);
+    if (!size) throw new PictureError("worker");
+    const { width, height } = size;
+    if (alpha && !pngHasAlpha(output)) console.log(JSON.stringify({ type: "image_asset_alpha_dropped", width, height }));
+    return { bytes: output, width, height, format };
+  }
+  throw new PictureError("output");
 }

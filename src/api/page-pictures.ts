@@ -78,12 +78,32 @@ export function pictureFailure(error: unknown, bot: string | null, user: string 
 }
 
 /** Every refusal, without rate suppression or the error's text (which may contain a URL). */
-export function logPictureRefusal(scope: PictureScope, user: string | null, error: unknown): void {
+export function logPictureRefusal(scope: PictureScope | { bot: string; asset: string | null }, user: string | null, error: unknown): void {
   const detail = error as { reason?: string; moderation_id?: string | null; moderation_sexual?: number | null } | null;
   console.log(JSON.stringify({ type: "picture_refused", ...scope, user,
     reason: error instanceof ApiError ? detail?.reason ?? error.code : error instanceof PictureError ? `picture_${error.code}` : "picture_failed",
     ...(detail?.moderation_id !== undefined ? { moderation_id: detail.moderation_id, moderation_sexual: detail.moderation_sexual } : {}),
   }));
+}
+
+export async function takePictureAttempt(db: Db, user: string): Promise<void> {
+  const limit = await transaction<"hour" | "minute" | null>(db, async sql => {
+    await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
+    // One cutoff for both windows, taken after any wait for the previous attempt to commit.
+    const { rows: [counts] } = await sql.query<{ hour: number; minute: number }>(`select count(*)::int as hour,
+      count(*) filter (where attempted_at > statement_timestamp() - interval '1 minute')::int as minute
+      from page_picture_attempts where uploader = $1 and attempted_at > statement_timestamp() - interval '1 hour'`, [user]);
+    if (counts.hour >= PICTURE_QUOTAS.hour) return "hour";
+    if (counts.minute >= PICTURE_QUOTAS.minute) return "minute";
+    await sql.query("insert into page_picture_attempts (uploader) values ($1)", [user]);
+    return null;
+  });
+  if (limit) {
+    limitHit(`pictures_person_${limit}`, null, user, PICTURE_QUOTAS[limit]);
+    throw new ApiError(429, `pictures_${limit}_limit`, limit === "hour"
+      ? "You've uploaded a lot of pictures. Try again in an hour."
+      : "You've uploaded a lot of pictures. Try again in a minute.", undefined, limit === "hour" ? 3600 : 60);
+  }
 }
 
 type PictureOptions = {
@@ -121,30 +141,10 @@ export class PagePictures {
     }
   }
 
-  private async takeAttempt(user: string): Promise<void> {
-    const limit = await transaction<"hour" | "minute" | null>(this.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
-      // One cutoff for both windows, taken after any wait for the previous attempt to commit.
-      const { rows: [counts] } = await sql.query<{ hour: number; minute: number }>(`select count(*)::int as hour,
-        count(*) filter (where attempted_at > statement_timestamp() - interval '1 minute')::int as minute
-        from page_picture_attempts where uploader = $1 and attempted_at > statement_timestamp() - interval '1 hour'`, [user]);
-      if (counts.hour >= PICTURE_QUOTAS.hour) return "hour";
-      if (counts.minute >= PICTURE_QUOTAS.minute) return "minute";
-      await sql.query("insert into page_picture_attempts (uploader) values ($1)", [user]);
-      return null;
-    });
-    if (limit) {
-      limitHit(`pictures_person_${limit}`, null, user, PICTURE_QUOTAS[limit]);
-      throw new ApiError(429, `pictures_${limit}_limit`, limit === "hour"
-        ? "You've uploaded a lot of pictures. Try again in an hour."
-        : "You've uploaded a lot of pictures. Try again in a minute.", undefined, limit === "hour" ? 3600 : 60);
-    }
-  }
-
   /** Charge before reading/checking the body. Commit the attempt even when decoding, scanning or storage fails. */
   async upload(scope: PictureScope, user: string, input: Uint8Array | (() => Promise<Uint8Array>), authorize: () => Promise<void>): Promise<{ id: string; width: number; height: number; url: string }> {
     try {
-      await this.takeAttempt(user);
+      await takePictureAttempt(this.db, user);
       return await this.store(scope, user, typeof input === "function" ? await input() : input, authorize);
     } catch (error) {
       logPictureRefusal(scope, user, error);
@@ -223,6 +223,13 @@ export class PagePictures {
       and bot_id = $2 and guild_id = $3 and preview = $4 and removed_at is null`, [wanted, scope.bot, scope.guild, scope.preview]);
     for (const row of rows) result[row.id] = await this.sign(row);
     return result;
+  }
+
+  async sizes(scope: PictureScope, ids: string[]) {
+    const { rows } = await this.db.query<Pick<PictureRow, "id" | "bytes" | "width" | "height">>(
+      `select id, bytes, width, height from page_pictures where id = any($1::text[])
+       and bot_id = $2 and guild_id = $3 and preview = $4 and removed_at is null`, [ids, scope.bot, scope.guild, scope.preview]);
+    return new Map(rows.map(({ id, ...size }) => [id, size]));
   }
 
   /** Each post checks the row and reads storage. No picture bytes are cached on the node. */

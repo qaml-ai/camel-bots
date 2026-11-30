@@ -1,5 +1,5 @@
 import { PICTURE_ID, type PagePictures, type PictureScope } from "../api/page-pictures.ts";
-import type { OutgoingMessage } from "../types.ts";
+import type { OutgoingFile, OutgoingMessage } from "../types.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { checkFiles, FILE_LIMITS } from "./files.ts";
 import { mapPictureMedia } from "./picture-media.ts";
@@ -30,21 +30,46 @@ export function pictureIds(message: OutgoingMessage | string): Set<string> {
   return ids;
 }
 
+function hasBoundFiles(files: unknown): boolean {
+  return Array.isArray(files) && files.some(file => typeof file?.guild === "string");
+}
+
+export function hasPictures(message: OutgoingMessage | string): boolean {
+  try {
+    return !!message && typeof message === "object" && !Array.isArray(message)
+      && (hasBoundFiles(message.files) || pictureIds(message).size > 0);
+  }
+  catch { return false; } // Leave malformed media to message validation.
+}
+
 /** Resolve for each post, from storage. The map only deduplicates repeated slots within this message. */
 export async function attachPictures(message: OutgoingMessage | string, pictures: Pick<PagePictures, "read"> | undefined,
   scope: PictureScope, warn: (message: string) => void,
   options: { targetGuild?: string | null | (() => Promise<string | null>); reads?: PictureReads } = {}): Promise<OutgoingMessage | string> {
   if (!message || typeof message !== "object" || Array.isArray(message)) return message;
   const ids = pictureIds(message);
+  const attachments = message.files;
+  const bound = hasBoundFiles(attachments) ? attachments : undefined;
   // Ordinary messages must reach validation unchanged, including its warnings and their order.
-  if (!ids.size) return message;
-  const files = message.files === undefined ? [] : checkFiles(message.files);
-  let bytes = files.reduce((total, file) => total + file.data.byteLength, 0);
+  if (!ids.size && !bound) return message;
+  let files: OutgoingFile[] = !bound && attachments !== undefined ? checkFiles(attachments) : [];
   const urls = new Map<string, string>();
   const targetGuild = typeof options.targetGuild === "function" ? await options.targetGuild()
     : options.targetGuild === undefined ? scope.guild : options.targetGuild;
   const reads = options.reads ?? new PictureReads();
   const warnings = new Set<string>();
+  const omitted = new Set<string>();
+  if (bound) {
+    const kept = bound.filter(file => {
+      if (typeof file?.guild !== "string" || (targetGuild && file.guild === targetGuild)) return true;
+      warnings.add(PICTURE_SERVER_WARNING);
+      omitted.add(`attachment://${file.name}`);
+      return false;
+    });
+    if (!omitted.size && !ids.size) return message;
+    files = checkFiles(kept);
+  }
+  let bytes = files.reduce((total, file) => total + file.data.byteLength, 0);
   for (const id of ids) {
     if (!targetGuild || targetGuild !== scope.guild) { warnings.add(PICTURE_SERVER_WARNING); continue; }
     if (PICTURE_ID.test(id) && scope.guild && pictures && !reads.take(scope.bot)) { warnings.add(PICTURE_READ_WARNING); continue; }
@@ -59,9 +84,11 @@ export async function attachPictures(message: OutgoingMessage | string, pictures
     checkFiles(files);
     urls.set(id, `attachment://${name}`);
   }
-  const result = mapPictureMedia(message, url => url === "" || url === null ? undefined
-    : typeof url === "string" && ids.has(url) ? urls.get(url) : url) as OutgoingMessage;
-  if (urls.size) result.files = files;
+  const result = mapPictureMedia(message, url => {
+    if (url === "" || url === null || (typeof url === "string" && omitted.has(url))) return undefined;
+    return typeof url === "string" && ids.has(url) ? urls.get(url) : url;
+  }) as OutgoingMessage;
+  if (urls.size || bound) result.files = files;
   if (warnings.size) {
     for (const warning of warnings) warn(warning);
     const fallback = [...warnings][0];

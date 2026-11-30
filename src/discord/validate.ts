@@ -156,7 +156,7 @@ export interface DiscordMessagePayload {
   /** The files' metadata, `id` their index in `files` (an edit's replace the message's attachments). */
   attachments?: Array<{ id: number; filename: string }>;
   /** Uploaded with the payload as multipart `files[n]`; never part of its JSON. */
-  files?: Array<Required<OutgoingFile>>;
+  files?: Array<Required<Omit<OutgoingFile, "guild">>>;
 }
 
 /** By default bot output may ping users it names, never roles, @everyone or @here. */
@@ -653,7 +653,7 @@ function layoutComponent(value: unknown, at: string, state: LayoutState, inConta
  * A layout message's components, as Discord takes them, with their limits: 40 components and 4000 characters of text in
  * all; in a DM with a name line, one component and the line's characters fewer (the line is a text component of its own).
  */
-function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<OutgoingFile>>, keepAttachments: boolean): unknown[] {
+function layout(value: unknown, ctx: Context, files: ReadonlyArray<Required<Omit<OutgoingFile, "guild">>>, keepAttachments: boolean): unknown[] {
   const state: LayoutState = { customId: customIds(ctx), ctx, files: new Map(files.map((file) => [file.name, file.contentType])), shown: new Set(), components: 0, chars: 0, keepAttachments };
   const top = array(value, "layout", Limits.layoutComponents);
   if (top.length === 0) throw new ValidationError("layout must not be empty");

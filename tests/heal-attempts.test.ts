@@ -175,6 +175,20 @@ test("replayEvents: the live host's validation fails the same in replay, against
   assert.deepEqual(empty.map(entry => entry.kind), ["state:sql_schema", "state:sql_schema"]);
 });
 
+test("replayEvents: a card can draw a saved image and a server picture", { skip }, async () => {
+  const { script, manifest } = await bundleBot({ "bot.ts": `
+    export const manifest = { commands: [{ name: "stats", description: "Show the card" }] };
+    export default { async command(event, ctx) {
+      const card = await ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1">' +
+        '<image href="asset:card" width="1" height="1"/><image href="pic_aaaaaaaaaaaaaaaaaaaaaaaaaa" x="1" width="1" height="1"/></svg>');
+      await ctx.reply({ files: [card] });
+    } };
+  ` }, "bot.ts", { pool });
+  const events = [{ id: "1", payload: capturePayload(command("500000000000000001", 1)) }];
+  const runs = await replayEvents({ bot: "b-stats", script, manifest, events, database: null, pool });
+  assert.deepEqual(runs.map(run => [run.event, run.ok]), [["1", true]], JSON.stringify(runs));
+});
+
 test("replayEvents: missing tables and columns reproduce on the copied schema, repairs roll back between events", { skip }, async () => {
   for (const [query, repair] of [
     ["select count(*) as n from feeds", 'await ctx.sql.exec("create table if not exists feeds (id integer primary key)");'],

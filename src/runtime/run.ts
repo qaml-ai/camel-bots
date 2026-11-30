@@ -12,7 +12,8 @@ import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
 import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
 import { imageInfo } from "./image-info.ts";
-import { IMAGE_RENDER_LIMITS, encodeRgbaToPng, normalizePngName, renderSvgToPng } from "./image-render.ts";
+import { IMAGE_RENDER_LIMITS, RenderPlatformError, checkRenderOptions, checkSvgBytes, encodeRgbaToPng, normalizePngName, renderSvgToPng, type RenderedPng } from "./image-render.ts";
+import { resolveSvgPictures, SvgPictureCache } from "./svg-pictures.ts";
 import { executeCode, type CodeExecutor, type CodeResult, type ToolBridge } from "./codemode.ts";
 import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
@@ -44,9 +45,9 @@ const MAX_OUTPUT_CHARACTERS = 128_000;
 export const TOOL_RESULT_CHARACTERS = 64_000;
 /** A webhook body's text per webhook_body call: prelude.js reads parts of this size until a shorter one. */
 const WEBHOOK_BODY_PART = 16_384;
-/** Tools that wait on something slow: the event's clock stops while one runs (EventClock). Discord's calls are slow at times. */
-const AI_TOOLS: ReadonlySet<string> = new Set(["ai", "images_generate", "transcribe", "decide"]);
-const waits = (tool: string) => AI_TOOLS.has(tool) || tool.startsWith("discord_");
+/** Tools that wait on something slow: the event's clock stops while one runs (EventClock). AI, the SVG renderer, and Discord's calls at times. */
+const SLOW_TOOLS: ReadonlySet<string> = new Set(["ai", "images_generate", "images_render_svg", "images_encode_png", "transcribe", "decide"]);
+const waits = (tool: string) => SLOW_TOOLS.has(tool) || tool.startsWith("discord_");
 
 function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   const resolved = { ...EVENT_LIMITS.defaults, ...limits };
@@ -413,7 +414,7 @@ export const VOICE_OUTPUT = Object.freeze({ sayChars: 4_000, promptChars: 2_000,
  * What ctx.voice.play plays: an https URL (a string, or an attachment's `url`), which camelRun reads as it plays, or a
  * file of this event (`handle`: fetched, made, or bytes the bot gave), sent as its bytes.
  */
-const audioSource = (value: unknown, files: { get(handle: unknown, name: string): { data: Uint8Array } }): { url: string } | { bytes: Uint8Array } => {
+const audioSource = (value: unknown, files: EventFiles): { url: string } | { bytes: Uint8Array } => {
   const https = (url: string, at: string) => {
     let parsed: URL;
     try { parsed = new URL(url); } catch { throw new TypeError(`${at} must be an https URL of an audio file or stream`); }
@@ -423,7 +424,7 @@ const audioSource = (value: unknown, files: { get(handle: unknown, name: string)
   if (typeof value === "string") return https(value, "source");
   const given = record(value, "source");
   if (given.handle === undefined) return https(string(given.url, "source.url"), "source.url");
-  const { data } = files.get(given.handle, "source");
+  const { data } = files.get(given.handle, "source", "ctx.voice.play");
   if (data.byteLength > VOICE_OUTPUT.uploadBytes) throw new TypeError(`source is over ${VOICE_OUTPUT.uploadBytes / 1024 / 1024} MB, the most a file to play may be: give an https URL for a bigger one`);
   return { bytes: data };
 };
@@ -503,13 +504,21 @@ export function fetchedName(url: string, contentType: string): string {
   return `${stem}.${extension ?? "bin"}`;
 }
 
+interface EventFile {
+  chunks: Buffer[];
+  bytes: number;
+  name?: string;
+  contentType?: string;
+  guild?: string;
+}
+
 /**
  * The files a bot uses in one event, by handle: the bytes it uploads (`file_put`, in chunks small enough for the
  * bridge), and the images it makes. Its messages and image edits name them by handle, so their bytes cross the bridge
  * once, or (an image made) never.
  */
 class EventFiles {
-  readonly #files = new Map<string, { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }>();
+  readonly #files = new Map<string, EventFile>();
   #bytes = 0;
   #next = 0;
 
@@ -521,7 +530,7 @@ class EventFiles {
     this.#bytes += bytes;
   }
 
-  #create(entry: { chunks: Buffer[]; bytes: number; name?: string; contentType?: string }) {
+  #create(entry: EventFile) {
     if (this.#files.size >= EVENT_FILES.files) throw new RangeError(`an event has ${EVENT_FILES.files} files at most`);
     const handle = `file-${++this.#next}`;
     this.#files.set(handle, entry);
@@ -548,30 +557,43 @@ class EventFiles {
   }
 
   /** Remove a temporary upload handle and return its bytes to the event's budget. */
-  drop(handle: string): void {
+  dropUpload(handle: string): void {
     const entry = this.#files.get(handle);
-    if (!entry) return;
+    if (!entry || entry.name !== undefined) return;
     this.#files.delete(handle);
     this.#bytes = Math.max(0, this.#bytes - entry.bytes);
   }
 
-  add(data: Uint8Array, name: string, contentType: string): string {
+  add(data: Uint8Array, name: string, contentType: string, guild?: string): string {
     this.#room(data.byteLength);
-    return this.#create({ chunks: [Buffer.from(data.buffer, data.byteOffset, data.byteLength)], bytes: data.byteLength, name, contentType });
+    return this.#create({ chunks: [Buffer.from(data.buffer, data.byteOffset, data.byteLength)], bytes: data.byteLength, name, contentType, guild });
   }
 
-  get(handle: unknown, name: string): { data: Uint8Array; name?: string; contentType?: string } {
+  #entry(handle: unknown, name: string, use?: string): EventFile {
     const entry = typeof handle === "string" ? this.#files.get(handle) : undefined;
     if (!entry) throw new TypeError(`${name} is no file of this event: an image or file is used in the event that made it`);
+    if (entry.guild !== undefined && use) {
+      throw new TypeError(`${name} was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed to its members: ${use} can't take it.`);
+    }
+    return entry;
+  }
+
+  /** Check an upload before joining or decoding any chunks. */
+  size(handle: unknown, name: string, use: string): number {
+    return this.#entry(handle, name, use).bytes;
+  }
+
+  get(handle: unknown, name: string, use?: string) {
+    const entry = this.#entry(handle, name, use);
     if (entry.chunks.length > 1) entry.chunks = [Buffer.concat(entry.chunks)];
     const chunk = entry.chunks[0]!;
     const data = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    return { data, ...(entry.name ? { name: entry.name } : {}), ...(entry.contentType ? { contentType: entry.contentType } : {}) };
+    return { data, name: entry.name, contentType: entry.contentType, guild: entry.guild };
   }
 
   /** ctx.files.read: `readChunk` bytes of a file from `at`, as base64, and its size; files over `readBytes` refused. */
   read(handle: unknown, at: unknown): { data: string; size: number } {
-    const { data } = this.get(handle, "the file");
+    const { data } = this.get(handle, "the file", "ctx.files.read");
     if (data.byteLength > EVENT_FILES.readBytes) throw new RangeError(`the file is ${(data.byteLength / 1024 / 1024).toFixed(1)} MiB; ctx.files.read takes ${EVENT_FILES.readBytes / 1024 / 1024} MiB at most (attach it, or give it to ctx.ai, by itself)`);
     if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0 || at > data.byteLength) throw new RangeError("at must be an offset within the file");
     return { data: Buffer.from(data.buffer, data.byteOffset + at, Math.min(EVENT_FILES.readChunk, data.byteLength - at)).toString("base64"), size: data.byteLength };
@@ -591,8 +613,8 @@ class EventFiles {
  */
 function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sharedOpen: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording>; platformFault(): boolean } {
   // Whether a call failed on the platform's side (EventOutcome.platform): Postgres's own refusal of a statement of
-  // ours, in any call, or a ctx.schedule call that lost its connection (only Postgres is behind those; a ctx.fetch's
-  // refused connection is the bot's to handle).
+  // ours, in any call, a ctx.schedule call that lost its connection (only Postgres is behind those; a ctx.fetch's
+  // refused connection is the bot's to handle), or renderSvg's storage or renderer (RenderPlatformError).
   let platformFault = false;
   const files = new EventFiles();
   // A model that hasn't answered by then fails the call, not the event.
@@ -620,7 +642,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       const name = optional(file.name, `${at}.name`, string) ?? stored.name;
       if (!name) throw new TypeError(`${at} needs a name`);
       const contentType = optional(file.contentType, `${at}.contentType`, string) ?? stored.contentType;
-      return { name, data: stored.data, ...(contentType ? { contentType } : {}) };
+      return { name, data: stored.data, ...(stored.guild !== undefined ? { guild: stored.guild } : {}), ...(contentType ? { contentType } : {}) };
     }) } as OutgoingMessage;
   };
   /** An image to edit: an attachment (camelRun fetches its URL) or an event's file, PNG, JPEG or WebP. */
@@ -633,7 +655,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       if (typeof given.size === "number" && given.size > IMAGE_INPUT.bytes) throw new TypeError(`${at} is over 25 MB, the most an image to edit may be`);
       return { url };
     }
-    const stored = files.get(given.handle, at);
+    const stored = files.get(given.handle, at, "ctx.images.generate");
     const name = (optional(given.name, `${at}.name`, string) ?? stored.name)?.toLowerCase();
     const type = contentType ?? stored.contentType ?? (name ? Object.entries(EXTENSIONS).find(([, ext]) => name.endsWith(`.${ext}`))?.[0] : undefined);
     if (!type || !IMAGE_INPUT.types.includes(type)) throw new TypeError(`${at} is ${type ?? "of no known type"}; images to edit are PNG, JPEG or WebP (give its contentType)`);
@@ -641,14 +663,14 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     return { data: stored.data, contentType: type };
   };
   /** An image for ctx.ai's or an agent's model: an attachment (camelRun fetches its URL) or an event's file; the host checks its type and size. */
-  const aiImage = (value: unknown, at: string): AiImage => {
+  const aiImage = (value: unknown, at: string, use?: string): AiImage => {
     const given = record(value, at);
     const name = optional(given.name, `${at}.name`, string), contentType = optional(given.contentType, `${at}.contentType`, string);
     if (given.handle === undefined) {
       const url = attachmentUrl(given, at, own);
       return { url, ...(name ? { name } : {}), ...(contentType ? { contentType } : {}), ...(typeof given.size === "number" ? { size: given.size } : {}) };
     }
-    const stored = files.get(given.handle, at);
+    const stored = files.get(given.handle, at, use);
     const file = name ?? stored.name, type = contentType ?? stored.contentType;
     return { data: stored.data, ...(file ? { name: file } : {}), ...(type ? { contentType: type } : {}) };
   };
@@ -701,7 +723,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     } else {
       const given = record(value, "image");
       if (given.handle !== undefined) {
-        const stored = files.get(given.handle, "image");
+        const stored = files.get(given.handle, "image", "an emoji or sticker");
         return { data: stored.data, ...(stored.contentType ? { contentType: stored.contentType } : {}) };
       }
       if (given.format === "lottie") throw new TypeError("a Lottie sticker can't be copied: only Discord's own servers have them");
@@ -711,12 +733,33 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     if (response.status !== 200 || !response.bytes) throw new TypeError(`image: Discord's CDN answered ${response.status} for ${url}`);
     return { data: response.bytes, ...(response.headers["content-type"] ? { contentType: response.headers["content-type"] } : {}) };
   };
-  const aiImages = (value: unknown) => {
+  const aiImages = (value: unknown, use?: string) => {
     if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
-    return value.map((entry, index) => aiImage(entry, `images[${index}]`));
+    return value.map((entry, index) => aiImage(entry, `images[${index}]`, use));
   };
   let made = 0;
   let rendered = 0;
+  let renders: Promise<unknown> = Promise.resolve();
+  const cache = new SvgPictureCache();
+  function checkRenderCount() {
+    if (rendered >= IMAGE_RENDER_LIMITS.perEvent) {
+      throw new RangeError(`ctx.images.renderSvg / encodePng can be called at most ${IMAGE_RENDER_LIMITS.perEvent} times per event`);
+    }
+  }
+  function queueRender<T>(signal: AbortSignal, draw: () => Promise<T>) {
+    rendered++;
+    const result = renders.then(() => {
+      signal.throwIfAborted();
+      return draw();
+    });
+    renders = result.catch(() => {});
+    return result;
+  }
+  function addPng(png: RenderedPng, name: string, guild?: string) {
+    if (!name) name = `image-${++made}.png`;
+    const handle = files.add(png.data, name, "image/png", guild);
+    return { handle, name, contentType: "image/png", size: png.data.byteLength, width: png.width, height: png.height };
+  }
   // One statement at a time, in the order the bot made them (BotHost.sql): the guest sends its calls in order, and
   // each starts only once the one before it has settled, so a Promise.all keeps its order, in a transaction or out.
   let statements: Promise<unknown> = Promise.resolve();
@@ -734,7 +777,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     : { sql: host.sql, get open() { return transaction.open; }, set open(value: number) { transaction.open = value; } };
   const channel = (value: unknown) => optional(value, "channel", string) ?? event.channel ?? (() => { throw new TypeError("This event has no channel: pass one"); })();
   const errorLimits = new Map<string, "day">();
-  const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>) => Promise<unknown>> = {
+  const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>> = {
     reply: args => host.discord.reply(event, message(args.message)),
     discord_send: args => host.discord.send(string(args.channel, "channel"), message(args.message)),
     discord_edit: args => host.discord.edit(channel(args.channel), string(args.messageId, "messageId"), message(args.message)),
@@ -943,7 +986,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
       const audio = optional(args.audio, "audio", toAudioList);
-      const images = optional(args.images, "images", aiImages);
+      const images = optional(args.images, "images", value => aiImages(value));
       // Images alone reach the host, which says what they need with them.
       if (prompt === undefined && !messages && !audio?.length && !images?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
       return host.ai({
@@ -1006,7 +1049,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       });
       const audio = optional(options.audio, "audio", toAudioList);
       // As ctx.ai's: the host checks them, and what they need with them.
-      const images = optional(options.images, "images", aiImages);
+      const images = optional(options.images, "images", value => aiImages(value, "ctx.agent().send"));
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
         ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}), ...(audio?.length ? { audio } : {}),
         ...(images?.length ? { images } : {}),
@@ -1036,48 +1079,50 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       const name = `image-${++made}.${EXTENSIONS[image.contentType] ?? "png"}`;
       return { handle: files.add(image.data, name, image.contentType), name, contentType: image.contentType, size: image.data.byteLength, width: image.width, height: image.height };
     },
-    images_render_svg: async args => {
-      const uploadedHandle = optional(args.handle, "handle", string);
+    images_render_svg: async (args, signal) => {
       try {
-        if (rendered >= IMAGE_RENDER_LIMITS.perEvent) {
-          throw new RangeError(`ctx.images.renderSvg / encodePng can be called at most ${IMAGE_RENDER_LIMITS.perEvent} times per event`);
-        }
-        const options = optional(args.options, "options", record) ?? {};
-        const svg = uploadedHandle !== undefined
-          ? Buffer.from(files.get(uploadedHandle, "svg").data).toString("utf8")
-          : string(args.svg, "svg");
-        const name = normalizePngName(options.name, `image-${made + 1}.png`);
-        const width = options.width === undefined || options.width === null ? undefined : options.width as number;
-        const height = options.height === undefined || options.height === null ? undefined : options.height as number;
-        const background = options.background === undefined || options.background === null ? undefined : options.background as string;
-        rendered++;
-        const png = await renderSvgToPng(svg, {
-          ...(width !== undefined ? { width } : {}),
-          ...(height !== undefined ? { height } : {}),
-          ...(background !== undefined ? { background } : {}),
+        checkRenderCount();
+        const given = optional(args.options, "options", record) ?? {};
+        const options = checkRenderOptions({
+          width: given.width ?? undefined, height: given.height ?? undefined, background: given.background ?? undefined,
         });
-        if (options.name === undefined || options.name === null) made++;
-        const handle = files.add(png.data, name, "image/png");
-        return { handle, name, contentType: "image/png", size: png.data.byteLength, width: png.width, height: png.height };
+        const name = normalizePngName(given.name, "");
+        const upload = optional(args.handle, "handle", string);
+        if (upload !== undefined) checkSvgBytes(files.size(upload, "svg", "ctx.images.renderSvg"));
+        const input = upload === undefined ? string(args.svg, "svg") : undefined;
+        return await queueRender(signal, async () => {
+          let svg = input;
+          if (upload !== undefined) {
+            // A direct file_put could have appended a chunk while this render waited.
+            checkSvgBytes(files.size(upload, "svg", "ctx.images.renderSvg"));
+            const { data } = files.get(upload, "svg");
+            svg = Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8");
+          }
+          const resolved = await resolveSvgPictures(svg, host.images, { bot: event.bot, cache, signal });
+          const png = await renderSvgToPng(resolved.svg as string, options, {
+            maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes, pictures: resolved.pictures, signal,
+          });
+          signal.throwIfAborted();
+          return addPng(png, name, resolved.server ? event.guild ?? "" : undefined);
+        });
       } finally {
-        if (uploadedHandle !== undefined) files.drop(uploadedHandle);
+        if (typeof args.handle === "string") files.dropUpload(args.handle);
       }
     },
-    images_encode_png: async args => {
-      const uploadedHandle = string(args.handle, "rgba");
+    images_encode_png: async (args, signal) => {
       try {
-        if (rendered >= IMAGE_RENDER_LIMITS.perEvent) {
-          throw new RangeError(`ctx.images.renderSvg / encodePng can be called at most ${IMAGE_RENDER_LIMITS.perEvent} times per event`);
-        }
-        const { data } = files.get(uploadedHandle, "rgba");
-        const name = normalizePngName(args.name, `image-${made + 1}.png`);
-        rendered++;
-        const png = await encodeRgbaToPng(data, args.width, args.height);
-        if (args.name === undefined || args.name === null) made++;
-        const handle = files.add(png.data, name, "image/png");
-        return { handle, name, contentType: "image/png", size: png.data.byteLength, width: png.width, height: png.height };
+        checkRenderCount();
+        const upload = string(args.handle, "rgba");
+        files.size(upload, "rgba", "ctx.images.encodePng");
+        const name = normalizePngName(args.name, "");
+        return await queueRender(signal, async () => {
+          const { data } = files.get(upload, "rgba");
+          const png = await encodeRgbaToPng(data, args.width, args.height);
+          signal.throwIfAborted();
+          return addPng(png, name);
+        });
       } finally {
-        files.drop(uploadedHandle);
+        if (typeof args.handle === "string") files.dropUpload(args.handle);
       }
     },
     // Listening in voice (the manifest's `listen`): the host checks the channel and the manifest.
@@ -1204,7 +1249,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
   };
   return {
     names: [...TOOL_NAMES],
-    async call(name, args) {
+    async call(name, args, signal) {
       // These calls give the same specific refusal through ctx and a direct bridge call, including data handlers.
       if (name === "discord_set_server_commands") serverCommandCaller(event, "setServerCommands");
       if (name === "discord_set_server_forms") serverCommandCaller(event, "setServerForms");
@@ -1212,11 +1257,11 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       // through ctx or the sandbox's `tools` directly. SQL writes are refused by BotShardDO too (readOnly).
       if (readOnly && !READ_TOOLS.has(name)) throw new Error(`${CTX_OF[name] ?? name}: ${READ_ONLY_REFUSAL}`);
       // The host's errors reach the bot as their message alone.
-      const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;
+      const call = () => tools[name as keyof typeof tools](args, signal) as Promise<unknown>;
       try { return (await (waits(name) ? clock.slow(call) : call())) ?? null; }
       catch (error) {
         const message = errorText(error).slice(0, 2000);
-        if (postgresError(error) || (name.startsWith("schedule_") && connectionLost(error))) platformFault = true;
+        if (error instanceof RenderPlatformError || postgresError(error) || (name.startsWith("schedule_") && connectionLost(error))) platformFault = true;
         if (error instanceof HostError && error.limit === "day") errorLimits.set(message, "day");
         else errorLimits.delete(message);
         throw new Error(message);

@@ -2,6 +2,8 @@ import { AppDmStops } from "../discord/dm-stops.ts";
 import { choseForDm } from "../discord/camel-app-rules.ts";
 import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { strangerSql } from "../api/guild-access.ts";
+import type { BotImageAssets } from "../api/image-assets.ts";
+import type { PagePictures } from "../api/page-pictures.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
@@ -19,6 +21,7 @@ import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor, type WorkerdScopeOptions } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
+import { svgPictureHost } from "../runtime/svg-pictures.ts";
 import { TurnExpired, storeGroup, type BotDatabaseLike, type BotStoreLike, type PageCallRecord } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
@@ -152,6 +155,8 @@ export interface DispatcherOptions {
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   publicUrl?: string;
   copies?: ServerCopies;
+  /** The bot's saved pictures for ctx.images.renderSvg. */
+  imageAssets?: Pick<BotImageAssets, "read" | "names" | "sizes">;
   /**
    * A bot's Discord and fetch caps across the processes serving it: `sync` joins what they took to this process's
    * windows before the bot's event runs, and publishes this process's after it (cloudflare-worker/src/bot-limits-do.ts).
@@ -183,7 +188,7 @@ export interface DispatcherOptions {
    * moderation breaker's limits (src/discord/breaker.ts).
    */
   discord: {
-    pictures?: DiscordHostOptions["pictures"];
+    pictures?: Pick<PagePictures, "read" | "sizes">;
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
@@ -1107,7 +1112,11 @@ export class Dispatcher {
       fetch: (url, init) => timed(outbound.fetch(event.bot, url, init)),
       ai: (request, options) => timed(ai.run(event.bot, request, options)),
       transcribe: (audio, options) => timed(ai.transcribe(event.bot, audio, options)),
-      images: { generate: (request, options) => timed(ai.image(event.bot, request, options)) },
+      images: {
+        generate: (request, options) => timed(ai.image(event.bot, request, options)),
+        ...svgPictureHost(event.bot, event.guild, false, this.options.imageAssets, this.options.discord.pictures),
+        takeFetch: () => outbound.takeRequest(event.bot),
+      },
       decide: (request, options) => timed(ai.decide(event.bot, request, options)),
       schedule: {
         every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data, version.manifest.storage === "server" ? event.guild : null, version.manifest.storage === "server")),
@@ -1613,7 +1622,11 @@ export class Dispatcher {
       ...(this.options.secrets ? { secrets: this.options.secrets.host(bot) } : {}),
       ai: (req, options) => ai.run(payer, req, options),
       transcribe: (audio, options) => ai.transcribe(payer, audio, options),
-      images: { generate: (request, options) => ai.image(payer, request, options) },
+      images: {
+        generate: (request, options) => ai.image(payer, request, options),
+        ...svgPictureHost(bot, event.guild, true, this.options.imageAssets, this.options.discord.pictures),
+        takeFetch: () => outbound.takeRequest(bot),
+      },
       // Each answer's probabilities in the preview's logs, so the builder (and the person) can tune the bot's thresholds.
       decide: async (req, options) => {
         const decided = await ai.decide(payer, req, options);
