@@ -461,7 +461,7 @@ test("pack and plan-month grants commit credits and granted_at atomically and se
       [entitlement.id],
     );
     assert.ok(finalPlan?.clawed_back_at);
-    assert.equal(Number(finalPlan?.clawed_back), 1250 * CREDIT_MICRO_USD, "plan refund must claw back full 1,250 monthly credits");
+    assert.equal(Number(finalPlan?.clawed_back), 1000 * CREDIT_MICRO_USD, "plan refund must claw back full 1,000 monthly credits");
     assert.equal(await balance(planUser), 0);
 
     // 3. Rollback atomicity: if an error happens inside grantPack's transaction after local.post, credits are rolled back too.

@@ -115,6 +115,7 @@ interface MonthRow {
   granted_at: Date | null; expired: string | null; expired_at: Date | null;
   /** Its credits are a camelRun lot that expires at the period's end: every month since the plan-lots migration (2026-11-03). */
   lot: boolean; lot_key?: string | null; provider?: string;
+  tier?: "plus" | "pro" | null; clawed_back?: boolean;
 }
 
 /** A product whose SKU id Discord doesn't list with its type: its purchases wait (checkSkus). */
@@ -712,7 +713,9 @@ export class Purchases implements PaidCredits {
         [s.id, start, s.user_id, entitlement.entitlement, entitlement.test, end, amount, tier]);
         await sql.query(
           `update credit_plan_months set expired_at = now()
-           where owner = $1 and granted_at is not null and expired_at is null and not (subscription = $2 and period_start = $3)`,
+           where owner = $1 and granted_at is not null and expired_at is null
+             and ((subscription = $2 and period_start <> $3)
+               or coalesce(period_end, period_start + interval '31 days') <= now())`,
           [s.user_id, s.id, start],
         );
         // Replay the recorded grant before topping it up. A lost receipt may belong to the old Plus price or tier.

@@ -108,7 +108,7 @@ test("CfWorkerdExec reports capsObserved to its per-request onCapObserved sink",
   await reply;
   guest.end();
   exec.close();
-  assert.deepEqual(got, [["bot-cf-1", { cap: "daily_read", limit: 250_000, value: 300_000, day }]]);
+  assert.deepEqual(got, [["bot-cf-1", { cap: "daily_read", limit: 250_000, value: 300_000, day, level: "limit" }]]);
 });
 
 test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope when workerd reports capsObserved", async () => {

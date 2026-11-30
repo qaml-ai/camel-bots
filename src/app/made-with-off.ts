@@ -165,7 +165,7 @@ export const tryLockMadeWithOwner = async (sql: Sql, owner: string): Promise<boo
 /** SQL for whether the recipient's stored plan covers one more bot, before the ownership swap. */
 const eligibleForPlan = (bot: string) => `exists (select 1 from bot_releases r join discord_bots d using (bot)
   where r.bot = ${bot} and (d.app is not null or exists (select 1 from bot_profiles p where p.bot = r.bot)))`;
-const storedTier = "coalesce(o.tier, case when o.plan then 'plus' else null end)";
+const storedTier = "coalesce(to_jsonb(o)->>'tier', case when o.plan then 'plus' else null end)";
 const transferPlanHasPlace = (bot: string, recipient: string) => `exists (select 1 from made_with_owners o where o.owner = ${recipient} and o.plan
   and ${eligibleForPlan(bot)}
   and (${storedTier} = 'pro' or (select count(*) from made_with_off m join app_bots owned using (bot)
