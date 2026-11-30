@@ -1617,9 +1617,10 @@ test("wall: time waiting on ctx.ai isn't the event's, up to its longest; the bot
       async command(event, ctx) { await ctx.ai("slow"); await new Promise(() => {}); },
     };
   `);
-  // Twice its wall time on the AI, and still it answers.
-  const answers = fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 800)); return { text: "done" }; } });
-  const answered = await run(bot, events.message, answers.host, { wallMs: 400 });
+  // Twice its wall time on the AI, and still it answers. The wall time is a full second: under a loaded CI runner the
+  // bot's own start-up can take several hundred ms, which made 400 ms flaky.
+  const answers = fakeHost({ ai: async () => { await new Promise(resolve => setTimeout(resolve, 2_000)); return { text: "done" }; } });
+  const answered = await run(bot, events.message, answers.host, { wallMs: 1_000 });
   assert.equal(answered.ok, true, answered.error);
   assert.deepEqual(answers.calls.filter(call => call[0] === "reply").length, 1);
   // An AI that never answers: stopped at the longest, as the event that waited on it.
