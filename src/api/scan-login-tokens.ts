@@ -39,16 +39,23 @@ export async function revokeScanLoginToken(sql: Sql, hashPrefix: string): Promis
   return revoked?.user_id ?? null;
 }
 
-/** Use the same transaction as session creation so a failed sign-in leaves the token available. */
+/**
+ * Use the same transaction as session creation so a failed sign-in leaves the token available.
+ *
+ * A token stays redeemable until it expires, from the allowlisted IP only, instead of once. A scanner may spend its
+ * first request on a client that does not keep the session cookie (observed: a fingerprint pass followed by the real
+ * crawl), and a single-use token then strands it with 403s for the rest of the TTL. `used_at` records the *first*
+ * redemption for the audit trail.
+ */
 export async function redeemScanLoginToken(sql: Sql, user: string, hash: string): Promise<string | null> {
   if (!await lockActiveScanAccount(sql, user)) return null;
   // Check the expiry after the lock is acquired, even if a competing redemption rolled back.
   const { rows } = await sql.query<{ token_hash: string }>(`
     with locked as (
       select token_hash, expires_at from scan_login_tokens
-      where token_hash = $1 and user_id = $2 and used_at is null for update
+      where token_hash = $1 and user_id = $2 for update
     )
-    update scan_login_tokens set used_at = clock_timestamp() from locked
+    update scan_login_tokens set used_at = coalesce(scan_login_tokens.used_at, clock_timestamp()) from locked
     where scan_login_tokens.token_hash = locked.token_hash and locked.expires_at > clock_timestamp()
     returning scan_login_tokens.token_hash`, [hash, user]);
   return rows[0]?.token_hash.slice(0, 12) ?? null;

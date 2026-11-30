@@ -99,19 +99,21 @@ test("scan login at the edge and on the app node", async t => {
     await noToken(response, token);
     assert.equal(response.status, 404);
   });
-  await t.test("the ingress Worker refuses subrequests before forwarding an IP assertion", async () => {
+  await t.test("the ingress Worker refuses subrequests by cf-worker, and not plain x-real-ip", async () => {
     const token = await mint();
-    for (const [header, value] of [["cf-worker", "worker.example"], ["x-real-ip", CIDR_IP]]) {
-      const headers = { "cf-connecting-ip": CIDR_IP, [header]: value };
-      let reached = false;
-      const response = await handleScanLogin(new Request(url(PUBLIC_URL, token), { headers }),
-        { SCAN_LOGIN_SECRET: SECRET }, async () => {
-          reached = true;
-          return new Response(null);
-        });
-      await refused(response, token);
-      assert.equal(reached, false);
-    }
+    // cf-worker is what Cloudflare adds to fetch subrequests.
+    let reached = false;
+    const refusedResponse = await handleScanLogin(
+      new Request(url(PUBLIC_URL, token), { headers: { "cf-connecting-ip": CIDR_IP, "cf-worker": "worker.example" } }),
+      { SCAN_LOGIN_SECRET: SECRET }, async () => { reached = true; return new Response(null); });
+    await refused(refusedResponse, token);
+    assert.equal(reached, false, "a subrequest never reaches the origin");
+    // x-real-ip alone must pass: the edge sets it on ordinary external requests too, so refusing it would refuse
+    // every real scan (observed live).
+    const forwarded = await handleScanLogin(
+      new Request(url(PUBLIC_URL, token), { headers: { "cf-connecting-ip": CIDR_IP, "x-real-ip": CIDR_IP } }),
+      { SCAN_LOGIN_SECRET: SECRET }, async () => new Response(null, { status: 204 }));
+    assert.equal(forwarded.status, 204, "an ordinary request with x-real-ip is forwarded");
   });
   await t.test("404 with scan login unset even when the web app is served", async () => {
     const node = await start("scan-login-off", auth);
@@ -146,7 +148,7 @@ test("scan login at the edge and on the app node", async t => {
     assert.equal(await refused(await scan(node, expired), expired), body);
   });
 
-  await t.test("a valid token needs the allowed IP and the edge signature, then works once", async t => {
+  await t.test("a valid token needs the allowed IP and the edge signature, then stays usable until it expires", async t => {
     const logs: string[] = [];
     for (const level of ["log", "error", "warn"] as const) t.mock.method(console, level, (...args: unknown[]) => logs.push(args.map(String).join(" ")));
     const token = await mint();
@@ -177,7 +179,11 @@ test("scan login at the edge and on the app node", async t => {
     const me = await fetch(`${node.url}/api/me`, { headers: { cookie: session } });
     assert.equal(me.status, 200);
     assert.equal((await me.json()).id, user);
-    assert.equal(await refused(await scan(node, token), token), forbidden);
+    // A scanner may spend its first request on a client that drops the cookie (a fingerprint pass before the crawl).
+    // The token must therefore still redeem until it expires, from the allowed IP only.
+    const again = await scan(node, token);
+    assert.equal(again.status, 303);
+    await noToken(again, token);
 
     const { rows: [spent] } = await db.query("select used_at from scan_login_tokens where token_hash = $1", [hash]);
     assert.ok(spent.used_at instanceof Date);
@@ -188,20 +194,25 @@ test("scan login at the edge and on the app node", async t => {
     assert.deepEqual(saved, { no_discord_tokens: true, normal_lifetime: true });
     const { rows } = await db.query("select subject, detail from ops_events where kind = 'scan_login'");
     assert.ok(!JSON.stringify(rows).includes(token), "audit excludes the token");
-    assert.deepEqual(rows, [{ subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } }]);
+    // Two redemptions of the same token (the replay above) each record their own audit row.
+    assert.deepEqual(rows, [
+      { subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } },
+      { subject: user, detail: { ip: CIDR_IP, tokenHashPrefix: hash.slice(0, 12) } },
+    ]);
     assert.ok(logs.every(line => !line.includes(token) && !line.includes(SECRET)), "logs exclude the token and secret");
   });
 
-  await t.test("simultaneous redemption by two nodes creates only one session", async () => {
+  await t.test("simultaneous redemption by two nodes serializes on the token row", async () => {
     const other = await start("scan-login-other", enabled);
     const token = await mint();
     const headers = { "cf-connecting-ip": EXACT_IP };
+    const { rows: [before] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
     const responses = await Promise.all([scan(node, token, headers), scan(other, token, headers)]);
     await Promise.all(responses.map(response => noToken(response, token)));
-    assert.deepEqual(responses.map(response => response.status).sort(), [303, 403]);
-    assert.equal(responses.filter(response => sessionOf(response)).length, 1);
-    const { rows: [sessions] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
-    assert.equal(sessions.count, 2);
+    assert.deepEqual(responses.map(response => response.status).sort(), [303, 303]);
+    assert.equal(responses.filter(response => sessionOf(response)).length, 2);
+    const { rows: [after] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
+    assert.equal(after.count - before.count, 2);
   });
 
   await t.test("rate limiting is per IP and does not spend the token", async t => {
@@ -209,7 +220,7 @@ test("scan login at the edge and on the app node", async t => {
     t.mock.method(Date, "now", () => nextMinute);
     const headers = { "cf-connecting-ip": EXACT_IP };
     const malformed = "not-a-valid-token";
-    for (let i = 0; i < 10; i++) await refused(await scan(node, malformed, headers), malformed);
+    for (let i = 0; i < 60; i++) await refused(await scan(node, malformed, headers), malformed);
 
     const token = await mint();
     const limited = await scan(node, token, headers);

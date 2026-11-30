@@ -22,7 +22,7 @@ export function enabledScanLogin(config: ScanLoginConfig, team: readonly string[
 }
 
 export function createScanLogin(db: Db, auth: Auth, config: ScanLoginConfig, team: readonly string[], node: string,
-  limit = new ClientLimit(10)) {
+  limit = new ClientLimit(60)) {
   const enabled = enabledScanLogin(config, team);
   if (!enabled) return undefined;
   const { secret, user, ips } = enabled;
