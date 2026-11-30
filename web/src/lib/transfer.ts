@@ -1,3 +1,4 @@
+import { tierLimitCounts, tierLimitWords } from "@shared/tier-limit-words";
 import { translate } from "@/i18n";
 import type { Bot, BotTransfer, LastTransfer, TransferOutcome, TransferProblem, TransferProblemCode } from "@/api/types";
 
@@ -236,6 +237,18 @@ export function problemWords(problem: TransferProblem, side: "owner" | "recipien
         return { title: translate("Your bots would have too many webhooks"), short: "", fix: "retry", text: exact ?? (counted
           ? translate("With {name}, your bots would have {count} webhooks (links other services use to send them messages). One account can have {limit}. Remove some in their Settings, then check again.", { name, count, limit })
           : translate("With {name}, your bots would have more webhooks (links other services use to send them messages) than one account can. Remove some in their Settings, then check again.", { name })) };
+      case "plan_live_bots":
+      case "plan_apps": {
+        const liveBot = problem.code === "plan_live_bots";
+        const detail = counted && problem.tier ? tierLimitCounts(liveBot ? "bot" : "byob", problem.tier, count, problem.adds ?? 1) : null;
+        return {
+          title: liveBot ? translate("Your plan has no room for another live bot") : translate("Your plan has no room for another Discord app"),
+          text: detail ? `${tierLimitWords(detail, translate)} ${translate("Then check again.")}`
+            : liveBot ? translate("Pause a bot or upgrade your plan, then check again.")
+              : translate("Remove a Discord app you don't use or upgrade your plan, then check again."),
+          fix: "retry", short: "",
+        };
+      }
       case "over_apps":
         return { title: translate("You'd have too many Discord apps"), short: "", fix: "retry", text: exact ?? (counted
           ? translate("With {name}'s app, you'd have {count} Discord apps here. One account can have {limit}. Remove one you don't use, then check again.", { name, count, limit })
@@ -276,6 +289,18 @@ export function problemWords(problem: TransferProblem, side: "owner" | "recipien
         title: translate("{person}'s bots would have too many webhooks", { person }),
         text: translate("With {name}, {person} would have too many webhooks. They'll need to remove some before they can accept.", { name, person }),
         short: translate("Would have too many webhooks with {name}.", { name }),
+      };
+    case "plan_live_bots":
+      return {
+        title: translate("{person}'s plan has no room for another live bot", { person }),
+        text: translate("{name} is live, so it would count toward {person}'s live bots. They'll need to pause a bot or upgrade their plan before they can accept.", { name, person }),
+        short: translate("No room for another live bot on their plan."),
+      };
+    case "plan_apps":
+      return {
+        title: translate("{person}'s plan has no room for another Discord app", { person }),
+        text: translate("{name} has its own Discord app, which would count toward {person}'s plan. They'll need to remove an app or upgrade their plan before they can accept.", { name, person }),
+        short: translate("No room for another Discord app on their plan."),
       };
     case "over_apps":
       return {

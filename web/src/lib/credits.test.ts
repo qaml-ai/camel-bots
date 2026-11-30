@@ -15,6 +15,7 @@ describe("the account menu's credits", () => {
     expect(planLine({ balance: 1240, plan: { tier: "plus", provider: "discord", left: 300, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null }, store, products: null })).toBe("Monthly plan: 300 left, renews Nov 28");
     expect(planLine({ balance: 1240, plan: { tier: "plus", provider: "discord", left: 1000, renewsAt: null, endsAt: "2026-11-28T23:30:00.000Z" }, store, products: null })).toBe("Monthly plan: 1,000 left, ends Nov 28");
     expect(planLine({ balance: 2200, plan: { tier: "pro", provider: "stripe", left: 2200, renewsAt: "2026-11-28T00:00:00.000Z", endsAt: null }, store, products: null })).toBe("camelBot Pro: 2,200 left, renews Nov 28");
+    expect(planLine({ balance: 100, plan: { tier: "pro", provider: "stripe", left: 100, renewsAt: null, endsAt: null }, store, products: null })).toBe("camelBot Pro: 100 left");
     expect(planLine({ balance: 1240, plan: null, store, products: null })).toBeNull();
   });
 });

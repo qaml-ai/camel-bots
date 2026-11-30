@@ -1,4 +1,5 @@
-import { TierGates } from "./tier-gates.ts";
+import { errorResponse } from "../api/http.ts";
+import { TierGates, TierLimitError } from "./tier-gates.ts";
 import { parseRolloutMode, type TierRolloutMode } from "../shared/tiers.ts";
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
@@ -903,7 +904,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (!result.ran && !result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
 
-  const release = async (bot: string, version: number, healBase?: number) => {
+  const release = async (bot: string, version: number, healBase?: number, actor?: string) => {
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.
@@ -915,8 +916,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
     if (stored.handlers?.includes("erlc") && !erlcFeed) throw new Error(ERLC_OFF_RELEASE);
     await transaction(db, async sql => {
+      await tierGates.assertCanGoLive(bot, sql, actor);
       await versions.release(bot, version, sql, healBase);
-      await schedules.sync(bot, stored.manifest, sql);
+      await schedules.sync(bot, stored.manifest, sql, actor);
       // Without Twitch no version has `twitch` (above): what an earlier one heard goes.
       if (twitch) await twitch.sync(bot, stored.manifest, sql);
       else await sql.query("delete from twitch_follows where bot = $1", [bot]);
@@ -1331,7 +1333,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
     if (path.startsWith("/internal/") && request.method === "POST") {
       try { return await internal(request, path); }
-      catch (error) { return json({ error: (error as Error).message }, 500); }
+      catch (error) {
+        if (error instanceof TierLimitError) return errorResponse(error);
+        return json({ error: (error as Error).message }, 500);
+      }
     }
     const page = web && await web(request);
     if (page) return page;

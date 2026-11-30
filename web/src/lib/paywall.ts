@@ -1,4 +1,4 @@
-import { translate as translateText } from "@/i18n";
+import { translate } from "@/i18n";
 import { useSyncExternalStore } from "react";
 import { api } from "@/api";
 import { onTierLimitError, type BuilderBudget, type MeCredits, type TierLimitInfo } from "@/api/types";
@@ -15,6 +15,7 @@ import {
 } from "@shared/paywall";
 import { TIER_LIMITS, type PaidTier, type PlanTier } from "@shared/tiers";
 import { capacityTimes } from "@shared/capacity";
+import { tierLimitWords } from "@shared/tier-limit-words";
 
 /**
  * The paywall (components/discord/paywall-dialog.tsx): one dialog for the whole app, opened from anywhere with
@@ -168,15 +169,15 @@ export function backIn(now = Date.now(), period: "day" | "month" = "day"): strin
     const remaining = nextMonth - now;
     if (remaining >= 24 * 3_600_000) {
       const days = Math.max(1, Math.ceil(remaining / 86_400_000));
-      return days === 1 ? translateText("in 1 day") : translateText("in {value1} days", { value1: String(days) });
+      return days === 1 ? translate("in 1 day") : translate("in {value1} days", { value1: String(days) });
     }
     const hours = Math.max(1, Math.ceil(remaining / 3_600_000));
-    return hours <= 1 ? "in about an hour" : translateText("in {value1} hours", { value1: String(hours) });
+    return hours <= 1 ? translate("in about an hour") : translate("in {value1} hours", { value1: String(hours) });
   }
   const midnight = new Date(now);
   midnight.setUTCHours(24, 0, 0, 0);
   const hours = Math.ceil((midnight.getTime() - now) / 3_600_000);
-  return hours <= 1 ? "in about an hour" : translateText("in {value1} hours", { value1: String(hours) });
+  return hours <= 1 ? translate("in about an hour") : translate("in {value1} hours", { value1: String(hours) });
 }
 
 /** Checkout context passed to `startCheckout` so Discord Store or Stripe checkout plugs in behind one callback. */
@@ -229,84 +230,90 @@ export function isTierLimitTrigger(trigger: PaywallTrigger): boolean {
 /** Contextual headline and subtitle for every non-invite paywall entry point. */
 export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">, { title: string; line: (now?: number) => string }> = {
   out: {
-    title: "You're out of free AI for today",
-    line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }),
+    get title() { return translate("You're out of free AI for today"); },
+    line: (now) => translate("It comes back {value1}. Credits keep camel-builder going until then.", { value1: backIn(now) }),
   },
   low: {
-    title: "You've used most of today's free AI",
-    line: (now) => translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now)) }),
+    get title() { return translate("You've used most of today's free AI"); },
+    line: (now) => translate("It comes back {value1}. Credits keep camel-builder going until then.", { value1: backIn(now) }),
   },
   menu: {
-    title: "Plans & credits",
-    line: () => "Upgrade for more bots, your own custom Discord bot, and monthly AI credits — or grab a top-up pack anytime.",
+    get title() { return translate("Plans & credits"); },
+    line: () => translate("Upgrade for more bots, your own custom Discord bot, and monthly AI credits. Or buy a top-up pack anytime."),
   },
   made_with: {
-    title: "Remove “Made with camelAI”",
-    line: () => "camelBot Plus removes it on up to 3 bots, and Pro removes it on all your bots. Or spend 100 credits for 30 days on one bot.",
+    get title() { return translate("Remove “Made with camelAI”"); },
+    line: () => translate("camelBot Plus removes it on up to {bots} bots, and Pro removes it on all your bots. Or spend {credits} credits for {days} days on one bot.", { bots: TIER_LIMITS.plus.madeWithFreeBots!, credits: 100, days: 30 }),
   },
   bot_limit: {
-    title: "You've reached your bot limit",
-    line: () => "Your existing bots stay online. Upgrade to camelBot Plus for up to 3 bots, or Pro for up to 10.",
+    get title() { return translate("You've reached your bot limit"); },
+    line: () => translate("Your existing bots stay online. Upgrade to camelBot Plus for up to {plus} bots, or Pro for up to {pro}.", { plus: TIER_LIMITS.plus.maxLiveBots, pro: TIER_LIMITS.pro.maxLiveBots }),
   },
   byob_limit: {
-    title: "Run your own Discord bot",
-    line: () => "Give your bot its own Discord account, profile, and /commands instead of running through camelBot. Upgrade to Plus for 1 custom Discord bot, or Pro for up to 5.",
+    get title() { return translate("Run your own Discord bot"); },
+    line: () => translate("Give your bot its own Discord account, profile, and /commands instead of running through camelBot. Upgrade to Plus for {plus} custom Discord bot, or Pro for up to {pro}.", { plus: TIER_LIMITS.plus.maxByobApps, pro: TIER_LIMITS.pro.maxByobApps }),
   },
   server_limit: {
-    title: "You've reached your server limit",
-    line: () => "Your existing servers stay connected. Upgrade to camelBot Plus or Pro for unlimited servers per bot.",
+    get title() { return translate("You've reached your server limit"); },
+    line: () => translate("Your existing servers stay connected. Upgrade to camelBot Plus or Pro for unlimited servers per bot."),
   },
   schedule_limit: {
-    title: "You've reached your schedule limit",
-    line: () => "Existing schedules keep running. Upgrade to Plus for up to 25 schedules per bot, or Pro for up to 100.",
+    get title() { return translate("You've reached your schedule limit"); },
+    line: () => translate("Existing schedules keep running. Upgrade to Plus for up to {plus} schedules per bot, or Pro for up to {pro}.", { plus: TIER_LIMITS.plus.maxSchedulesPerBot, pro: TIER_LIMITS.pro.maxSchedulesPerBot }),
   },
   page_limit: {
-    title: "You've reached your custom page limit",
-    line: () => "Existing pages stay editable. Upgrade to camelBot Plus or Pro for up to 10 custom pages per bot.",
+    get title() { return translate("You've reached your custom page limit"); },
+    line: () => translate("Existing pages stay editable. Upgrade to camelBot Plus or Pro for up to {pages} custom pages per bot.", { pages: TIER_LIMITS.plus.maxPagesPerBot }),
   },
   collaborator_limit: {
-    title: "Build bots with your team",
-    line: () => "Upgrade to camelBot Plus to invite 1 collaborator per bot, or Pro for up to 5 collaborators.",
+    get title() { return translate("Build bots with your team"); },
+    line: () => translate("Upgrade to camelBot Plus to invite {plus} collaborator per bot, or Pro for up to {pro} collaborators.", { plus: TIER_LIMITS.plus.maxCollaboratorsPerBot, pro: TIER_LIMITS.pro.maxCollaboratorsPerBot }),
   },
   public_link_limit: {
-    title: "Share with a public install link",
-    line: () => "Public install links come with camelBot Pro, so anyone can add your bot to their server from one link.",
+    get title() { return translate("Share with a public install link"); },
+    line: () => translate("Public install links come with camelBot Pro, so anyone can add your bot to their server from one link."),
   },
   capacity_limit: {
-    title: "Your bot needs more capacity",
-    line: () => translateText("Your bot is handling a lot of data and traffic. Plus gives it {plusStorage}× the storage and {plusTraffic}× the traffic of Free, and Pro gives it {proStorage}× and {proTraffic}×.", {
+    get title() { return translate("Your bot needs more capacity"); },
+    line: () => translate("Your bot is handling a lot of data and traffic. Plus gives it {plusStorage}× the storage and {plusTraffic}× the traffic of Free, and Pro gives it {proStorage}× and {proTraffic}×.", {
       plusStorage: capacityTimes("plus").storage, plusTraffic: capacityTimes("plus").traffic, proStorage: capacityTimes("pro").storage, proTraffic: capacityTimes("pro").traffic,
     }),
   },
 };
 
-/** Resolve the headline and copy for a trigger, preferring the server's exact tier-limit message when available. */
+function hasTierLimitCounts(info: TierLimitInfo | null | undefined): info is TierLimitInfo & { adding: number; needed: number } {
+  return typeof info?.adding === "number" && typeof info.needed === "number";
+}
+
+/** The localized refusal when the server sent the counts and the resource has words. */
+export function tierLimitLine(info: TierLimitInfo | null | undefined): string | null {
+  if (!hasTierLimitCounts(info)) return null;
+  return tierLimitWords({ ...info, upgradeTier: info.upgradeTier ?? null, upgradeNeeded: info.upgradeNeeded ?? null }, translate);
+}
+
+/** Resolve the headline and copy for a trigger, using the server's message as a fallback for tier limits. */
 export function paywallWords(
   trigger: Exclude<PaywallTrigger, "gift" | "referrals">,
   tierLimit?: TierLimitInfo | null,
   now?: number,
   period: "day" | "month" = "day",
 ): { title: string; line: string } {
-  if (period === "month" && trigger === "out") {
+  if (tierLimit?.editor) {
     return {
-      title: "You're out of free AI for this month",
-      line: tierLimit?.message?.trim()
-        ? tierLimit.message
-        : translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now, "month")) }),
+      title: translate("The owner's plan is at its limit"),
+      line: tierLimitLine(tierLimit) ?? (tierLimit.message?.trim() || translate("Ask the owner to make room.")),
     };
   }
-  if (period === "month" && trigger === "low") {
+  if (period === "month" && (trigger === "out" || trigger === "low")) {
     return {
-      title: "You've used most of this month's free AI",
-      line: tierLimit?.message?.trim()
-        ? tierLimit.message
-        : translateText("It comes back {value1}. Credits keep camel-builder going until then.", { value1: String(backIn(now, "month")) }),
+      title: trigger === "out" ? translate("You're out of free AI for this month") : translate("You've used most of this month's free AI"),
+      line: tierLimit?.message?.trim() || translate("It comes back {value1}. Credits keep camel-builder going until then.", { value1: backIn(now, "month") }),
     };
   }
   const base = PAYWALL_WORDS[trigger];
   return {
     title: base.title,
-    line: tierLimit?.message?.trim() ? tierLimit.message : base.line(now),
+    line: tierLimitLine(tierLimit) ?? (tierLimit?.message?.trim() ? tierLimit.message : base.line(now)),
   };
 }
 
@@ -318,17 +325,17 @@ export function messagesLeft(budget: Pick<BuilderBudget, "dailyUsd" | "spentUsd"
 /** The bar above the box. `left`: messagesLeft, for the low bar. */
 export function usageBarText(level: "low" | "out", left: number, now?: number, period: "day" | "month" = "day"): string {
   if (period === "month") {
-    if (level === "out") return translateText("You're out of free AI for this month. It comes back {value1}.", { value1: String(backIn(now, "month")) });
-    return translateText("About {value1} {value2} of this month's free AI left. It comes back {value3}.", {
+    if (level === "out") return translate("You're out of free AI for this month. It comes back {value1}.", { value1: String(backIn(now, "month")) });
+    return translate("About {value1} {value2} of this month's free AI left. It comes back {value3}.", {
       value1: String(left),
-      value2: String(left === 1 ? translateText("message") : translateText("messages")),
+      value2: String(left === 1 ? translate("message") : translate("messages")),
       value3: String(backIn(now, "month")),
     });
   }
-  if (level === "out") return translateText("You're out of free AI for today. It comes back {value1}.", { value1: String(backIn(now)) });
-  return translateText("About {value1} {value2} of today's free AI left. It comes back {value3}.", {
+  if (level === "out") return translate("You're out of free AI for today. It comes back {value1}.", { value1: String(backIn(now)) });
+  return translate("About {value1} {value2} of today's free AI left. It comes back {value3}.", {
     value1: String(left),
-    value2: String(left === 1 ? translateText("message") : translateText("messages")),
+    value2: String(left === 1 ? translate("message") : translate("messages")),
     value3: String(backIn(now)),
   });
 }
@@ -338,7 +345,7 @@ export interface Offer {
   product: CreditProduct;
   name: string;
   price: string;
-  /** Beside the price: "one time", "/ mo". */
+  /** Beside the price: translate("one time"), translate("/ mo"). */
   per: string;
   button: string;
   points: string[];
@@ -366,76 +373,71 @@ export interface PlanComparisonRow {
   pro: string;
 }
 
-const price = (usd: number) => `$${usd.toFixed(2)}`;
-const number = (n: number) => n.toLocaleString("en-US");
+const price = (usd: number, locale: string) => new Intl.NumberFormat(locale, { style: "currency", currency: "USD" }).format(usd);
 
-/** Full side-by-side Free vs Plus vs Pro breakdown revealed on demand via progressive disclosure. */
-export const PLAN_COMPARISON_ROWS: readonly PlanComparisonRow[] = [
-  { label: "Live bots", free: `${TIER_LIMITS.free.maxLiveBots}`, plus: `Up to ${TIER_LIMITS.plus.maxLiveBots}`, pro: `Up to ${TIER_LIMITS.pro.maxLiveBots}` },
-  { label: "Custom Discord bot", free: "Shared", plus: `${TIER_LIMITS.plus.maxByobApps}`, pro: `Up to ${TIER_LIMITS.pro.maxByobApps}` },
-  { label: "Servers per bot", free: TIER_LIMITS.free.maxServersPerBot === null ? "Unlimited" : `Up to ${TIER_LIMITS.free.maxServersPerBot}`, plus: TIER_LIMITS.plus.maxServersPerBot === null ? "Unlimited" : `Up to ${TIER_LIMITS.plus.maxServersPerBot}`, pro: "Unlimited" },
-  { label: "Monthly AI credits", free: number(TIER_LIMITS.free.monthlyCredits), plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
-  { label: "Remove branding", free: "100 cr/mo", plus: `${TIER_LIMITS.plus.madeWithFreeBots} bots`, pro: "All bots" },
-  { label: "Collaborators", free: "—", plus: `${TIER_LIMITS.plus.maxCollaboratorsPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxCollaboratorsPerBot} / bot` },
-  { label: "Schedules", free: `${TIER_LIMITS.free.maxSchedulesPerBot} / bot`, plus: `${TIER_LIMITS.plus.maxSchedulesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxSchedulesPerBot} / bot` },
-  { label: "Custom pages", free: `${TIER_LIMITS.free.maxPagesPerBot} / bot`, plus: `${TIER_LIMITS.plus.maxPagesPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxPagesPerBot} / bot` },
-  { label: "Public install links", free: "—", plus: "—", pro: "Included" },
-  { label: "Bot data & traffic", free: TIER_LIMITS.free.capacityLabel, plus: `${TIER_LIMITS.plus.capacityLabel} (5×)`, pro: `${TIER_LIMITS.pro.capacityLabel} (25×)` },
-];
+/** Full side-by-side Free vs Plus vs Pro breakdown, formatted when opened in the viewer's language. */
+export function PLAN_COMPARISON_ROWS(freePeriod: "day" | "month" = "month", locale = "en"): readonly PlanComparisonRow[] {
+  const { free, plus, pro } = TIER_LIMITS;
+  const number = new Intl.NumberFormat(locale).format;
+  const upTo = (count: number | null) => count === null ? translate("Unlimited") : translate("Up to {count}", { count: number(count) });
+  const perBot = (count: number) => translate("{count} / bot", { count: number(count) });
+  return [
+    { label: translate("Live bots"), free: number(free.maxLiveBots), plus: upTo(plus.maxLiveBots), pro: upTo(pro.maxLiveBots) },
+    { label: translate("Custom Discord bot"), free: translate("Shared"), plus: number(plus.maxByobApps), pro: upTo(pro.maxByobApps) },
+    { label: translate("Servers per bot"), free: upTo(free.maxServersPerBot), plus: upTo(plus.maxServersPerBot), pro: upTo(pro.maxServersPerBot) },
+    { label: translate("Monthly AI credits"), free: freePeriod === "day" ? translate("Daily free") : number(free.monthlyCredits), plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
+    { label: translate("Remove branding"), free: translate("{credits} cr/mo", { credits: number(100) }), plus: translate("{count} bots", { count: number(plus.madeWithFreeBots!) }), pro: translate("All bots") },
+    { label: translate("Collaborators"), free: "—", plus: perBot(plus.maxCollaboratorsPerBot), pro: perBot(pro.maxCollaboratorsPerBot) },
+    { label: translate("Schedules"), free: perBot(free.maxSchedulesPerBot), plus: perBot(plus.maxSchedulesPerBot), pro: perBot(pro.maxSchedulesPerBot) },
+    { label: translate("Custom pages"), free: perBot(free.maxPagesPerBot), plus: perBot(plus.maxPagesPerBot), pro: perBot(pro.maxPagesPerBot) },
+    { label: translate("Public install links"), free: "—", plus: "—", pro: translate("Included") },
+    { label: translate("Bot data & traffic"), free: translate("Standard"), plus: translate("High ({storage}× storage, {traffic}× traffic)", capacityTimes("plus")), pro: translate("Scale ({storage}× storage, {traffic}× traffic)", capacityTimes("pro")) },
+  ];
+}
 
-/** Top 3 plain-English highlights for each plan, tailored to whichever trigger opened the paywall. */
-export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[] {
-  const plusCredits = translateText("{credits} AI credits a month (about {messages} camel-builder messages)", { credits: number(CREDIT_OFFERS.plan.credits), messages: number(aboutMessages(CREDIT_OFFERS.plan.credits)) });
-  const proCredits = translateText("{credits} AI credits a month (about {messages} camel-builder messages)", { credits: number(CREDIT_OFFERS.pro.credits), messages: number(aboutMessages(CREDIT_OFFERS.pro.credits)) });
-  if (tier === "plus") {
-    switch (trigger) {
-      case "bot_limit":
-        return ["Up to 3 live bots", "1 custom Discord bot", plusCredits];
-      case "byob_limit":
-        return ["1 custom Discord bot", "Up to 3 live bots", plusCredits];
-      case "server_limit":
-        return ["Unlimited servers per bot", "Up to 3 live bots", plusCredits];
-      case "public_link_limit":
-        return ["Unlimited servers per bot", "Up to 3 live bots", plusCredits];
-      case "made_with":
-        return ["No “Made with camelAI” on 3 bots", plusCredits, "Up to 3 live bots"];
-      case "schedule_limit":
-        return ["Up to 25 schedules per bot", "High bot capacity (5× data)", plusCredits];
-      case "page_limit":
-        return ["Up to 10 custom pages per bot", "Up to 3 live bots", plusCredits];
-      case "collaborator_limit":
-        return ["1 collaborator per bot", "Up to 3 live bots", plusCredits];
-      case "capacity_limit":
-        return ["High bot capacity (5× data & traffic)", "Up to 3 live bots", plusCredits];
-      default:
-        return [plusCredits, "Up to 3 bots · 1 custom Discord bot", "High bot capacity (5×) · No branding (3)"];
-    }
-  }
+/** Three highlights for each plan, tailored to whichever trigger opened the paywall. */
+export function planHighlights(tier: PaidTier, trigger: PaywallTrigger, locale = "en"): string[] {
+  const plus = tier === "plus";
+  const limits = TIER_LIMITS[tier];
+  const number = new Intl.NumberFormat(locale).format;
+  const credits = plus ? CREDIT_OFFERS.plan.credits : CREDIT_OFFERS.pro.credits;
+  const monthly = translate("{credits} AI credits a month (about {messages} camel-builder messages)", { credits: number(credits), messages: number(aboutMessages(credits)) });
+  const bots = number(limits.maxLiveBots);
+  const apps = number(limits.maxByobApps);
+  const liveBots = translate("Up to {bots} live bots", { bots });
+  const customBots = plus ? translate("{apps} custom Discord bot", { apps }) : translate("Up to {apps} custom Discord bots", { apps });
+  const { storage, traffic } = capacityTimes(tier);
   switch (trigger) {
     case "bot_limit":
-      return ["Up to 10 live bots", "Up to 5 custom Discord bots", proCredits];
+      return [liveBots, customBots, monthly];
     case "byob_limit":
-      return ["Up to 5 custom Discord bots", "Up to 10 live bots", proCredits];
+      return [customBots, liveBots, monthly];
     case "server_limit":
-      return ["Unlimited servers per bot", "Public install links included", proCredits];
+      return [translate("Unlimited servers per bot"), plus ? liveBots : translate("Public install links included"), monthly];
     case "public_link_limit":
-      return ["Public install links included", "Unlimited servers per bot", proCredits];
+      return plus ? [translate("Unlimited servers per bot"), liveBots, monthly]
+        : [translate("Public install links included"), translate("Unlimited servers per bot"), monthly];
     case "made_with":
-      return ["No “Made with camelAI” on all bots", proCredits, "Up to 10 live bots"];
+      return [plus ? translate("No “Made with camelAI” on {bots} bots", { bots: number(limits.madeWithFreeBots!) }) : translate("No “Made with camelAI” on all bots"), monthly, liveBots];
     case "schedule_limit":
-      return ["Up to 100 schedules per bot", "Scale bot capacity (25× data)", proCredits];
+      return [translate("Up to {count} schedules per bot", { count: number(limits.maxSchedulesPerBot) }),
+        plus ? translate("High bot capacity ({storage}× storage, {traffic}× traffic)", { storage, traffic }) : translate("Scale bot capacity ({storage}× storage, {traffic}× traffic)", { storage, traffic }), monthly];
     case "page_limit":
-      return ["Up to 10 custom pages per bot", "Up to 10 live bots", proCredits];
+      return [translate("Up to {count} custom pages per bot", { count: number(limits.maxPagesPerBot) }), liveBots, monthly];
     case "collaborator_limit":
-      return ["Up to 5 collaborators per bot", "Up to 10 live bots", proCredits];
+      return [plus ? translate("{count} collaborator per bot", { count: number(limits.maxCollaboratorsPerBot) })
+        : translate("Up to {count} collaborators per bot", { count: number(limits.maxCollaboratorsPerBot) }), liveBots, monthly];
     case "capacity_limit":
-      return ["Scale bot capacity (25× data & traffic)", "Up to 10 live bots", proCredits];
+      return [plus ? translate("High bot capacity ({storage}× storage, {traffic}× traffic)", { storage, traffic }) : translate("Scale bot capacity ({storage}× storage, {traffic}× traffic)", { storage, traffic }), liveBots, monthly];
     default:
-      return [proCredits, "Up to 10 bots · Unlimited servers", "Scale bot capacity (25×) · No branding (all)"];
+      return plus ? [monthly, translate("Up to {bots} bots · {apps} custom Discord bot", { bots, apps }),
+        translate("High bot capacity · No branding on {count} bots", { count: number(limits.madeWithFreeBots!) })]
+        : [monthly, translate("Up to {bots} bots · Unlimited servers", { bots }), translate("Scale bot capacity · No branding on any bot")];
   }
 }
 
-function pack(product: "pack500" | "pack1000" | "pack2500"): PackOffer {
+function pack(product: PackOffer["product"], locale: string): PackOffer {
+  const number = new Intl.NumberFormat(locale).format;
   const { credits, priceUsd } = CREDIT_OFFERS[product];
   const small = CREDIT_OFFERS.pack500;
   // Past what the same money buys in small packs.
@@ -446,25 +448,25 @@ function pack(product: "pack500" | "pack1000" | "pack2500"): PackOffer {
     credits,
     messages,
     ...(bonus > 0 ? { bonus } : {}),
-    name: translateText("{value1} credits", { value1: String(number(credits)) }),
-    price: price(priceUsd),
-    per: "one time",
-    button: translateText("Buy {value1} credits", { value1: String(number(credits)) }),
+    name: translate("{value1} credits", { value1: number(credits) }),
+    price: price(priceUsd, locale),
+    per: translate("one time"),
+    button: translate("Buy {value1} credits", { value1: number(credits) }),
     points: [
-      translateText("About {value1} camel-builder messages", { value1: String(messages) }),
-      "Your bots can use them too",
-      "They never expire",
+      translate("About {value1} camel-builder messages", { value1: number(messages) }),
+      translate("Your bots can use them too"),
+      translate("They never expire"),
     ],
-    ...(bonus > 0 ? { badge: translateText("{value1} bonus credits", { value1: String(number(bonus)) }) } : {}),
+    ...(bonus > 0 ? { badge: translate("{value1} bonus credits", { value1: number(bonus) }) } : {}),
   };
 }
 
-export const PACK_OFFERS: readonly PackOffer[] = [pack("pack500"), pack("pack1000"), pack("pack2500")];
+export const PACK_OFFERS = (locale = "en"): PackOffer[] => [pack("pack500", locale), pack("pack1000", locale), pack("pack2500", locale)];
 
-/** Which paid tier should be visually highlighted for this trigger and the user's current plan. */
+/** Highlight the upgrade that helps with this refusal, or the required plan on older refusals. Without a refusal, use the trigger. */
 export function recommendedTierFor(trigger: PaywallTrigger, currentTier: PlanTier, tierLimit?: TierLimitInfo | null): PaidTier | null {
-  if (currentTier === "pro") return null;
-  if (tierLimit?.requiredTier) return tierLimit.requiredTier;
+  if (tierLimit?.editor || currentTier === "pro") return null;
+  if (tierLimit) return hasTierLimitCounts(tierLimit) ? tierLimit.upgradeTier ?? null : tierLimit.requiredTier ?? null;
   if (trigger === "public_link_limit" || currentTier === "plus") return "pro";
   return "plus";
 }
@@ -477,6 +479,7 @@ export function paywallOffers(
   trigger: PaywallTrigger,
   currentTierOrHasPlan: PlanTier | boolean,
   tierLimit?: TierLimitInfo | null,
+  locale = "en",
 ): { plans: PlanOffer[]; packs: PackOffer[]; recommendedTier: PaidTier | null; defaultTab: "plans" | "packs"; showPacksTab: boolean } {
   const currentTier: PlanTier = typeof currentTierOrHasPlan === "boolean" ? (currentTierOrHasPlan ? "plus" : "free") : currentTierOrHasPlan;
   const recommendedTier = recommendedTierFor(trigger, currentTier, tierLimit);
@@ -485,32 +488,32 @@ export function paywallOffers(
       product: "plan",
       tier: "plus",
       name: TIER_LIMITS.plus.name,
-      price: price(CREDIT_OFFERS.plan.priceUsd),
-      per: "/ mo",
-      button: "Get Plus",
-      badge: "Popular",
+      price: price(CREDIT_OFFERS.plan.priceUsd, locale),
+      per: translate("/ mo"),
+      button: translate("Get Plus"),
+      badge: translate("Popular"),
       capacityLabel: "High",
       monthlyCredits: CREDIT_OFFERS.plan.credits,
-      points: planHighlights("plus", trigger),
+      points: planHighlights("plus", trigger, locale),
     },
     {
       product: "pro",
       tier: "pro",
       name: TIER_LIMITS.pro.name,
-      price: price(CREDIT_OFFERS.pro.priceUsd),
-      per: "/ mo",
-      button: currentTier === "plus" ? "Upgrade to Pro" : "Get Pro",
-      badge: "Scale",
+      price: price(CREDIT_OFFERS.pro.priceUsd, locale),
+      per: translate("/ mo"),
+      button: currentTier === "plus" ? translate("Upgrade to Pro") : translate("Get Pro"),
+      badge: translate("Scale"),
       capacityLabel: "Scale",
       monthlyCredits: CREDIT_OFFERS.pro.credits,
-      points: planHighlights("pro", trigger),
+      points: planHighlights("pro", trigger, locale),
     },
   ];
   const showPacksTab = !isTierLimitTrigger(trigger);
   const defaultTab: "plans" | "packs" = showPacksTab && currentTier === "pro" && (trigger === "out" || trigger === "low" || trigger === "menu") ? "packs" : "plans";
   return {
     plans,
-    packs: [...PACK_OFFERS],
+    packs: PACK_OFFERS(locale),
     recommendedTier,
     defaultTab,
     showPacksTab,

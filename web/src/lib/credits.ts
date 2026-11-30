@@ -26,7 +26,7 @@ export function planLine(credits: NonNullable<MeCredits>, locale = "en-US"): str
   const plan = credits.plan;
   if (!plan) return null;
   const when = plan.renewsAt ? translate(", renews {date}", { date: shortDay(plan.renewsAt, locale) }) : plan.endsAt ? translate(", ends {date}", { date: shortDay(plan.endsAt, locale) }) : "";
-  if (plan.tier === "pro") return `camelBot Pro: ${number(plan.left, locale)} left${when}`;
+  if (plan.tier === "pro") return translate("camelBot Pro: {count} left{when}", { count: number(plan.left, locale), when });
   return translate("Monthly plan: {count} left{when}", { count: number(plan.left, locale), when });
 }
 

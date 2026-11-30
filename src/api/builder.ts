@@ -3936,11 +3936,11 @@ export class Builder {
   }
 
   /** Copy and save a new bot, without a model turn or a release. Failed copies keep the saved starter. */
-  async startTemplate(bot: { id: string; name: string }, ids: readonly string[]): Promise<boolean> {
+  async startTemplate(bot: { id: string; name: string }, ids: readonly string[], actor?: string): Promise<boolean> {
     try {
       const copied = await this.useTemplate(bot, ids);
       if (copied.conflicts) throw new Error("The template draft changed while it was being copied");
-      await this.saveHead(bot);
+      await this.saveHead(bot, actor);
       return true;
     } catch (error) {
       console.error(JSON.stringify({ type: "template_start_failed", bot: bot.id, error: (error as Error).message }));

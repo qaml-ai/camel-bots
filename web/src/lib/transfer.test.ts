@@ -101,6 +101,36 @@ describe("problems, each with its way out", () => {
     expect(owner.short).toBe("Would have too many feeds with mochi.");
     expect(owner.text).toBe("With mochi, Sam would have too many feeds. They'll need to remove some before they can accept.");
   });
+  it.each([
+    {
+      code: "plan_live_bots", count: 1, limit: 1, resource: "live bot",
+      counted: "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10. Then check again.",
+      fallback: "Pause a bot or upgrade your plan, then check again.",
+      owner: "mochi is live, so it would count toward Sam's live bots. They'll need to pause a bot or upgrade their plan before they can accept.",
+    },
+    {
+      code: "plan_apps", count: 0, limit: 0, resource: "Discord app",
+      counted: "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5. Then check again.",
+      fallback: "Remove a Discord app you don't use or upgrade your plan, then check again.",
+      owner: "mochi has its own Discord app, which would count toward Sam's plan. They'll need to remove an app or upgrade their plan before they can accept.",
+    },
+  ] as const)("explains $code with the recipient's counts, and keeps them private on the owner's side", ({ code, count, limit, resource, counted, fallback, owner }) => {
+    const detail = { code, count, limit, tier: "free" as const };
+    const recipient = { title: `Your plan has no room for another ${resource}`, short: "", fix: "retry" };
+    expect(problemWords(detail, "recipient", names)).toEqual({ ...recipient, text: counted });
+    expect(problemWords({ ...detail, adds: 1 }, "recipient", names)).toEqual({ ...recipient, text: counted });
+    for (const partial of [{ code }, { code, count, limit }, { code, tier: detail.tier, count }, { code, tier: detail.tier, limit }]) {
+      expect(problemWords(partial, "recipient", names)).toEqual({ ...recipient, text: fallback });
+    }
+    for (const problem of [{ code }, detail]) {
+      expect(problemWords(problem, "owner", names)).toEqual({
+        title: `Sam's plan has no room for another ${resource}`, text: owner, short: `No room for another ${resource} on their plan.`,
+      });
+    }
+    expect(transferCheckSchema.parse({ problems: [detail] }).problems).toEqual([detail]);
+    const error = new ApiError(409, code, "refused", undefined, undefined, undefined, detail);
+    expect(error.extra).toEqual({ tier: "free", count, limit });
+  });
   it("points each side at what they can fix", () => {
     expect(problemWords({ code: "name_taken" }, "owner", names)).toMatchObject({ text: "Sam will need to rename their bot named mochi before they can accept, or you can rename mochi (its /mochi command changes too).", short: "Already has a bot named mochi.", fix: "rename" });
     expect(problemWords({ code: "name_taken" }, "owner", { ...names, command: false }).text).toMatch(/its name in Discord changes too/);

@@ -1,16 +1,8 @@
 import type { z } from "zod";
 import type { CreatorPlatform } from "../shared/creators.ts";
+import type { TierLimitCounts } from "../shared/tier-limit-words.ts";
 
-import type { TierResource } from "../shared/paywall.ts";
-import type { PaidTier, PlanTier } from "../shared/tiers.ts";
-
-export interface TierLimitDetail {
-  resource: TierResource;
-  tier: PlanTier;
-  requiredTier: PaidTier | null;
-  limit: number;
-  current: number;
-}
+export type TierLimitDetail = TierLimitCounts;
 
 /** An error the API answers with: `{ error: { code, message } }` and its status. */
 export class ApiError extends Error {

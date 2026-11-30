@@ -362,9 +362,10 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               variant="grey"
               size="sm"
               className="max-sm:flex-1"
-              onClick={() => openPaywall("menu", upgradeRef.current)}
+              disabled={portalBusy}
+              onClick={() => plan?.provider === "stripe" ? void handlePortal() : openPaywall("menu", upgradeRef.current)}
             >
-              Upgrade to Pro
+              {translate("Upgrade to Pro")}
             </Button>
           ) : null}
         </div>

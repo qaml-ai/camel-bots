@@ -2685,7 +2685,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           : Promise.resolve({ ran: false as const, reason: "Previews are not served on this node", retry: true }),
     });
 
-    const release = async (bot: string, version: number, healBase?: number) => {
+    const release = async (bot: string, version: number, healBase?: number, actor?: string) => {
       const stored = await versions.get(bot, version);
       if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
       const profile = await directory.bot(bot);
@@ -2694,8 +2694,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       const prepared = await agents!.prepare(bot, profile.name, stored.manifest);
       if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
       await transaction(db, async (sql) => {
+        await tierGates.assertCanGoLive(bot, sql, actor);
         await versions.release(bot, version, sql, healBase);
-        await schedules!.sync(bot, stored.manifest, sql);
+        await schedules!.sync(bot, stored.manifest, sql, actor);
         if (twitch) await twitch.sync(bot, stored.manifest, sql);
         else await sql.query("delete from twitch_follows where bot = $1", [bot]);
         await webhooks!.sync(bot, stored.manifest, sql);
