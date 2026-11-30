@@ -181,7 +181,13 @@ export class CreditLedger {
     return { monthly, resetsAt: iso(resetMs), resetMs };
   }
 
+  /** A new account sees its welcome credits wherever it first looks: the grant is idempotent, and a failed one never fails the read. */
+  private async welcome(owner: string, now: number): Promise<void> {
+    await this.credits.ensureWelcomeGrant?.(owner, now).catch(error => console.error(JSON.stringify({ type: "welcome_grant_read_failed", owner, error: (error as Error)?.message?.slice(0, 200) })));
+  }
+
   private async readToday(owner: string, now: number): Promise<CreditsToday> {
+    await this.welcome(owner, now);
     const day = iso(now).slice(0, 10);
     const midnight = Date.parse(`${day}T00:00:00Z`);
     const { monthly, resetsAt, resetMs } = this.resetWindow(owner, day);
@@ -249,6 +255,7 @@ export class CreditLedger {
   async view(owner: string, options: { range?: Range; before?: number; now?: number } = {}): Promise<CreditLedgerView> {
     const now = options.now ?? Date.now();
     const range = options.range ?? "day";
+    await this.welcome(owner, now);
     const { bots, agents, decides } = await this.owned(owner);
     const pools = new Map<string, Pool>([[BUILDER_BUCKET, { id: BUILDER_BUCKET, kind: "builder", name: "camel-builder", deleted: false }]]);
     for (const bot of bots) pools.set(botBucket(bot.bot), { id: botBucket(bot.bot), kind: "bot", name: bot.name ?? bot.bot, deleted: false });
