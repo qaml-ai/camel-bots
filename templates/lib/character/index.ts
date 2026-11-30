@@ -2,16 +2,16 @@
 // conversations there, joins in rarely, remembers people (who can see and clear it), chats in DMs, makes pictures, and
 // keeps to its safety rules and daily limits. README.md says what to change where.
 import type { AgentConfig } from "camel-bots";
-import { defineModule, fillTemplate, formatNumber, joinList, plural, timestamp } from "../core/index.ts";
+import { defineModule, fillTemplate, formatNumber, joinList, plural } from "../core/index.ts";
 import { CONTEXT_TOKENS, DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, NOTE_LIMITS, PICTURES, TURN_LIMITS, WEB, WELCOMES } from "./config.ts";
 import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import { SETTINGS, settingsChanged } from "./settings.ts";
 import { dashboardUi } from "./dashboard.ts";
-import { DAY, MIGRATIONS, dailyCap, nextMidnight, sweepTables, utcDay } from "./store.ts";
+import { DAY, MIGRATIONS, dailyCap, sweepTables, utcDay } from "./store.ts";
 import { TOOLS, forgetNotes, notesForDms, notesOf, saveNote, whyNoMemory } from "./memory.ts";
-import { AGENT, drain, restingUntil, turnEnded } from "./converse.ts";
+import { AGENT, drain, restSaid, restingUntil, turnEnded } from "./converse.ts";
 import { listen } from "./listen.ts";
 import { starterTimer } from "./starter.ts";
 import { say } from "./say.ts";
@@ -83,9 +83,10 @@ export default defineModule({
     const [week] = await ctx.sql.query<{ n: number; back: number | null }>("select count(*) as n, sum(first_at < ?) as back from character_people where guild_id = ? and last_at > ?", weekAgo, guild, weekAgo);
     const [kept] = await ctx.sql.query<{ n: number }>("select count(distinct user_id) as n from character_notes where guild_id = ?", guild);
     const people = week?.n ?? 0;
-    const restingTill = await restingUntil(ctx, Date.now());
+    const now = Date.now();
+    const resting = await restingUntil(ctx, now) ? await restSaid(ctx, now) : null;
     return [
-      ...(restingTill ? [`It is resting. Today's AI budget is used up, and it will be back ${timestamp(nextMidnight(Date.now()))}.`] : []),
+      ...(resting ? [`It is resting. ${resting.said} It tries again every hour.`] : []),
       `It has answered ${plural(today?.replies ?? 0, "time")} here today, out of ${formatNumber(dailyCap(ctx, settings))}.`,
       people ? `${plural(people, "person", "people")} talked with it this week. ${formatNumber(week?.back ?? 0)} of them had talked with it before.` : "Nobody talked with it this week.",
       `It keeps notes about ${plural(kept?.n ?? 0, "person", "people")} here.`,

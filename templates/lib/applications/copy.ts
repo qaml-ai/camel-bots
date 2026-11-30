@@ -157,7 +157,7 @@ export const COPY = {
   aiOnly: (toCheck: number) => `**AI notes**${toCheck ? ` · ${plural(toCheck, "thing")} to check` : ""}`,
   aiCaveat: "AI notes help you read faster. They can be wrong, and they never decide.",
   aiReading: "**AI notes** · reading…",
-  aiMissing: (why: "budget" | "time") => `**AI notes** aren't here. ${why === "budget" ? "The bot's AI budget for today is used up." : "The AI didn't answer in time."}`,
+  aiMissing: (why: "budget" | "time") => `**AI notes** aren't here. ${why === "budget" ? "The bot was out of AI." : "The AI didn't answer in time."}`,
   fits: ["doesn't answer it", "weak", "fair", "strong"],
   flagNames: { short: "very short", lowEffort: "low effort", notOwnWords: "may not be their own words", concern: "worth a closer look", steers: "tries to steer the AI notes" } as Record<string, string>,
   sameAs: (name: string, at: number) => `same as ${name}'s answer (${day(at)})`,
@@ -388,7 +388,7 @@ export const PAGE = {
     ? (toCheck ? `AI found ${plural(toCheck, "answer")} to check` : "AI found nothing to check")
     : `AI rates it ${fit} of 5${toCheck ? `, ${toCheck} to check` : ""}`,
   aiReadingRow: "AI is reading the answers",
-  aiMissingRow: (why: "budget" | "time") => (why === "budget" ? "No AI notes, today's AI budget ran out" : "No AI notes, the AI didn't answer in time"),
+  aiMissingRow: (why: "budget" | "time") => (why === "budget" ? "No AI notes, the bot was out of AI" : "No AI notes, the AI didn't answer in time"),
   waitingRow: "Still waiting for a decision",
   beforeRow: (n: number, outcome: string, ms: number) =>
     `Applied ${times(n)} before${outcome ? `, ${n === 1 ? "" : "the last one "}${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}` : ""}`,
@@ -398,7 +398,7 @@ export const PAGE = {
   aiFit: (fit: number, toCheck: number) => `AI rates it ${fit} of 5.${toCheck ? ` ${plural(toCheck, "answer")} to check.` : ""}`,
   aiOnly: (toCheck: number) => (toCheck ? `AI found ${plural(toCheck, "answer")} to check.` : "AI found nothing to check."),
   aiReading: "AI is reading the answers…",
-  aiMissing: (why: "budget" | "time") => `No AI notes. ${why === "budget" ? "The bot's AI budget for today was used up." : "The AI didn't answer in time."}`,
+  aiMissing: (why: "budget" | "time") => `No AI notes. ${why === "budget" ? "The bot was out of AI." : "The AI didn't answer in time."}`,
   firstTime: "First application here.",
   before: (n: number, outcome: string, ms: number) =>
     `Applied ${times(n)} before.${outcome ? ` The last one was ${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}.` : ""}`,

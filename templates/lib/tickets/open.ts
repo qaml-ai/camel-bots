@@ -7,7 +7,7 @@ import { card, channelMention, classifyRefusal, errorText, fitText, hasAnyRole, 
 import { BURST, COOLDOWN_MS, FILE_MAX, FILE_TYPES, FILES_MAX, NAME_FORMAT, PANELS, TEXT, type TicketType } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { cooldownLeft, getState, getTicket, info, insertTicket, listPanels, openOf, pingList, save, saveState, savePanel, type Answer, type State, type Ticket } from "./store.ts";
-import { answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, today, typeOf, welcomeCard } from "./cards.ts";
+import { aiHour, answerBlocks, fill, fillInCard, isIn, mentions, noPings, orNull, panelMessage, panelRows, panelVersion, sendIn, staffCard, tell, typeOf, welcomeCard } from "./cards.ts";
 import { addToTicket, handlersOf, notify, pingedFor, rolePing } from "./staff.ts";
 import { hasFaq, recentOpens } from "./ai.ts";
 import { setCheck } from "./timers.ts";
@@ -169,7 +169,7 @@ export async function openTicket(ctx: Ctx, core: TicketsCore, req: OpenRequest):
   // Discord can't take it back, so from here nothing may throw busy: core would undo the writes, the place would stay,
   // and the next press would make a second one. A busy step is tried again by a timer (finishOpen).
   const question = req.question ?? req.answers.map(found => `${found.label}: ${found.value}`).join("\n");
-  const aiOff = state.ai_off_day === today() || s.ai === "off";
+  const aiOff = state.ai_off_day === aiHour() || s.ai === "off";
   const mayAnswer = !!question && !aiOff && !req.question && !req.from && type.ai !== false && s.ai === "answer" && recent.length + 1 < BURST && (await hasFaq(ctx, core, guild, s));
   await insertTicket(ctx, guild, number, {
     type: type.id, type_name: type.name, opener_id: req.user.id, opener_name: req.user.name, kind: s.where, channel_id: place.id, parent_id: place.parent,
@@ -240,7 +240,7 @@ async function tellStaff(ctx: Ctx, core: TicketsCore, t: Ticket, s: TicketSettin
   const held = (t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at, quiet = held || !!t.extra.pingSent;
   const role = await rolePing(ctx, t.guild_id, s);
   if (s.logChannel) {
-    const aiOff = (await getState(ctx, t.guild_id)).ai_off_day === today();
+    const aiOff = (await getState(ctx, t.guild_id)).ai_off_day === aiHour();
     const pings = quiet ? [] : [`🔔 ${mentions(pinged.ids, role)}`, pinged.owner ? fill(TEXT.ownerPinged, { type: t.type_name }) : ""];
     const posted = await core.post({ guild: t.guild_id, channel: s.logChannel, purpose: "staff" }, staffCard(t, s, { aiOff, pings, pingMe: pinged.owner && !held }));
     if (posted.ok) return void (await save(ctx, t, { staff_message_id: posted.id, staff_channel_id: s.logChannel }));

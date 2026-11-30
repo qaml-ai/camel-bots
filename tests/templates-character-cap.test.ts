@@ -60,7 +60,7 @@ test("say gives back replies stopped by the server cap or an immediate send refu
       const reply = run.actions.find(action => action.type === "reply");
       assert.ok(reply?.type === "reply");
       if (refusal.includes("can't post")) assert.equal(textOf(reply.message), SAY.sayRefused);
-      else assert.ok(textOf(reply.message).startsWith(SAY.sayResting.split("{time}")[0]!));
+      else assert.equal(textOf(reply.message), `I can't say it now. ${refusal}`);
     }
   } finally { rig.close(); }
 });

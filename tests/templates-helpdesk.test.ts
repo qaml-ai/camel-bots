@@ -3,6 +3,8 @@
 // #general is the help channel, #levels the help requests channel, #spam the rules channel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { botAiUsed } from "../src/app/ai-back.ts";
+import { HostError } from "../src/discord/manage.ts";
 import { runEvent, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
@@ -488,9 +490,10 @@ test("20, 21. the daily cap and the AI allowance: notes as written, at no cost",
     assert.equal(text(replies(capped)[0]).split("\nThat helped")[0], "**Opening hours**\nWe're open 9 to 5 UTC.\n-# This is the note as the staff wrote it.");
 
     let decided = 0;
-    rig.decide = async () => { decided++; throw new Error("This bot's AI budget for today is used"); };
+    const words = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
+    rig.decide = async () => { decided++; throw new HostError(words, "day"); };
     const strong = await rig.message("mochi, what are the opening hours?", { user: cy, mentionsBot: true });
-    assert.equal(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state")[0]?.ai_off, day());
+    assert.equal(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state")[0]?.ai_off, new Date().toISOString().slice(0, 13));
     assert.match(text(replies(strong)[0]), /^\*\*Opening hours\*\*\nWe're open 9 to 5 UTC\.\n-# This is the note as the staff wrote it\./);
     const weak = await rig.message("how do I join the guild war?", { user: { id: IDS.ada, name: "Ada" } });
     assert.equal(weak.actions.length, 0);

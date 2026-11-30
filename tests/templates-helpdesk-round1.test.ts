@@ -2629,7 +2629,7 @@ test("E2. the AI service busy for the check: no guess, nothing kept, the asker i
     assert.equal(questions(rig).length, 0);
     const privately = await rig.command("faq ask", { question: "when are you open?" }, { user: cy });
     assert.equal(text(replies(privately)[0]), "I'm answering a lot of questions right now. Ask me again in a minute.");
-    assert.equal(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state")[0]!.ai_off, "", "a busy service doesn't pause the AI for the day");
+    assert.equal(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state")[0]!.ai_off, "", "a busy service doesn't pause the AI for the hour");
     // A minute later it works as before.
     down.on = false;
     later(rig);
@@ -2682,7 +2682,7 @@ test("E2. the AI service busy for the after-check: the answer is kept and judged
   } finally { rig.close(); }
 });
 
-test("E2. out of AI allowance for the check: every server's AI is paused for the day, and notes are quoted as written", { skip, timeout: 60_000 }, async () => {
+test("E2. out of AI allowance for the check: every server's AI is paused for the hour, and notes are quoted as written", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     settings(rig, { helpChannels: [HELP] });
@@ -2691,7 +2691,7 @@ test("E2. out of AI allowance for the check: every server's AI is paused for the
     rig.decide = async () => { throw new Error("This bot's AI budget for today is used"); };
     const run = await rig.message("mochi, what are the opening hours?", { user: bo, mentionsBot: true });
     assert.match(text(replies(run)[0]), /^\*\*Opening hours\*\*/);
-    assert.deepEqual(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state order by guild_id").map(row => row.ai_off), [new Date().toISOString().slice(0, 10), new Date().toISOString().slice(0, 10)]);
+    assert.deepEqual(rig.query<{ ai_off: string }>("select ai_off from helpdesk_state order by guild_id").map(row => row.ai_off), [new Date().toISOString().slice(0, 13), new Date().toISOString().slice(0, 13)]);
   } finally { rig.close(); }
 });
 

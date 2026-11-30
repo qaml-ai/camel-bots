@@ -55,7 +55,7 @@ test("a refused DM rest line is logged and skipped; an unrelated reply failure s
     skipped(run);
     const reply = run.calls.find(call => call.method === "reply");
     assert.ok(reply, "the rig refused ctx.reply directly");
-    assert.ok(String(reply.args[1]).startsWith(CHARACTER.restText.split("{time}")[0]!));
+    assert.equal(reply.args[1], SAY.outOfAi);
   } finally { rig.close(); }
 });
 
@@ -207,6 +207,7 @@ test("the intro card and every PAGE and SAY line contain no DM invite link", () 
     forgotServer: counts.map(n => PAGE.forgotServer(n, n)),
     changedServer: counts.map(n => PAGE.changedServer(n, n)),
     othersDailyReplies: PAGE.othersDailyReplies(800),
+    restingLine: PAGE.restingLine("This bot is out of AI for now."),
     log: { ...PAGE.log,
       turned: [PAGE.log.turned("Memory", true), PAGE.log.turned("Memory", false)],
       changed: PAGE.log.changed(Object.values(SETTINGS).map(setting => setting.label)),

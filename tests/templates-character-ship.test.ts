@@ -22,10 +22,6 @@ const replies = (run: Run) => run.actions.filter(action => action.type === "repl
 const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; due: number; data: string | null }>("select kind, key, due, data from core_timers where kind <> 'starter' order by kind, key");
 const pendingRows = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from character_pending")[0]!.n;
 
-const DAY = 24 * 60 * MINUTE;
-const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
-const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
-
 // ---- B2: a turn that fails to start says "I can't think straight", once in 10 minutes.
 
 test("B2: a failed start says 'I can't think straight', and once in 10 minutes", { skip, timeout: 60_000 }, async () => {
@@ -83,9 +79,10 @@ test("a preview's daily limit written with cents ($2.50) rests the character, li
   const rig = await TemplateRig.start(["character"], pool);
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
-    rig.refusals.set("agent.send", "camel-builder's own daily limit ($2.50, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 3 hours.");
+    const words = "camel-builder's own daily limit ($2.50, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 3 hours.";
+    rig.refusals.set("agent.send", words);
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(first), [REST_LINE()], "not 'I can't think straight'");
+    assert.deepEqual(replies(first), [words], "not 'I can't think straight'");
     assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
   } finally { rig.close(); }
 });

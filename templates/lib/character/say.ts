@@ -1,12 +1,12 @@
 // say(): the character tells a channel something in its own words, streamed there: staff's `chat say`, the starter,
 // and other modules' events through this module's listeners (welcome's welcome:welcomed). It counts as a reply. The
 // answers: "sent"; "queued" (a turn was running there: it goes with the next one); "quiet" (a quiet or quieted
-// channel); "resting" (the day's replies or the AI budget are used, with `until`); "refused" (camel couldn't post
+// channel); "resting" (out of replies here or out of AI, with `until` when known); "refused" (camel couldn't post
 // there, in its words). A custom feature that wants it to speak (a daily good morning) calls this from a timer here.
 import type { Ctx } from "camel-bots";
 import type { CharacterCore } from "./settings.ts";
 import { countServer, dailyCap, giveReply, loadConvo, nextMidnight, ownEvent } from "./store.ts";
-import { answer, restingUntil, type Kind, type Place, type Sent } from "./converse.ts";
+import { answer, restSaid, restingUntil, type Kind, type Place, type Sent } from "./converse.ts";
 
 export type Said = { result: Sent["result"] | "quiet"; text?: string; until?: number };
 
@@ -18,7 +18,10 @@ export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string;
   if (settings.quietChannels.includes(channel)) return { result: "quiet" };
   const convo = await loadConvo(ctx, guild, `c:${channel}`, channel);
   if ((convo.quiet_until ?? 0) > now) return { result: "quiet" };
-  if (await restingUntil(ctx, now)) return { result: "resting", until: nextMidnight(now) };
+  if (await restingUntil(ctx, now)) {
+    const { back } = await restSaid(ctx, now);
+    return { result: "resting", ...(back ? { until: back } : {}) };
+  }
   const server = await countServer(ctx, guild, now, 1, 0);
   if (server.replies > dailyCap(ctx, settings, own)) {
     await giveReply(ctx, guild, now);

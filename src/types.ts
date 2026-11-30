@@ -486,10 +486,16 @@ export interface AgentEvent extends TurnOrigin {
   text: string;
   /** Done early: the turn's time or spend limit stopped it, and `text` is what it had. */
   stopped?: "time" | "budget";
-  /** Only with stopped: "budget": the daily AI credit or this turn's maxUsd limit. */
+  /** Only with stopped: "budget": the owner's AI credit or this turn's maxUsd limit. */
   stoppedBy?: "day" | "turn";
-  /** error.limit is present only for code "budget": "day" for daily credit, "turn" for maxUsd. */
-  error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" };
+  /** error.limit is present only for code "budget": "day" for the owner's AI, "turn" for maxUsd. */
+  error?: {
+    code: "budget" | "service" | "failed" | "stopped";
+    message: string;
+    limit?: "day" | "turn";
+    /** When the AI comes back by itself (epoch ms), when known. */
+    backAt?: number;
+  };
   /** The Discord messages a stream wrote. */
   messages: Snowflake[];
   data: Record<string, string>;

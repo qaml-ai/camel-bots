@@ -19,7 +19,7 @@ It shapes who the character is, gives its agent tools, and does the text side. T
 - **Leaving.** "Mochi, you can go" (its `leave_call` tool), `voice leave`, or by itself after 15 minutes of nobody
   talking to it (the **Leaves a quiet call after** setting): a `quiet` timer from when it joined or the call's first
   speech, so a silent call doesn't hold the server's voice slot either. camel also leaves an empty or silent call,
-  after 4 hours, or when the day's AI budget is used, and says why in the call's chat. A speech that arrives after it
+  after 4 hours, or when the bot is out of AI, and says why in the call's chat. A speech that arrives after it
   left (camel isn't in that channel) is ignored. A leave camel refuses as busy is not announced: a speech tries again,
   and the timer is run again by core. From a text chat, only someone in the call can send it away or change its game
   (`leave_call`, `keep_score`); anyone may read the scores.
@@ -53,18 +53,17 @@ It shapes who the character is, gives its agent tools, and does the text side. T
 
 ## Cost, in plain words
 
-Talking costs about $2.30 an hour of call on the built-in voices. The default AI budget is $5 a day for the whole bot,
-every server and its text replies together: about two hours of calls a day. When it runs out, camel ends the call and
-says it can join again at midnight UTC; `voice join` and text replies answer with the character's `restText` and a
-small line saying the AI budget for today is used up. What keeps it going longer: the wake word, short answers,
-leaving quiet calls, long things in the chat, and one "Talk to Mochi" channel for a big server (`AUTO_JOIN` with its
-id).
+Talking costs about $2.30 an hour of call on the built-in voices, paid from the owner's AI, which every server and the
+bot's text replies share. When the bot runs out of AI, camel ends the call and says when it can join again. `voice
+join` and text replies answer with camel's own words for when AI is back, under the persona's `restText` when camel
+gives the time (`{time}`). What keeps it going longer: the wake word, short answers, leaving quiet calls, long things in
+the chat, and one "Talk to Mochi" channel for a big server (`AUTO_JOIN` with its id).
 
 **A character voice** (an accent, a cartoon, an age) costs much more. Before searching for one, say this to the
-person, plainly: "A character voice costs about three times as much and is billed even while nobody talks. On the
-standard daily allowance that's about 50 minutes of calls a day, against about 2 hours with the built-in voices." Only
-then call `search_voices`, show 2–3 with their preview links, save `voiceCharacter` with what it returned (never an id
-from memory), and ask for a live voice test before publishing.
+person, plainly: "A character voice costs about three times as much and is billed even while nobody talks, so the
+same AI lasts about a third as long as with the built-in voices." Only then call `search_voices`, show 2–3 with their
+preview links, save `voiceCharacter` with what it returned (never an id from memory), and ask for a live voice test
+before publishing.
 
 Which realtime model calls run on is the platform's choice, not the code's: camelRun's default (about $2.30 an hour), or
 its mini model (about 2.5 times the talk for the money), which the founder wants tried by ear first (decision #15).

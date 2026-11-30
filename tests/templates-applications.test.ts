@@ -476,7 +476,7 @@ test("17. AI notes: the fit, the things to check, no account age in the state; a
     await answerAll(second.rig, thread);
     const send = await sendIt(second.rig, thread);
     const card = textOf(send.actions.filter(action => action.type === "edit").pop()!);
-    assert.match(card, /AI notes\*\* aren't here\. The bot's AI budget for today is used up\./);
+    assert.match(card, /AI notes\*\* aren't here\. The bot was out of AI\./);
     assert.match(card, /Try AI notes again/);
     assert.equal(appRow(second.rig).status, "waiting");
   } finally { second.rig.close(); }

@@ -6,7 +6,7 @@ import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, creditError, noteCreditRefusal, type Credit, type EndUserCredits } from "./credits.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { DAILY_BACK, aiBack, botAiUsed, previewAiUsed, type AiBack } from "./ai-back.ts";
+import { aiBack, botAiRefusalFor, previewAiUsed } from "./ai-back.ts";
 import { BUILDER_V2_RUNTIME, sniffImageMime, v2RuntimeUrl, type BuilderV2Tenant } from "./builder-v2.ts";
 
 export { resetsIn } from "./ai-back.ts";
@@ -32,7 +32,7 @@ export interface Ai {
 
 /**
  * A payer's budget, which camelRun's end-user credits keep (src/app/credits.ts): whose and which bucket (`credit`), the
- * dashboard's record of a cost (`record`), and what to say once camelRun refuses or stops a call for it (`used`).
+ * dashboard's record of a cost (`record`), and the error when a call is refused or stopped for credit.
  */
 interface Wallet {
   bot: string;
@@ -42,7 +42,7 @@ interface Wallet {
   admit(bucketOverride?: string): Promise<void>;
   /** Total cost, with the part paid by the separate decide allowance marked when requested. */
   record(usd: number, decide?: boolean, call?: string): Promise<void>;
-  used(back: AiBack): string;
+  refusal(): HostError | Promise<HostError>;
   /** A bot camelRun refused for credit today, its owner's credit unchanged since (bot_credit_out): its calls are refused here. */
   out?: boolean;
   /** When the call began: a refusal marks the bot out only if its owner's credit hasn't changed since (noteCreditRefusal). */
@@ -329,7 +329,7 @@ export class CamelRunAi implements Ai {
     };
     if (heal) {
       if (!(heal.left() > 0)) throw new HostError(HEAL_BUDGET_USED);
-      return { bot, credit: {}, admit: async () => {}, record: async usd => { if (usd > 0) spent?.(usd); }, used: () => HEAL_BUDGET_USED };
+      return { bot, credit: {}, admit: async () => {}, record: async usd => { if (usd > 0) spent?.(usd); }, refusal: () => new HostError(HEAL_BUDGET_USED, "day") };
     }
     if (preview) {
       // A preview with nobody to pay for it (no owner).
@@ -347,7 +347,8 @@ export class CamelRunAi implements Ai {
             on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [preview.owner, usd]);
           await debitCredit(credit, usd, decide, call);
         },
-        used: previewAiUsed,
+        // The person building pays for previews: their own words, no backAt (a preview has no bot to wait).
+        refusal: async () => new HostError(previewAiUsed(await aiBack(db, credit.subject, credits?.isMonthlyCovered?.(credit.subject) === true)), "day"),
       };
     }
     const { credit, out, since } = await botCreditNow(db, bot);
@@ -366,7 +367,7 @@ export class CamelRunAi implements Ai {
             decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
         await debitCredit(credit, usd, decide, call);
       },
-      used: botAiUsed,
+      refusal: () => botAiRefusalFor(db, credit.subject, credits),
     };
   }
 
@@ -374,14 +375,7 @@ export class CamelRunAi implements Ai {
   private async outOfCredit(wallet: Wallet): Promise<void> {
     if (!wallet.out) return;
     limitHit("ai_budget", wallet.bot, null);
-    throw new HostError(await this.usedWords(wallet), "day");
-  }
-
-  /** Read when the payer's AI comes back only once a call is refused. */
-  private async usedWords(wallet: Wallet): Promise<string> {
-    const subject = "subject" in wallet.credit ? wallet.credit.subject : undefined;
-    const monthly = subject && this.options.credits?.isMonthlyCovered?.(subject) === true;
-    return wallet.used(monthly ? await aiBack(this.options.db, subject, true) : DAILY_BACK);
+    throw await wallet.refusal();
   }
 
   /** camelRun refused a bot's call for credit: the bot may be out for the day (noteCreditRefusal). */
@@ -408,7 +402,7 @@ export class CamelRunAi implements Ai {
       if (creditRefused(error)) {
         await this.creditRefusal(wallet, error);
         limitHit("ai_budget", bot, null);
-        throw new HostError(await this.usedWords(wallet), "day");
+        throw await wallet.refusal();
       }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
@@ -597,7 +591,7 @@ export class CamelRunAi implements Ai {
       if (creditRefused(error)) {
         await this.creditRefusal(wallet, error);
         limitHit("ai_budget", bot, null);
-        throw new HostError(await this.usedWords(wallet), "day");
+        throw await wallet.refusal();
       }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
@@ -686,7 +680,7 @@ export class CamelRunAi implements Ai {
       if (creditRefused(error)) {
         await this.creditRefusal(wallet, error);
         limitHit("ai_budget", bot, null);
-        throw new HostError(await this.usedWords(wallet), "day");
+        throw await wallet.refusal();
       }
       // Past what a heal attempt has left (its maxUsd), or the tenant's monthly cap.
       if (status === 402 && left !== undefined) throw new HostError(HEAL_BUDGET_USED);
@@ -900,7 +894,7 @@ export class CamelRunAi implements Ai {
       if (creditRefused(result.refused)) {
         await this.creditRefusal(wallet, result.refused);
         limitHit("ai_budget", bot, null);
-        throw new HostError(await this.usedWords(wallet), "day");
+        throw await wallet.refusal();
       }
       // 402: camelRun refuses new runs once the tenant is at its monthly cap.
       if (status === 402) {
@@ -917,7 +911,7 @@ export class CamelRunAi implements Ai {
       console.error(JSON.stringify({ type: "ai_spend_limit", bot, limit: "end_user", cost: spent }));
       await this.creditRefusal(wallet, run.error);
       limitHit("ai_budget", bot, null);
-      throw new HostError(await this.usedWords(wallet), "day");
+      throw await wallet.refusal();
     }
     if (run.error?.code === "spend_limit") {
       // The run has no limit of its own (the end user's credit is camelRun's): the tenant's monthly cap stopped it.

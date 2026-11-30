@@ -9,7 +9,7 @@ import { DM_CHAT, OTHERS_DAILY_REPLIES, PICTURES } from "./config.ts";
 import { SETTINGS, settingsChanged, type CharacterCore } from "./settings.ts";
 import { forgetNotes, forgetServer } from "./memory.ts";
 import { DAY, dailyCap, nextMidnight, othersServer, utcDay } from "./store.ts";
-import { restingUntil } from "./converse.ts";
+import { restSaid, restingUntil } from "./converse.ts";
 
 type Args = Record<string, unknown>;
 type Row = Record<string, unknown>;
@@ -102,16 +102,15 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: CharacterC
   const [week] = await ctx.sql.query<{ n: number }>("select count(*) as n from character_people where guild_id = ? and last_at > ?", guild, now - 7 * DAY);
   const [kept] = await ctx.sql.query<{ notes: number; people: number }>("select count(*) as notes, count(distinct user_id) as people from character_notes where guild_id = ?", guild);
   const replies = today?.replies ?? 0, cap = dailyCap(ctx, settings), notes = kept?.notes ?? 0, people = kept?.people ?? 0;
-  const resting = await restingUntil(ctx, now);
+  const resting = await restingUntil(ctx, now) ? await restSaid(ctx, now) : null;
   return {
     ...base, memory: settings.memory, pictures: settings.pictures, starter: settings.starter,
     chat_channels: settings.chatChannels, quiet_channels: settings.quietChannels, join_in: settings.joinIn,
     content: settings.content, daily_replies: cap, server_notes: cleanText(settings.serverNotes),
     replies_today: Math.min(replies, cap), replies_cap: cap, people_week: week?.n ?? 0, people_kept: people, notes_kept: notes,
-    ...(resting ? { state: PAGE.resting, state_tone: "warning", state_line: PAGE.restingLine }
-      : replies >= cap ? { state: PAGE.restingHere, state_tone: "warning", state_line: PAGE.restingHereLine }
+    ...(resting ? { state: PAGE.resting, state_tone: "warning", state_line: PAGE.restingLine(resting.said), ...(resting.back ? { back_at: resting.back } : {}) }
+      : replies >= cap ? { state: PAGE.restingHere, state_tone: "warning", state_line: PAGE.restingHereLine, back_at: nextMidnight(now) }
         : { state: PAGE.ready, state_tone: "success" }),
-    ...(resting || replies >= cap ? { back_at: nextMidnight(now) } : {}),
     ...(resting || replies >= cap ? { replies_tone: "warning" } : {}),
     ...(resting ? { replies_hint: PAGE.repliesPaused } : {}),
     ...(settings.starter && !settings.chatChannels.length ? { starter_line } : {}),

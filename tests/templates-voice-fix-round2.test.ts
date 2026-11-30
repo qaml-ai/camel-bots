@@ -151,7 +151,7 @@ test("the call line says how long it has been in the call and how many have talk
   try {
     assert.equal((await data(rig, "overview")).call_line, "In a call for 12 minutes. 1 person has talked to it. It leaves on its own after 15 minutes of quiet.");
     assert.equal(PAGE.call(3, 0, 0), "In a call. 3 people have talked to it. It stays until the call ends or camel's own limits apply.");
-    const hint = "0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget.";
+    const hint = "0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI.";
     assert.ok(PAGE.fixed.idle.endsWith(hint));
     assert.ok(readFileSync(new URL("../templates/lib/voice/page.tsx", import.meta.url), "utf8").includes(hint));
   } finally { rig.close(); }

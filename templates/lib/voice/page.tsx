@@ -42,7 +42,7 @@ export default (
         <Section when={bot.data("voice_overview").shows_form}>
         <Form action={bot.method("voice_settings")} args={{ key: "form" }} submit="Save">
           <Field name="voice_idle_leave" label="Leaves a quiet call after" type="duration" min={0} max={14400000}
-            default={bot.data("voice_overview").idle_leave} hint="It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget." />
+            default={bot.data("voice_overview").idle_leave} hint="It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI." />
           <Field name="server_notes" label="What it should know" type="text" multiline max={1000}
             default={bot.data("voice_overview").server_notes} hint="Facts about this server, like rules, events and who's who. Anyone in a call may hear them." />
         </Form>
@@ -50,7 +50,7 @@ export default (
         <Section when={bot.data("voice_overview").shows_idle_form}>
         <Form action={bot.method("voice_settings")} args={{ key: "idle" }} submit="Save">
           <Field name="voice_idle_leave" label="Leaves a quiet call after" type="duration" min={0} max={14400000}
-            default={bot.data("voice_overview").idle_leave} hint="It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget." />
+            default={bot.data("voice_overview").idle_leave} hint="It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI." />
         </Form>
         </Section>
       </Tab>

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createWorkerVoice, type WorkerVoiceController } from "../cloudflare-worker/src/worker-voice.ts";
 import type { WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { R2ObjectStore, type R2BucketLike } from "../src/storage/r2-object-store.ts";
@@ -85,6 +86,7 @@ function makeHarness(opts: {
   onGatewayOccupants?: (body: { guild: string; channel: string; applicationId?: string }) => { complete: boolean; occupants?: Array<{ userId: string; channelId?: string; name?: string; bot?: boolean }> } | null;
   onR2Put?: (key: string) => void;
   dbOverride?: typeof db;
+  credits?: EndUserCredits;
 }) {
   const voiceOps: Array<{ method: string; path: string; body: any }> = [];
   const postedMessages: Array<{ path: string; body: any }> = [];
@@ -175,6 +177,7 @@ function makeHarness(opts: {
     voiceService,
     env,
     db: activeDb,
+    credits: opts.credits,
     directory,
     restOf: async () => ({
       async get(path: string) {
@@ -236,6 +239,26 @@ function signedWebhook(event: Record<string, unknown>): Request {
     body,
   });
 }
+
+test("voice.say returns the monthly payer's words and reset before asking the voice service for speech", async t => {
+  const bot = "voice-credit";
+  const guild = "810000000000000099";
+  const channel = "820000000000000099";
+  await seedBot({ id: bot, name: "Voice credit", guild, manifest: { listen: true, speak: true } });
+  await db.query(`insert into voice_calls (app, guild, bot, channel, state, session, node, v2, speak)
+    values ($1, $2, $3, $4, 'live', 'vc_credit', 'cf-worker', true, true)`, [SHARED_APP, guild, bot, channel]);
+  const credits = new EndUserCredits({ db, camelRun: { url: "https://camelrun.test", apiKey: "k" }, botDailyUsd: 1,
+    builderDailyUsd: 1, triageDailyUsd: 1, monthlyFreeTier: "team", team: ["owner-parity"] });
+  t.mock.method(credits, "refusal", async (endUser: string, bucket: string) => ({ endUser, bucket, reason: "balance", message: "Out of credit" }));
+  t.mock.method(Date, "now", () => Date.UTC(2026, 10, 17, 18));
+  const { controller, voiceOps } = makeHarness({ guildChannelMap: {}, credits });
+  await assert.rejects(controller.say(bot, guild, "hi"), {
+    name: "HostError", limit: "day", backAt: Date.UTC(2026, 11, 1),
+    message: "This bot's owner has used this month's free AI for their bots. It comes back on December 1, or as soon as they buy credits.",
+  });
+  assert.equal(voiceOps.length, 0);
+  await db.query("delete from voice_calls where bot = $1", [bot]);
+});
 
 test("P0 #9: maybeAutoJoinVoice seeds initial occupant snapshot into voice-worker + camelRun, and people callback updates camelRun speakers", async () => {
   const guild = "810000000000000001";

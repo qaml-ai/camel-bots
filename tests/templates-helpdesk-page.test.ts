@@ -9,12 +9,12 @@ import { isPageNode, prunePage, resolveValue, type PageNode, type PageProp } fro
 import { CHAT_MODULE, COPY, DAILY_ANSWERS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import { SETTINGS } from "../templates/lib/helpdesk/settings.ts";
 import { dashboardUi } from "../templates/lib/helpdesk/dashboard.ts";
-import { askedPrivately, type Note, type Question } from "../templates/lib/helpdesk/store.ts";
+import { askedPrivately, utcHour, type Note, type Question } from "../templates/lib/helpdesk/store.ts";
 import { checkBotClean, IDS, pageBudgetProblems, type TemplateRig } from "./template-harness.ts";
 import busyReplay from "./page-replay-seeds/helpdesk.ts";
 import {
   ASKER, BO, DAY, FAQ, HELP, KAI, RULES, STAFF, alsoVerify, distressWords, freshWords, isoDay, oldWords, pool, privateWords,
-  ok, read, refusalOf, requestProblem, seedBusy, setGeneralSettings, setSettings, skip, start, writeRows, type Answer, type Args,
+  ok, read, refusalOf, requestProblem, seedBusy, setSettings, skip, start, writeRows, type Answer, type Args,
 } from "./templates-helpdesk-page-rig.ts";
 
 const options = { skip, timeout: 300_000 };
@@ -600,30 +600,17 @@ test("a server that answers only when addressed has no help-channel setup step",
   assert.deepEqual([data.setup_line, data.setup_steps], [PAGE.setupNone, `1. ${PAGE.setupNotes}\n2. ${PAGE.setupRequests}`]);
 });
 
-test("pause times name midnight, UTC and cities with spaces", () => {
-  assert.equal(PAGE.pausedUntil("12:00 AM", "UTC"), "midnight UTC");
-  assert.equal(PAGE.pausedUntil("12:00 AM", "Europe/London"), "midnight, London time");
-  assert.equal(PAGE.pausedUntil("7:00 PM", "America/New_York"), "7:00 PM, New York time");
-  assert.equal(PAGE.pausedUntil("9:00 PM", "America/Argentina/Buenos_Aires"), "9:00 PM, Buenos Aires time");
-});
-
-for (const zone of ["Europe/London", "UTC", "America/New_York"]) test(`a pause lasts until the next UTC midnight in ${zone}`, options, async t => {
+test("the AI answers bar shows the hourly pause and ignores past hours and old day markers", options, async t => {
   const rig = await start(); t.after(() => rig.close());
-  if (zone === "Europe/London") await seedBusy(rig);
-  else {
-    writeRows(rig, guild, {});
-    if (zone !== "UTC") setGeneralSettings(rig, { timezone: zone });
-  }
-  const today = isoDay(Date.now());
-  const midnight = Date.parse(today) + DAY;
-  const time = new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone: zone }).format(midnight).replace(/\u202f/g, " ");
-  const check = async (day: string, hint: string, tone?: string) => {
-    rig.exec("update helpdesk_state set ai_off = ? where guild_id = ?", day, guild);
+  writeRows(rig, guild, {});
+  const check = async (marker: string, hint: string, tone?: string) => {
+    rig.exec("update helpdesk_state set ai_off = ? where guild_id = ?", marker, guild);
     const data = await read(rig, "overview");
-    assert.deepEqual([data.settings.timezone, data.written_hint, data.written_tone], [zone, hint, tone]);
+    assert.deepEqual([data.written_hint, data.written_tone], [hint, tone]);
   };
-  await check(today, PAGE.paused(PAGE.pausedUntil(time, zone)), "warning");
-  await check(isoDay(midnight - 2 * DAY), PAGE.written);
+  await check(utcHour(), "Paused because this bot is out of AI. I try again every hour. Until then I reply with the closest note, word for word.", "warning");
+  await check(utcHour(Date.now() - 3_600_000), PAGE.written);
+  await check(isoDay(Date.now()), PAGE.written);
 });
 
 test("words people wrote reach the page with no control, direction or zero-width characters, and long lines are cut", options, async t => {

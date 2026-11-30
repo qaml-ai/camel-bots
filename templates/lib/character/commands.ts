@@ -7,6 +7,7 @@ import { MEMORIES_IN_DMS } from "./config.ts";
 import type { CharacterCore } from "./settings.ts";
 import { loadConvo, saveConvo } from "./store.ts";
 import { clean } from "./turn.ts";
+import { restSaid } from "./converse.ts";
 import { say } from "./say.ts";
 import { QUIET_FOR, introCard, memoriesCard, startOver } from "./cards.ts";
 import { sendLine } from "./reply.ts";
@@ -56,7 +57,9 @@ export async function command(event: CommandEvent, ctx: Ctx, core: CharacterCore
     const said = await say(ctx, core, { guild, channel, prompt: fillTemplate(BOT.staffSay, { what }), kind: "say", own: true });
     if (said.result === "sent") await answer(SAY.saying);
     else if (said.result === "queued") await answer(SAY.sayQueued);
-    else if (said.result === "resting") await answer(fillTemplate(SAY.sayResting, { time: timestamp(said.until ?? Date.now()) }));
+    else if (said.result === "resting") await answer(said.until
+      ? fillTemplate(SAY.sayResting, { time: timestamp(said.until) })
+      : fillTemplate(SAY.sayOutOfAi, { said: (await restSaid(ctx, Date.now())).said }));
     else if (said.result === "quiet") await answer(SAY.sayQuiet);
     else await answer(SAY.sayRefused);
   } else if (event.name === "intro") {

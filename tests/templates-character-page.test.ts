@@ -8,7 +8,7 @@ import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageItemAccess, type PageNode, type PageProp, type PageValue } from "../src/shared/pages/tree.ts";
 import { ALL_IN_ONE, checkBotClean, components, IDS, TemplateRig, type Checked } from "./template-harness.ts";
 import { characterFiles, characterRig, dm, ok, options, pool, read, ready, seedRichServer, setStored, UNKNOWN, type SeededPerson } from "./templates-character-page-rig.ts";
-import { PAGE } from "../templates/lib/character/copy.ts";
+import { PAGE, SAY } from "../templates/lib/character/copy.ts";
 import { CHARACTER } from "../templates/lib/character/persona.ts";
 import { SETTINGS } from "../templates/lib/character/settings.ts";
 import { dashboardUi } from "../templates/lib/character/dashboard.ts";
@@ -176,11 +176,11 @@ test("overview: the persona, all settings, counts, rest states, and Memory off",
     rig.execIn(null, "insert into kv (key, value) values ('character:rest', ?)", String(seed.now + 3_600_000));
     let overview = await read(rig, "overview");
     assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.back_at, overview.replies_tone, overview.replies_hint],
-      [PAGE.resting, "warning", PAGE.restingLine, nextMidnight(seed.now), "warning", PAGE.repliesPaused]);
+      [PAGE.resting, "warning", PAGE.restingLine(SAY.outOfAi), undefined, "warning", PAGE.repliesPaused]);
     rig.exec("update character_servers set replies = 800 where guild_id = ?", IDS.guildA);
     overview = await read(rig, "overview");
     assert.deepEqual([overview.state, overview.state_line, overview.back_at, overview.replies_tone, overview.replies_hint],
-      [PAGE.resting, PAGE.restingLine, nextMidnight(seed.now), "warning", PAGE.repliesPaused]);
+      [PAGE.resting, PAGE.restingLine(SAY.outOfAi), undefined, "warning", PAGE.repliesPaused]);
     rig.execIn(null, "delete from kv where key = 'character:rest'");
     for (const replies of [800, 810]) {
       rig.exec("update character_servers set replies = ? where guild_id = ?", replies, IDS.guildA);

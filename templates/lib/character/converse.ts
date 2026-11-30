@@ -13,7 +13,7 @@ import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
 import {
-  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, hasPending, jsonOf, linesOf, listPending, nextMidnight, oldestWaiting,
+  DAY, HOUR, MINUTE, addPending, claimTurn, dropPending, findConvo, givePicture, hasPending, jsonOf, linesOf, listPending, oldestWaiting,
   peopleRows, recordTurn, saveConvo, takePicture, utcDay, type Convo, type Pending, type Person,
 } from "./store.ts";
 import { clean, contentLine, contextLines, hash, linesBefore, saidText, type ContextLine, type Flags, type Heard } from "./turn.ts";
@@ -28,7 +28,8 @@ const MAX_TEXT = 15_000;
 /** The agent's instructions, hashed: a conversation started with others starts over (a persona changed in a release). */
 const PERSONA = hash(INSTRUCTIONS);
 const REST_KEY = "character:rest";
-/** When the day's AI budget is used up it rests, quietly trying again this often; its line says it's back at midnight UTC. */
+const REST_SAID_KEY = "character:rest-said";
+/** Try again every hour in case the owner's AI renewed or they bought credits. */
 const RETRY_MS = HOUR;
 
 export type Kind = "reply" | "batch" | "chime" | "starter" | "say" | "welcome";
@@ -52,14 +53,29 @@ export const turnRunning = (convo: Convo, now: number) => convo.busy_turn !== nu
 export const postIn = (core: CharacterCore, to: Pick<Convo, "guild_id" | "channel_id">): Teller =>
   async text => { await core.post({ guild: to.guild_id, channel: to.channel_id, purpose: "chat" }, text); };
 
-// The day's AI budget used up: it rests, trying again every hour (kv, read only when an AI call is about to happen).
+// While out of AI the bot tries again every hour and gives camel's words for the pause.
 
 export async function restingUntil(ctx: Ctx, now: number): Promise<number | null> {
   const until = await ctx.shared.kv.get<number>(REST_KEY);
   return typeof until === "number" && until > now ? until : null;
 }
 
-export const markRest = (ctx: Ctx, now: number) => ctx.shared.kv.set(REST_KEY, now + RETRY_MS);
+/** When camel says AI comes back by itself (`error.backAt`, epoch ms), or null when it doesn't say. */
+function backAt(error: unknown): number | null {
+  const back = error && typeof error === "object" && "backAt" in error ? error.backAt : null;
+  return typeof back === "number" && Number.isFinite(back) && back > Date.now() ? back : null;
+}
+
+export async function markRest(ctx: Ctx, now: number, said: string, back: number | null): Promise<void> {
+  await ctx.shared.kv.set(REST_SAID_KEY, { said: fitText(said.trim() || SAY.outOfAi, 300), back });
+  await ctx.shared.kv.set(REST_KEY, now + RETRY_MS);
+}
+
+export async function restSaid(ctx: Ctx, now: number): Promise<{ said: string; back: number | null }> {
+  const rest = await ctx.shared.kv.get<{ said: string; back: number | null }>(REST_SAID_KEY);
+  const back = rest?.back;
+  return { said: rest?.said || SAY.outOfAi, back: typeof back === "number" && Number.isFinite(back) && back > now ? back : null };
+}
 
 /** A limit's line once per conversation a day (`limits_told`, written first), else 💤 at most once a minute when `react`. */
 export async function limitLine(ctx: Ctx, place: Place, what: string, text: string, react: boolean, now: number): Promise<void> {
@@ -75,9 +91,12 @@ export async function limitLine(ctx: Ctx, place: Place, what: string, text: stri
   else await ctx.discord.react("💤");
 }
 
-/** Resting: its rest line (back at midnight UTC) once per conversation a day, then 💤. */
-export const restLine = (ctx: Ctx, place: Place, now: number, react: boolean) =>
-  limitLine(ctx, place, "rest", fillTemplate(CHARACTER.restText, { time: timestamp(nextMidnight(now)) }), react, now);
+/** Give camel's words once per conversation a day, then 💤. Only the platform supplies the persona's {time}. */
+export async function restLine(ctx: Ctx, place: Place, now: number, react: boolean): Promise<void> {
+  const { said, back } = await restSaid(ctx, now);
+  const line = back ? `${fillTemplate(CHARACTER.restText, { time: timestamp(back) })}\n-# ${said}` : said;
+  await limitLine(ctx, place, "rest", line, react, now);
+}
 
 /** Answer `heard`: it waits while a turn runs here, else goes in a turn with what waited. `person`: their row, counted. */
 export async function answer(ctx: Ctx, core: CharacterCore, place: Place, heard: Heard, stream: Stream, kind: Kind, person?: Person): Promise<Sent> {
@@ -207,13 +226,13 @@ function turnText(content: string, context: readonly ContextLine[], checks: read
 }
 
 /**
- * The day's AI budget used up, in camel's words: a live bot's ("today's AI budget") and a preview's ("camel-builder's own
+ * An exhausted AI budget, in older platforms' words: a live bot's ("today's AI budget") and a preview's ("camel-builder's own
  * daily limit … is used up"; a dot between digits, as in "$2.50", is part of its sentence). A turn stopped by its own
  * limit ("This turn used its own budget") isn't.
  */
 const DAY_BUDGET = /today's AI budget|own daily limit(?:[^.]|(?<=\d)\.(?=\d))*is used up/i;
 
-/** Why a send failed: the daily limit field first, with camel's words for older platforms. */
+/** Why a send failed: the limit field first, with camel's words for older platforms. */
 function sendError(error: unknown): "budget" | "later" | "refused" | "failed" {
   const said = errorText(error);
   if (isDayBudget(error, DAY_BUDGET)) return "budget";
@@ -238,12 +257,13 @@ async function sendFailed(ctx: Ctx, core: CharacterCore, place: Place, turn: Tur
   const chime = turn.kind === "chime";
   if (why === "later" && mayWait(place, turn, now)) return waitForRoom(ctx, core, place, turn);
   if (turn.waiting.length) await dropPending(ctx, guild, convo.key, turn.waiting[turn.waiting.length - 1]!.id);
-  // The day's budget: it rests. Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there.
+  // Out of AI: it rests. Its line goes where a person talked to it; a starter, staff's say or a welcome say nothing there.
   const talked = why === "budget" && (turn.kind === "reply" || turn.kind === "batch");
   if (why === "budget") {
-    await markRest(ctx, now);
+    const back = backAt(error);
+    await markRest(ctx, now, errorText(error), back);
     if (talked) await restLine(ctx, place, now, place.react === true);
-    return { result: "resting", until: nextMidnight(now) };
+    return { result: "resting", ...(back ? { until: back } : {}) };
   }
   if (chime) return { result: "refused" };
   if (why === "refused") return { result: "refused", text: errorText(error) };
@@ -336,7 +356,7 @@ export async function turnEnded(event: AgentEvent, ctx: Ctx, core: CharacterCore
   if (event.phase === "done") {
     if (data.kind === "chime") await postJoinIn(core, convo, event, now);
     else if (data.to && event.text) Object.assign(convo, { last_reply: fitText(event.text, 300), last_reply_at: now, last_reply_to: JSON.stringify(data.to.split(",")) });
-  } else if (isDayBudget(event.error, DAY_BUDGET)) await markRest(ctx, now);
+  } else if (isDayBudget(event.error, DAY_BUDGET)) await markRest(ctx, now, event.error?.message ?? "", backAt(event.error));
   // Any other error (one turn's own 10-cent limit is code "budget" too): this turn alone, logged.
   else core.log(`a turn in ${convo.key} ended with ${event.error?.code}: ${event.error?.message}`);
   await saveConvo(ctx, convo);

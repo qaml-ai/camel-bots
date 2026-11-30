@@ -29,8 +29,8 @@ export async function textReply(event: MessageEvent, ctx: Ctx, core: VoiceCore):
   } catch (error) {
     const budget = isBudget(error), turnsBusy = /turns running/i.test(errorText(error));
     if (budget) {
-      // Its rest line once a channel until midnight UTC, then nothing.
-      if (!(await core.cooldown(guild, channel, "rest", nextMidnight() - Date.now()))) await ctx.reply(resting());
+      // Say why once per channel per UTC day.
+      if (!(await core.cooldown(guild, channel, "rest", nextMidnight() - Date.now()))) await ctx.reply(resting(error));
     } else if (turnsBusy) {
       // All the turns camel lets a bot run at once are busy.
       await ctx.reply(TEXT.busy);

@@ -1,6 +1,6 @@
 // Every fixed word voice posts or replies, in one place. A line that names a command takes `words` (commandWords in
 // commands.ts: how people type them in this bot), so a rename shows here at once; the character's name is persona.ts's.
-import { channelMention, escapeMarkdown, fillTemplate, joinList, plural, timestamp } from "../core/index.ts";
+import { channelMention, errorText, escapeMarkdown, fillTemplate, joinList, plural, timestamp } from "../core/index.ts";
 import type { CommandWords } from "./commands.ts";
 import { AUTO_JOIN, IGNORE_MAX, TALKS } from "./config.ts";
 import { CHARACTER } from "./persona.ts";
@@ -10,15 +10,26 @@ const talkToMe = TALKS ? `Say “${CHARACTER.name}” to talk to me.` : "";
 const sendAway = (words: CommandWords) => `To send me away, use ${words.leave}. To stop me hearing you, use ${words.ignoreMe}.`;
 const spaced = (...parts: string[]) => parts.filter(Boolean).join(" ");
 
-/** The next midnight UTC, when the day's AI budget starts again. */
+/** The end of this channel's daily window for the rest line. */
 export function nextMidnight(now = Date.now()): number {
   const day = new Date(now);
   return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1);
 }
 
-/** The persona's line for a used-up budget, with when it's back, and a plain line under it saying why. */
-export const resting = (now = Date.now()) =>
-  `${fillTemplate(CHARACTER.restText, { time: timestamp(nextMidnight(now)) })}\n-# This bot's AI budget for today is used up.`;
+/** When camel says AI comes back by itself. */
+export function backAt(error: unknown): number | null {
+  const back = error && typeof error === "object" && "backAt" in error ? error.backAt : null;
+  return typeof back === "number" && Number.isFinite(back) && back > Date.now() ? back : null;
+}
+
+/** camel's words for why AI was refused, with when it comes back. */
+export const budgetWords = (error: unknown) => errorText(error).trim() || "This bot is out of AI for now.";
+
+/** Use the persona's line only when camel gives {time} a real time. Otherwise use camel's words alone. */
+export function resting(error: unknown): string {
+  const said = budgetWords(error), back = backAt(error);
+  return back ? `${fillTemplate(CHARACTER.restText, { time: timestamp(back) })}\n-# ${said}` : said;
+}
 
 /** Lines posted in the call's own chat (from a speech event, with ctx.reply), and what the voice is asked to say on `voice join`. */
 export const CALL = {
@@ -84,7 +95,7 @@ export const NOTES = {
   off: "I'm not taking notes in this server. Staff can turn notes on in /settings.",
   notThere: "Notes are for people who were in the call.",
   none: "There's no call in the last 7 days to take notes from.",
-  later: (now = Date.now()) => `I can't write the summary until ${timestamp(nextMidnight(now))}. The notes are kept for 7 days.`,
+  later: (said: string) => `I can't write the summary right now. ${said} The notes are kept for 7 days.`,
   title: (channel: string) => `Notes from the call in ${channelMention(channel)}`,
   when: (start: number, end: number, people: number, minutes: number | null) =>
     `-# ${timestamp(start, "t")} to ${timestamp(end, "t")} · ${plural(people, "person", "people")} spoke${minutes ? ` · the last ${plural(minutes, "minute")}` : ""}`,
@@ -203,7 +214,7 @@ export const PAGE = {
     textReplies: "When someone mentions it or replies to it in a channel, it answers in writing, as the same character.",
     memory: "People can ask it to remember something about themselves. Anyone can clear theirs with their own forget‑me command.",
     hint: "When it hears the first words in a call, one small line in the call's chat says how to talk to it. At most every 6 hours.",
-    idle: "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget.",
+    idle: "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI.",
     serverNotes: "Facts about this server, like rules, events and who's who. Anyone in a call may hear them.",
     notesOff: "Get a short summary after each call. It says who talked and what was decided. It keeps what's said in calls as text for 7 days. It announces notes when it first hears someone in a call.",
     notesOn: "It announces notes when it first hears someone in a call. What's said is kept for 7 days.",

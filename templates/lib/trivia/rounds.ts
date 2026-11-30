@@ -162,7 +162,7 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
   if (choice.pool === "ai") {
     // One of the day's AI rounds, taken before the topic check: a topic the AI refuses cost a decision too, so it counts
     // as an accepted one does. A check that couldn't run (busy, down, the budget out) decided nothing and gives it back.
-    // A topic nobody could check is never played: busy asks to try again, the budget turns AI rounds off for the day.
+    // A topic nobody could check is never played: each new round checks again.
     await addUsage(ctx, guild, today, 1, 0);
     const [cached] = await ctx.sql.query<{ count: number }>("select count(*) as count from trivia_questions where guild_id = '' and topic = ? and language = ?", topicKey(choice.topic), settings.language);
     if (!cached?.count) {
@@ -171,7 +171,7 @@ export async function startRound(ctx: Ctx, core: TriviaCore, who: Starter, optio
       if (fine === false) return void (await say(COPY.topicRefused));
       if (fine === "busy") return void (await say(COPY.topicBusy));
       if (fine === "down") return void (await say(COPY.topicDown));
-      if (fine === "budget") return void (await say(COPY.aiOffToday));
+      if (fine === "budget") return void (await say(COPY.aiOut));
     }
   }
   const round: Round = {

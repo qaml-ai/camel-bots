@@ -192,7 +192,8 @@ export const CARD = {
   summaryTitle: "Small clean-ups in the last hour",
   summaryHeld: (removals: number, unsure: number) => `${removals ? plural(removals, "more removal") : ""}${removals && unsure ? " and " : ""}${unsure ? `${unsure} times the bot was unsure` : ""} went here instead of their own cards, to keep this channel readable.`,
   putOneBack: "Put one back…",
-  aiPaused: (until: number) => `The AI check is paused until ${timestamp(until, "t")} (midnight UTC). This bot used today's AI budget. The built-in checks still run. They catch scam links, invites, blocked words, mass mentions, flooding and repeats.`,
+  /** The AI check paused because the bot is out of AI. `said`: camel's words for it, with when it comes back ("": not known). */
+  aiPaused: (said: string) => `The AI check is paused. ${said || "This bot is out of AI for now."} The check tries again every hour and starts again by itself. The built-in checks still run. They catch scam links, invites, blocked words, mass mentions, flooding and repeats.`,
   noDm: "Their DMs are closed, so they weren't told by DM.",
 };
 

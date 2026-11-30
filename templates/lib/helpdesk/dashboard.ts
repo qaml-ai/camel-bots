@@ -243,12 +243,6 @@ function setupOf(notes: number, settings: Pick<HelpdeskSettings, "staffChannel" 
   return { setup_line: notes ? PAGE.setupLeft : PAGE.setupNone, setup_steps: steps.map((step, index) => `${index + 1}. ${step}`).join("\n") };
 }
 
-/** When AI answers start again (midnight UTC), in the server's time zone. */
-function pausedUntil(now: number, zone: string): string {
-  const midnight = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
-  return PAGE.pausedUntil(timeWords(midnight / 1000, "t", zone), zone);
-}
-
 // ── Reads ──
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCore) {
   return guarded(who, async (who: PageCaller) => {
@@ -287,9 +281,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
       waiting: counts!.waiting, unanswered: counts!.unanswered, unanswered_hint: PAGE.unansweredTimes(counts!.unanswered_times),
       asked: week.asked, answered: week.answered, helped: week.helpful, unhelped: week.unhelpful, helped_hint: PAGE.helpedHint(week.unhelpful),
       ...(week.asked > 0 ? { asked_hint: PAGE.askedOf(week.asked) } : {}),
-      // The bar says the truth: while the bot's AI allowance is used up, it's paused (amber) until midnight UTC.
+      // Show the pause until the next clock hour, when the bot tries AI again.
       written: state?.written ?? 0, daily_answers: settings.dailyAnswers, ...(settings.dailyAnswers === 0 ? { written_off_line: PAGE.writtenOff } : {}),
-      ...(aiPaused(state) ? { written_hint: PAGE.paused(pausedUntil(now, zone)), written_tone: "warning" } : { written_hint: PAGE.written }),
+      ...(aiPaused(state) ? { written_hint: PAGE.paused, written_tone: "warning" } : { written_hint: PAGE.written }),
       // The notice's first line says what's broken; each problem's line says how to fix it.
       ...(down ? { down_line: problems.length ? PAGE.down : PAGE.downUnknown } : problems.length ? { down_line: answersOnly ? PAGE.answerProblem : PAGE.problem } : {}),
       ...(problems.length ? { problems_line: fitText([...new Set(problems)].join(" "), 600) } : {}),

@@ -130,7 +130,7 @@ test("DM appeals authenticate their owner and reach only the case's server", { t
   assert.match(stored.appeal, /My side/);
 });
 
-test("a character's exhausted daily AI allowance rests it across separate server databases", { timeout: 120_000 }, async t => {
+test("a character's exhausted AI allowance rests it across separate server databases", { timeout: 120_000 }, async t => {
   const rig = await TemplateRig.start(["character"], pool);
   t.after(() => rig.close());
   const first = await rig.message("mochi, hello", { guild: IDS.guildA, mentionsBot: true });
@@ -140,5 +140,5 @@ test("a character's exhausted daily AI allowance rests it across separate server
   const second = await rig.message("mochi, hello", { guild: IDS.guildB, mentionsBot: true });
   assert.equal(second.outcome.ok, true, second.outcome.error);
   assert.equal(second.agentSends.length, 0);
-  assert.match(textOf(lastMessage(second)), /resting/);
+  assert.equal(textOf(lastMessage(second)), "credit unavailable");
 });

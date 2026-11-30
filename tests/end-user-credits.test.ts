@@ -21,7 +21,7 @@ import { CHAT_PATH, userAgentKey } from "../src/api/builder.ts";
 import { captureBuilderSpend, creditBuilderSpent } from "../src/ops/spend.ts";
 import { migrate } from "../src/db.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { LocalTokenVault } from "../src/discord/index.ts";
+import { HostError, LocalTokenVault } from "../src/discord/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn } from "./signin.ts";
@@ -152,6 +152,29 @@ test("ctx.ai: the owner's bot bucket, local credits day; calls are refused at th
     on conflict (tenant, end_user, day, bucket) do update set allowance_spent = 10000000`, [cr.local.tenant, today]);
   await assert.rejects(quiet(() => ai.run(preview, { prompt: "more" })), /camel-builder's own daily limit \(separate from your bots' AI budget\), which pays for AI in previews, is used up/);
   await assert.rejects(ai.run({ bot: "on-bot", preview: { owner: "" } }, { prompt: "x" }), /AI is not available in previews here/);
+});
+
+test("ctx.ai reports the payer's daily or monthly reset and leaves preview and heal resets unknown", async t => {
+  t.mock.method(Date, "now", () => Date.UTC(2026, 10, 17, 18));
+  const credits = creditsOf({ monthlyFreeTier: "team", team: ["monthly-owner"] });
+  await db.query("insert into users (id, name) values ('monthly-owner', 'Monthly')");
+  await db.query("insert into app_bots (bot, owner) values ('monthly-bot', 'monthly-owner')");
+  t.mock.method(credits, "refusal", async (endUser: string, bucket: string) => ({ endUser, bucket, reason: "balance", message: "Out of credit" }));
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, credits });
+  const prompt = { prompt: "hi" };
+  await assert.rejects(quiet(() => ai.run("monthly-bot", prompt)), {
+    name: "HostError", limit: "day", backAt: Date.UTC(2026, 11, 1),
+    message: "This bot's owner has used this month's free AI for their bots. It comes back on December 1, or as soon as they buy credits.",
+  });
+  await assert.rejects(quiet(() => ai.run("daily-bot", prompt)), {
+    name: "HostError", limit: "day", backAt: Date.UTC(2026, 10, 18),
+    message: "This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.",
+  });
+  await assert.rejects(quiet(() => ai.run({ bot: "monthly-bot", preview: { owner: "monthly-owner" } }, prompt)),
+    (e: unknown) => e instanceof HostError && e.limit === "day" && !("backAt" in e)
+      && e.message === "Your free AI for this month is used up, so AI in previews is paused. It comes back on December 1, or as soon as you buy credits.");
+  await assert.rejects(ai.run({ bot: "monthly-bot", heal: { left: () => 0 } }, prompt),
+    (e: unknown) => e instanceof HostError && e.message === HEAL_BUDGET_USED && !("backAt" in e));
 });
 
 test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wallet, one state or a batch, its cost on the bot's day; refused once the day is used; previews on camel-builder's; a heal within the attempt", async () => {

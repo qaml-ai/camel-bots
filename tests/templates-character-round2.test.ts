@@ -25,8 +25,6 @@ const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight 
 /** What a turn that reached its own 10-cent limit says: the same error code, `budget`, as the day's budget has. */
 const OWN_LIMIT = "This turn used its own budget ($0.1) before answering";
 const TURNS = "This bot has 4 agent turns running; try again when one ends";
-const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
-const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
 
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
 const posts = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel)).map(action => textOf((action as { message: unknown }).message));
@@ -64,7 +62,7 @@ test("sendWaiting's drop: what waited while the bot went to rest is dropped, and
     // The first turn ends with the day's budget used up: the rest starts, and the two that waited are not sent.
     const ended = await rig.agent({ phase: "error", error: { code: "budget", message: BUDGET } });
     assert.equal(ended.agentSends.length, 0);
-    assert.deepEqual(posts(ended, TRY), [REST_LINE()]);
+    assert.deepEqual(posts(ended, TRY), [BUDGET]);
     assert.deepEqual(rig.query("select * from character_pending"), []);
 
     // A rest already marked when a turn ends well: the same.
@@ -74,7 +72,7 @@ test("sendWaiting's drop: what waited while the bot went to rest is dropped, and
     await rig.message("mochi, and dinner?", { user: sam, channel: TRY, mentionsBot: true });
     resting(rig);
     const done = await rig.agent({ text: "hi" });
-    assert.deepEqual(posts(done, TRY), [REST_LINE()]);
+    assert.deepEqual(posts(done, TRY), [BUDGET]);
   } finally { rig.close(); }
 });
 
@@ -82,7 +80,7 @@ test("sendWaiting's drop: what waited while the bot went to rest is dropped, and
 
 const restRow = (rig: TemplateRig) => rig.query<{ value: string }>("select value from kv where key = 'character:rest'")[0];
 
-test("blocker 3: a turn that reached its own limit rests nothing (in any server), and the day's budget rests the bot until the next midnight UTC", { skip, timeout: 90_000 }, async () => {
+test("blocker 3: a turn that reached its own limit rests nothing (in any server), and the bot retries an exhausted AI budget hourly", { skip, timeout: 90_000 }, async () => {
   const rig = await startLegacy();
   try {
     await rig.message("mochi, search everything about black holes and draw one", { user: alex, channel: TRY, mentionsBot: true });
@@ -104,12 +102,12 @@ test("blocker 3: a turn that reached its own limit rests nothing (in any server)
     assert.equal(restRow(rig), undefined);
     rig.refusals.delete("agent.send");
 
-    // The day's budget, from an agent event: every server rests, until the next midnight UTC.
+    // The day's budget, from an agent event: every server rests until the hourly retry.
     await rig.message("mochi, one more", { user: alex, channel: MEMES, mentionsBot: true });
     await rig.agent({ key: `c:${MEMES}`, error: { code: "budget", message: BUDGET } });
     assert.ok(Number(restRow(rig)?.value) > Date.now(), "rests");
     const resting = await rig.message("mochi, hi", { user: sam, channel: IDS.general, guild: IDS.guildB, mentionsBot: true });
-    assert.deepEqual(did(resting), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(resting), { replies: [BUDGET], posts: [], reactions: [], sends: 0 });
 
     // A turn that comes back with an answer but stopped by its own limit is an answer: no rest.
     rig.exec("delete from kv where key = 'character:rest'");
@@ -119,12 +117,12 @@ test("blocker 3: a turn that reached its own limit rests nothing (in any server)
   } finally { rig.close(); }
 });
 
-test("the rest: its line says it is back at midnight UTC and goes once a day; the hourly retry is silent, a failed retry gets 💤, a retry that works just answers", { skip, timeout: 90_000 }, async () => {
+test("the rest: it gives camel's words once a day; the hourly retry is silent, a failed retry gets 💤, a retry that works just answers", { skip, timeout: 90_000 }, async () => {
   const rig = await startLegacy();
   try {
     rig.refusals.set("agent.send", BUDGET);
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(did(first), { replies: [REST_LINE()], posts: [], reactions: [], sends: 0 });
+    assert.deepEqual(did(first), { replies: [BUDGET], posts: [], reactions: [], sends: 0 });
     assert.ok(Number(restRow(rig)?.value) - Date.now() <= HOUR, "it tries again within the hour");
     // The hour passes with the budget still out: the retry costs an attempt and says nothing new, only 💤 once a minute.
     resting(rig, Date.now() - 1);
@@ -137,11 +135,11 @@ test("the rest: its line says it is back at midnight UTC and goes once a day; th
     setSettings(rig, { chatChannels: [TRY] });
     const chat = await rig.message("anyone around", { user: jo, channel: TRY });
     assert.deepEqual(replies(chat), []);
-    // Tomorrow the line comes again (the day's budget is back, then out again).
+    // A new UTC day allows the line again even if the bot is still out of AI.
     resting(rig, Date.now() - 1);
     rig.exec("update character_convos set limits_told = ?", JSON.stringify({ rest: "2026-10-01" }));
     const next = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(next), [REST_LINE()]);
+    assert.deepEqual(replies(next), [BUDGET]);
     // The budget is back at the retry: it answers, with nothing said about resting.
     rig.refusals.delete("agent.send");
     resting(rig, Date.now() - 1);

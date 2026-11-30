@@ -76,12 +76,13 @@ export interface Question {
 }
 
 /**
- * A server's state row with today's counts. `ai_off`: the day (UTC) the bot's AI allowance ran out, so no AI is used
+ * A server's state row with today's counts. `ai_off`: the hour (UTC) the bot's AI allowance ran out, so no AI is used
  * until the next one; it is set in every server's row at once, since the allowance is the bot's.
  */
 export interface State { notes: number; chars: number; seeded: number; server_name: string; name_at: number; staff_down: string; ai_off: string; written: number; checked: number }
 
 export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
+export const utcHour = (at = Date.now()) => new Date(at).toISOString().slice(0, 13);
 
 /**
  * Asked privately (`faq ask`): by its mode, or by its shape (no message of its own, in a channel, not through another
@@ -183,7 +184,8 @@ export async function readState(ctx: Ctx, guild: string): Promise<State | null> 
   const state = first(await ctx.sql.query<State>(
     `select s.*, coalesce(d.written, 0) as written, coalesce(d.checked, 0) as checked
      from helpdesk_state s left join helpdesk_days d on d.guild_id = s.guild_id and d.day = ? where s.guild_id = ?`, utcDay(), guild));
-  if (state && await ctx.shared.kv.get<string>("helpdesk:ai-off") === utcDay()) state.ai_off = utcDay();
+  const hour = utcHour();
+  if (state && await ctx.shared.kv.get<string>("helpdesk:ai-off") === hour) state.ai_off = hour;
   return state;
 }
 

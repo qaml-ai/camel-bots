@@ -90,7 +90,7 @@ export const rowValue = (rig: TemplateRig, guild: string, key: string) => {
   return row ? JSON.parse(row.value) : undefined;
 };
 export const setRow = (rig: TemplateRig, guild: string, key: string, value: unknown) => {
-  if (rig.version.manifest.storage === "server" && !guild && ["ai_paused_until", "ai_budget_until", "ai_failures"].includes(key)) {
+  if (rig.version.manifest.storage === "server" && !guild && ["ai_paused_until", "ai_budget_until", "ai_budget_why", "ai_failures"].includes(key)) {
     rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
     const old = rig.queryIn<{ value: string }>(null, "select value from kv where key = 'moderation:ai-pause'")[0];
     const pause = old ? JSON.parse(old.value) : {};

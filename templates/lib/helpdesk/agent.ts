@@ -7,7 +7,7 @@ import { isDayBudget, errorText, escapeMarkdown, fitText, isBusy, type Timer } f
 import { COPY, LIMITS, PERSONA, ROLE_PINGS, THRESHOLDS } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
 import { agentKey, askedPrivately, bumpDay, bumpNotes, cancelTurnTimers, contextIntact, discordBusy, erasedLine, forgetQuestion, getNote, getQuestion, idList, notesById, oldestWaiting,
-  queuedEarlier, readState, turnState, turnTimerKey, unlessBusy, updateQuestion, utcDay, type Note, type Question, type State } from "./store.ts";
+  queuedEarlier, readState, turnState, turnTimerKey, unlessBusy, updateQuestion, utcHour, type Note, type Question, type State } from "./store.ts";
 import { answerMessage, refreshAnswer, staffEnding, staffWay, withoutRoleMentions } from "./answers.ts";
 import { postCard } from "./staff.ts";
 
@@ -58,14 +58,15 @@ export function turnText(input: TurnInput): { text: string; ids: number[] } {
 
 export interface Prompt { key: string; text: string; images: Attachment[]; earlierId: number; earlierEdits?: number; replyTo?: string; parent?: string }
 
-/** The daily limit field, with camel's words as a fallback on older platforms. */
+/** The owner's AI limit field, with camel's words as a fallback on older platforms. */
 export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:budget|allowance))(?=[\s\S]*(?:today|daily|used|spent|run out|midnight))/i);
-/** Whether AI is paused today in this server's state row: the bot's allowance ran out (until midnight UTC). */
-export const aiPaused = (state: Pick<State, "ai_off"> | null) => state?.ai_off === utcDay();
+/** Whether the bot ran out of AI this clock hour. */
+export const aiPaused = (state: Pick<State, "ai_off"> | null) => state?.ai_off === utcHour();
 /** The allowance is the bot's, so every server's row says so at once. */
 export async function pauseAi(ctx: Ctx): Promise<void> {
-  await ctx.shared.kv.set("helpdesk:ai-off", utcDay());
-  await ctx.sql.exec("update helpdesk_state set ai_off = ?", utcDay());
+  const hour = utcHour();
+  await ctx.shared.kv.set("helpdesk:ai-off", hour);
+  await ctx.sql.exec("update helpdesk_state set ai_off = ?", hour);
 }
 
 /**

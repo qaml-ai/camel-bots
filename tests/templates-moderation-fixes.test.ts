@@ -586,7 +586,7 @@ test("S3: the batch keeps a refusal to its channel, acts on at most 24 hits an e
 
 // ── Should fix: the AI budget ──
 
-test("S4: when the bot's AI budget is used, every server it is in gets the pause card and the problem, once a day, and the card goes with the pause", { skip, timeout: 60_000 }, async () => {
+test("S4: when the bot's AI budget is used, every server it is in gets the pause card and the problem, once per pause, until the AI answers", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     await rig.command("help", {}, { guild: IDS.guildB });
@@ -596,12 +596,19 @@ test("S4: when the bot's AI budget is used, every server it is in gets the pause
     const a = await message(rig, "this is a normal message in A");
     assert.deepEqual(cards(a).map(card => card.embeds?.[0]?.title), ["The AI check is paused"]);
     const b = await message(rig, "this is a normal message in B", { guild: IDS.guildB, channel: IDS.otherGeneral });
-    const sent = calls(b, "send").map(call => (call.args[1] as Sent).embeds?.[0]?.title);
-    assert.deepEqual(sent, ["The AI check is paused"]);
+    assert.deepEqual(cards(b).map(card => card.embeds?.[0]), cards(a).map(card => card.embeds?.[0]), "B gets the same budget explanation as A");
     assert.deepEqual([IDS.guildA, IDS.guildB].flatMap(guild => rig.queryIn(guild, "select guild, purpose from core_problems order by guild")), [{ guild: IDS.guildA, purpose: "ai-budget" }, { guild: IDS.guildB, purpose: "ai-budget" }]);
+    // A card marker from an older bot also holds the alert open.
+    rig.execIn(IDS.guildB, "update moderation_server set value = ? where guild_id = ? and key = 'pause_card'", JSON.stringify("2026-10-01"), IDS.guildB);
     const again = await message(rig, "and another one in B for good measure", { guild: IDS.guildB, channel: IDS.otherGeneral });
-    assert.deepEqual(calls(again, "send"), [], "once a day");
-    // Midnight passes: the pause is over, and B's problem goes.
+    assert.deepEqual(calls(again, "send"), [], "once per pause");
+    // Turning the check off in A clears its problem even while the bot is paused.
+    setMod(rig, { ai: false });
+    await message(rig, "the AI check is off in A now");
+    assert.equal(rowValue(rig, IDS.guildA, "pause_card"), undefined);
+    assert.deepEqual(rig.query("select purpose from core_problems where purpose = 'ai-budget'"), []);
+
+    // The next retry answers, clearing B's problem.
     rig.execIn(null, "update kv set value = ? where key = 'moderation:ai-pause'", JSON.stringify({ ai_budget_until: Date.now() - 1, ai_paused_until: Date.now() - 1 }));
     decideWith(rig, {});
     await message(rig, "good morning to everyone in B", { guild: IDS.guildB, channel: IDS.otherGeneral });

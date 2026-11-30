@@ -51,7 +51,7 @@ export async function onMessage(event: MessageEvent, ctx: Ctx, core: ModCore): P
     await saveRow(ctx, guild, "started", Date.now());
     server.rows.set("started", Date.now());
   }
-  if (server.rows.has("pause_card")) await aiResumed(ctx, core, server);
+  if (!settings.ai && server.rows.has("pause_card")) await aiResumed(ctx, core, server);
   const deleted = await check(ctx, core, server, settings, message, { lagMs: Date.now() - event.at });
   return deleted ? STOP : undefined;
 }
@@ -122,7 +122,7 @@ async function check(ctx: Ctx, core: ModCore, server: Server, settings: ModSetti
     }
   } else if (asks) {
     ai = "skipped";
-    // The day's budget is the bot's, not one server's: every server is told when its AI check is paused by it.
+    // Each server gets its alert when the bot runs out of AI.
     if (budgetPaused(server)) await aiPauseCard(ctx, core, server, settings);
   }
   const waits = behind && hit !== null && !raided;
@@ -183,10 +183,11 @@ export async function runBatch(ctx: Ctx, core: ModCore): Promise<void> {
 
 const judging = (message: Caught, rules: Rule[]): Judging => ({ id: message.id, channel: message.channel, user: message.user.id, at: message.at, text: message.text, replyTo: message.replyTo, rules });
 
-/** Ask the AI (judge): null when it failed, and then camel's budget pauses it until midnight UTC, with the pause card. */
+/** Ask the AI. A failed check returns null. A budget refusal shows the pause card and retries in an hour. */
 async function askAi(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, items: Judging[]): Promise<Map<string, Judged> | null> {
   try {
     const judged = await judge(ctx, server, items);
+    if (server.rows.has("pause_card")) await aiResumed(ctx, core, server);
     if (await aiAnswered(ctx, server)) await core.problem(server.guild, "ai-trouble", null);
     return judged;
   } catch (error) {

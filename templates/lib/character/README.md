@@ -40,10 +40,11 @@ normal AI budget. If neither can pay, the checks answer "no": no picture and no 
 can't judge is left alone.
 
 When a send fails with `error.limit === "day"` (or, on older platforms, "today's AI budget" in camel's words, or a
-preview's "camel-builder's own daily limit … is used up") it rests until the next midnight UTC, and tries again quietly every hour: its line ("I've used up
-my energy for today…") goes once per conversation a day, then 💤 for the person who talked to it. The settings page says
-when it is resting. What waited when it went to rest is dropped, and the rest line follows for a person who waited. A
-turn's own 10-cent stop is also code `budget`, but it rests nothing. A failing
+preview's "camel-builder's own daily limit … is used up") it rests and tries again every hour. Its rest line gives
+camel's words. When camel gives a time, the persona's `restText` appears above them with `{time}` filled in. The line
+goes once per conversation a day, then 💤 for the person who talked to it. The settings page says when it is resting.
+What waited when it went to rest is dropped, and the rest line follows for a person who waited. A turn's own 10-cent
+stop is also code `budget`, but it rests nothing. A failing
 `ctx.decide` never rests it by itself: it answers without the picture and hush checks, or stays out of a name or
 follow-up it couldn't judge. When camel says to wait instead (`isBusy`: a rate limit, a backlog), a turn that asks
 the checks waits for them in `character_pending` and the 15-second `drain` timer asks again, for 2 minutes (then it goes
@@ -85,8 +86,8 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 
 `page.tsx` is a bot's `ui/character.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press). From the top: the character (its name, its one line, and Ready,
-Out of AI for today or Out of replies here today, with when it's back and what brings it back sooner), four tiles
-(Replies today out of Replies a day, marked Paused while the AI for today is used up; Talked with it this week, People
+Out of AI or Out of replies here today, with Back only when the time is known), four tiles
+(Replies today out of Replies a day, marked Paused while the bot is out of AI; Talked with it this week, People
 it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
 
 - **About**: who it is, read from `persona.ts` (personality, how it talks, likes, dislikes, what it's told about its
@@ -241,8 +242,8 @@ still start fresh after `FRESH_DAYS` (30) days or `FRESH_START_TURNS` (300) turn
 
 ## Platform gaps
 
-- **Other send errors have no code**: `converse.ts` reads camel's words for turns running or a refused send. Daily
-  credit has `error.limit: "day"`; an agent event's `error.limit: "turn"` never rests the bot. Words remain the fallback
+- **Other send errors have no code**: `converse.ts` reads camel's words for turns running or a refused send. The owner's
+  AI limit has `error.limit: "day"`; an agent event's `error.limit: "turn"` never rests the bot. Words remain the fallback
   on older platforms.
 - **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.

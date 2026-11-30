@@ -776,7 +776,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     ? { sql: host.shared.sql, get open() { return transaction.sharedOpen; }, set open(value: number) { transaction.sharedOpen = value; } }
     : { sql: host.sql, get open() { return transaction.open; }, set open(value: number) { transaction.open = value; } };
   const channel = (value: unknown) => optional(value, "channel", string) ?? event.channel ?? (() => { throw new TypeError("This event has no channel: pass one"); })();
-  const errorLimits = new Map<string, "day">();
+  /** A refused AI call's credit metadata, by its words (they cross to the bot alone): the owner's AI used up, and when it comes back. */
+  const errorLimits = new Map<string, { limit: "day"; backAt?: number }>();
   const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>> = {
     reply: args => host.discord.reply(event, message(args.message)),
     discord_send: args => host.discord.send(string(args.channel, "channel"), message(args.message)),
@@ -975,10 +976,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       const name = fetchedName(url, contentType);
       return { status: response.status, headers: response.headers, body: "", file: { handle: files.add(bytes, name, contentType), name, contentType, size: bytes.byteLength } };
     },
-    error_info: async args => {
-      const limit = errorLimits.get(string(args.message, "message"));
-      return limit ? { limit } : {};
-    },
+    error_info: async args => errorLimits.get(string(args.message, "message")) ?? {},
     ai: args => {
       const messages = optional(args.messages, "messages", value => {
         if (!Array.isArray(value) || !value.every(entry => (entry?.role === "user" || entry?.role === "assistant") && typeof entry.content === "string")) throw new TypeError("messages must be { role: \"user\" | \"assistant\", content: string }[]");
@@ -1262,7 +1260,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       catch (error) {
         const message = errorText(error).slice(0, 2000);
         if (error instanceof RenderPlatformError || postgresError(error) || (name.startsWith("schedule_") && connectionLost(error))) platformFault = true;
-        if (error instanceof HostError && error.limit === "day") errorLimits.set(message, "day");
+        if (error instanceof HostError && error.limit === "day") errorLimits.set(message, { limit: "day", ...(error.backAt !== undefined ? { backAt: error.backAt } : {}) });
         else errorLimits.delete(message);
         throw new Error(message);
       }

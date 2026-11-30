@@ -7,7 +7,7 @@ import type { CommandEvent, Ctx, LayoutMessage, SpeechEvent } from "camel-bots";
 import { card, fitText, privately, type Timer } from "../core/index.ts";
 import { callIn, isBudget } from "./calls.ts";
 import { LINES_MS, NOTES_AFTER_MS, NOTES_CHARS, SUMMARY_FRESH_MS } from "./config.ts";
-import { NOTES, nextMidnight } from "./copy.ts";
+import { NOTES, budgetWords } from "./copy.ts";
 import type { VoiceCore } from "./settings.ts";
 import { getCall } from "./store.ts";
 
@@ -54,7 +54,7 @@ export async function dropLinesOf(ctx: Ctx, guild: string, user: string): Promis
 
 /**
  * A call's summary: the one kept when no line came after it or it was written in the last SUMMARY_FRESH_MS (several
- * people asking mid-call), else written now (it throws when the day's AI budget is used).
+ * people asking mid-call), else written now (it throws when the bot is out of AI).
  */
 async function summaryOf(ctx: Ctx, guild: string, started: number): Promise<Summary | null> {
   const newest = await ctx.sql.query<{ at: number; user_id: string; name: string; text: string; channel_id: string }>(
@@ -118,7 +118,7 @@ async function stillGoing(ctx: Ctx, guild: string, started: number): Promise<boo
 export async function notesTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promise<void> {
   const { guild, key } = timer;
   const started = Number(key);
-  const again = (when: number | Date) => core.timers.set({ guild, kind: NOTES_TIMER, key, when });
+  const again = (when: number) => core.timers.set({ guild, kind: NOTES_TIMER, key, when });
   const settings = await core.settings(guild);
   if (!settings.notes || !settings.notesChannel) return;
   if (await stillGoing(ctx, guild, started)) return again(NOTES_AFTER_MS);
@@ -126,8 +126,8 @@ export async function notesTimer(timer: Timer, ctx: Ctx, core: VoiceCore): Promi
   try {
     summary = await summaryOf(ctx, guild, started);
   } catch (error) {
-    // The day's AI budget is used: just after it starts again.
-    if (isBudget(error)) return again(new Date(nextMidnight() + 5 * 60_000));
+    // Keep the notes and try again in an hour.
+    if (isBudget(error)) return again(3_600_000);
     throw error;
   }
   if (!summary || summary.posted) return;
@@ -150,6 +150,6 @@ export async function notesCommand(event: CommandEvent, ctx: Ctx, core: VoiceCor
     return ctx.reply(summary ? notesCard(summary, latest.started, true) : privately(NOTES.none));
   } catch (error) {
     if (!isBudget(error)) throw error;
-    return ctx.reply(privately(NOTES.later()));
+    return ctx.reply(privately(NOTES.later(budgetWords(error))));
   }
 }

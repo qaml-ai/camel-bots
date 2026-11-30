@@ -259,7 +259,7 @@ export const COPY = {
   panelNoNotes: "**Notes** None yet. Import #rules with `{import}`, or add one with `{note}`.",
   panelWeek: "**This week** {a} answered · {h} helped · {u} didn't · {k} unanswered",
   panelHear: "-# I only hear channels I'm added to. Run /camel add in each help channel.",
-  panelPaused: "-# AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. I'm answering with notes as written.",
+  panelPaused: "-# AI answers are paused because this bot is out of AI. I try again every hour. Until then I answer with notes as written.",
   panelRoleMuted: "-# I can't ping {role}, because it doesn't let everyone mention it. In Discord, open the role's settings and turn on \"Allow anyone to @mention this role\".",
   panelRoleMaybe: "-# I can only ping {role} if the role lets everyone mention it. That's \"Allow anyone to @mention this role\" in its settings in Discord.",
   countStaff: "{n} added by staff",
@@ -291,13 +291,8 @@ export const PAGE = {
   writtenOff: "AI answers are off, so I reply with the closest note, word for word.",
   /** Under the AI answers bar while some are left today. */
   written: "After this, I reply with the closest note, word for word.",
-  /** The same bar while the bot's AI allowance is used up (its warning tone): `until` in the server's time. */
-  paused: (until: string) => `Paused until ${until}, because the bot's AI allowance for today is used. Until then I reply with the closest note, word for word.`,
-  /** When a pause ends (midnight UTC) in the server's time zone: "midnight, London time", "7:00 PM, New York time". */
-  pausedUntil: (time: string, zone: string) => {
-    const at = time === "12:00 AM" ? "midnight" : time;
-    return zone === "UTC" || zone === "Etc/UTC" ? `${at} UTC` : `${at}, ${(zone.split("/").pop() ?? zone).replace(/_/g, " ")} time`;
-  },
+  /** The AI answers bar while the bot is out of AI. */
+  paused: "Paused because this bot is out of AI. I try again every hour. Until then I reply with the closest note, word for word.",
   down: "I can't post in the help requests channel, so my answers don't offer Ask the staff.",
   /** The same, when no problem says why. */
   downUnknown: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then press Check again.",

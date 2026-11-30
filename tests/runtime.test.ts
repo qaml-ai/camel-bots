@@ -1813,8 +1813,9 @@ test("an agent event reaches the agent handler without its delivery id; ctx.agen
   assert.match(logs[1], /refused: data's values must be strings/);
 });
 
-test("AI credit refusals cross the bridge with the day field and unchanged messages; other errors do not", { skip, timeout: 30_000 }, async () => {
+test("AI credit refusals keep their words, day limit and known reset across the bridge", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
+    export const manifest = { listen: true, speak: true };
     export default {
       async message(event, ctx) {
         const errors = [];
@@ -1824,8 +1825,12 @@ test("AI credit refusals cross the bridge with the day field and unchanged messa
           () => ctx.agent("k", "support").send("hi"),
           () => ctx.images.generate({ prompt: "a camel" }),
           () => ctx.transcribe({ url: "https://cdn.discordapp.com/a.ogg", name: "a.ogg", contentType: "audio/ogg", size: 3 }),
+          () => ctx.voice.join("v1"),
+          () => ctx.voice.say("hi"),
         ]) {
-          try { await ask(); } catch (error) { errors.push({ message: error.message, limit: error.limit }); }
+          try { await ask(); } catch (error) {
+            errors.push([error.message, "limit" in error ? error.limit : "absent", "backAt" in error ? error.backAt : "absent"]);
+          }
         }
         ctx.log(JSON.stringify(errors));
         ctx.log(typeof ctx.error_info);
@@ -1833,25 +1838,36 @@ test("AI credit refusals cross the bridge with the day field and unchanged messa
     };
   `);
   const { host, db } = fakeHost();
-  let thrown: Error;
-  const refuse = async (): Promise<never> => { throw thrown; };
-  host.ai = refuse;
-  host.decide = refuse;
-  host.agent.send = refuse;
-  host.images.generate = refuse;
-  host.transcribe = refuse;
+  const backAt = Date.UTC(2026, 11, 1);
+  const words = "The owner's AI is used up";
+  const dated = new HostError(words, "day", backAt);
+  const undated = new HostError(words, "day");
+  const untagged = new Error(words);
   try {
-    for (const error of [
-      new HostError("This bot has used today's AI budget ($1); it resets at midnight UTC", "day"),
-      new HostError("camel-builder's own daily limit is used up.", "day"),
-      new HostError("The AI service is busy; try again in a moment"),
-      new Error("This bot has used today's AI budget ($1); it resets at midnight UTC"),
+    for (const errors of [
+      Array<Error>(7).fill(dated),
+      Array<Error>(7).fill(undated),
+      Array<Error>(7).fill(untagged),
+      // One call at a time, as a bot's calls run: each refusal's own fields, though the words are the same.
+      [dated, untagged, undated, new HostError(words, "day", backAt + 1), dated, new HostError(words), undated],
     ]) {
-      thrown = error;
+      const refuse = (index: number) => async (): Promise<never> => { throw errors[index]; };
+      host.ai = refuse(0);
+      host.decide = refuse(1);
+      host.agent.send = refuse(2);
+      host.images.generate = refuse(3);
+      host.transcribe = refuse(4);
+      const unused = async (): Promise<never> => { throw new Error("Unexpected voice call"); };
+      host.voice = {
+        join: refuse(5), say: refuse(6), channelOf: unused, leave: unused, stop: unused,
+        list: unused, prompt: unused, play: unused, audio: unused,
+      };
       const outcome = await run(bot, events.message, host);
       assert.equal(outcome.ok, true, outcome.error);
-      const limit = error instanceof HostError ? error.limit : undefined;
-      assert.deepEqual(JSON.parse(outcome.logs[0]!.message), Array.from({ length: 5 }, () => ({ message: error.message, ...(limit ? { limit } : {}) })));
+      assert.deepEqual(JSON.parse(outcome.logs[0]!.message), errors.map(error => [
+        words, error instanceof HostError ? error.limit ?? "absent" : "absent",
+        error instanceof HostError ? error.backAt ?? "absent" : "absent",
+      ]));
       assert.equal(outcome.logs[1]!.message, "undefined", "metadata is not a ctx API");
     }
   } finally { db.close(); }

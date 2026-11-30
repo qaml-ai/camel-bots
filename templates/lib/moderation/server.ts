@@ -49,7 +49,7 @@ export async function readServer(ctx: Ctx, guild: string): Promise<Server> {
 }
 
 export async function saveRow(ctx: Ctx, guild: string, key: string, value: unknown): Promise<void> {
-  if (ctx.shared.sql !== ctx.sql && !guild && ["ai_paused_until", "ai_budget_until", "ai_failures"].includes(key)) {
+  if (ctx.shared.sql !== ctx.sql && !guild && ["ai_paused_until", "ai_budget_until", "ai_budget_why", "ai_failures"].includes(key)) {
     const pause = await ctx.shared.kv.get<Record<string, Json>>("moderation:ai-pause") ?? {};
     await ctx.shared.kv.set("moderation:ai-pause", { ...pause, [key]: value as Json });
   }

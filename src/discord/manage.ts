@@ -17,10 +17,12 @@ import { SAFETY_DEFAULTS } from "../shared/safety-limits.ts";
 /** An error the bot sees (a refused action, not an infrastructure failure). */
 export class HostError extends Error {
   readonly limit?: "day";
-  constructor(message: string, limit?: "day") {
+  declare readonly backAt?: number;
+  constructor(message: string, limit?: "day", backAt?: number) {
     super(message);
     this.name = "HostError";
     if (limit) this.limit = limit;
+    if (limit === "day" && Number.isFinite(backAt)) this.backAt = backAt;
   }
 }
 

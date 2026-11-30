@@ -7,6 +7,7 @@ import { MEMORIES_OWNER_LINE } from "./config.ts";
 
 export const SAY = {
   // Limits (README.md, "Limits")
+  outOfAi: "This bot is out of AI for now.",
   hourBreak: "Let's take a little break, {name}. I can talk again {time}.",
   dayBreak: "We've talked a lot today, {name}. I can talk again {time}.",
   serverBreak: "I've talked a lot today, so I'm taking a break here. I'll be back {time}.",
@@ -58,6 +59,7 @@ export const SAY = {
   unquieted: "I'm back to joining in here.",
   saying: "Okay. I'm saying it now.",
   sayQueued: "Okay. I'll say it as soon as I finish what I'm saying here.",
+  sayOutOfAi: "I can't say it now. {said}",
   sayResting: "I'm resting until {time}, so I can't say it now.",
   sayRefused: "I can't talk in this channel. Check that I'm added here and can send messages.",
   sayQuiet: "This channel is quiet for me, so I can't talk here. Change that in /settings.",
@@ -103,13 +105,13 @@ export const BOT = {
 export const PAGE = {
   // The head: whether it answers now.
   ready: "Ready",
-  /** The head's tag says why it rests; "Back" beside it says when. */
-  resting: "Out of AI for today",
+  /** The head's tag says why it rests; "Back" beside it says when, if known. */
+  resting: "Out of AI",
   restingHere: "Out of replies here today",
-  /** The owner's AI budget: buying credits lifts it (credits.ts, bot_credit_out), and the character tries again hourly. */
-  restingLine: "This bot's AI for today is used up, so it isn't answering in any server. It answers again within the hour after the bot's owner buys credits.",
-  /** Replies today's hint while it rests for the AI budget, so its count isn't read as the reason. */
-  repliesPaused: "Paused. The bot's AI for today is used up.",
+  /** Camel's words for the pause, shared by every server. */
+  restingLine: (said: string) => `It isn't answering in any server. ${said} It tries again every hour.`,
+  /** The Replies today hint while the bot is out of AI. */
+  repliesPaused: "Paused. This bot is out of AI.",
   restingHereLine: "It used all of today's replies in this server. Raise Replies a day in In this server to let it answer again now.",
 
   // About (the page says above them that the owner changes all of it by asking camel-builder).

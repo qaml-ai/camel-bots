@@ -41,7 +41,7 @@ import type { BotAgents } from "../../src/app/agents.ts";
 import { callVoice, DEFAULT_VOICE } from "../../src/shared/voices.ts";
 import { addressNames, names, RECORDING, recordOptions, transcriptionPrompt, type VoiceJoinOptions } from "../../src/app/voice-options.ts";
 import { limitHit } from "../../src/ops/limit-hits.ts";
-import { aiBack, botAiUsed, listenUsed, voicePreviewsUsed } from "../../src/app/ai-back.ts";
+import { aiBack, botAiRefusalFor, listenUsed, voicePreviewsUsed } from "../../src/app/ai-back.ts";
 import { recordVoiceTurnSpend, settleVoiceSession, type VoiceSpendDeps } from "../../src/app/voice-v2/spend.ts";
 import type { AnalyticsSink } from "../../src/analytics/index.ts";
 import type { R2ObjectStore } from "../../src/storage/r2-object-store.ts";
@@ -1430,7 +1430,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         if (refusal) {
           await noteCreditRefusal(db, bot, since, creditError(refusal));
           limitHit("ai_budget", bot, null);
-          throw new HostError(botAiUsed(await backFor(subject)), "day");
+          throw await botAiRefusalFor(db, subject, credits);
         }
       }
       const voiceOpt = call.options?.voice;

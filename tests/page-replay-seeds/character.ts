@@ -4,8 +4,9 @@
 // owner) sets it up from the page, so the fold has changes: a chat channel and a quiet one, Joining in, What it should
 // know, and one member's notes forgotten (38 left: a page and a half of the Memory table). The page has no search (an
 // owner has names, not IDs, and a page can't search members by name), so there are no search words.
-// Variants: `empty` (a server where nobody has talked to it yet), `resting` (the bot's AI budget used up today),
+// Variants: `empty` (a server where nobody has talked to it yet), `resting` (the bot is out of AI),
 // `capped` (Replies a day reached here) and `memoryOff` (Memory turned off from the page).
+import { botAiUsed } from "../../src/app/ai-back.ts";
 import type { ReplayNames, ReplaySeed } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
 import { listServerChannels, ready, seedRichServer } from "../templates-character-page-seed.ts";
@@ -80,13 +81,15 @@ export const memoryOff: ReplaySeed = {
   },
 };
 
-/** The same busy server while it rests: the bot's AI budget for today is used up (as converse.ts's markRest keeps it). */
+/** The same busy server while it rests: the owner has used this month's free AI (as converse.ts's markRest keeps it). */
 export const resting: ReplaySeed = {
   module: "character",
   async seed(rig) {
     const made = await seed.seed(rig);
     rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
     rig.execIn(null, "insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(Date.now() + 3_600_000));
+    const said = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
+    rig.execIn(null, "insert into kv (key, value) values ('character:rest-said', ?) on conflict (key) do update set value = excluded.value", JSON.stringify({ said, back: null }));
     return made;
   },
 };

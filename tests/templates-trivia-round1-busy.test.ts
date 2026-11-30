@@ -35,7 +35,7 @@ test("B2: a busy AI check keeps the guess pending, asks again in 3 seconds, and 
     const revealed = await fireUntil(rig, reveals);
     assert.equal(ai.calls(), 3, "busy, busy, then answered");
     assert.match(revealText(revealed), /✅ \*\*Cy\*\* got it with “the big apple”\. The answer is \*\*New York City\*\*\./);
-    assert.doesNotMatch(revealText(revealed), /looser answers/);
+    assert.doesNotMatch(revealText(revealed), /looser (?:answers|ones)/);
     assert.ok(points(rig, IDS.cy) > 0);
   } finally { rig.close(); }
 });
@@ -57,7 +57,7 @@ test("B2: still busy when the question closes: asked once more, then code decide
     const revealed = await fireUntil(rig, reveals, 6);
     assert.match(revealText(revealed), /Nobody got this one\./);
     assert.match(revealText(revealed), /I couldn't check looser answers on this question just now, so only close matches counted\./);
-    assert.doesNotMatch(revealText(revealed), /until tomorrow/);
+    assert.doesNotMatch(revealText(revealed), /I can't check looser ones/);
     assert.equal(roundRow(rig)!.ai_note, 0, "busy is not the budget: AI judging is not off for the round");
     assert.ok(ai.calls() >= 3, `asked ${ai.calls()} times`);
     assert.equal(points(rig, IDS.cy), 0);
@@ -137,7 +137,7 @@ test("round 2: decisions that are down, or a request camel refused, aren't the b
       const revealed = revealText(await fireUntil(rig, reveals));
       assert.match(revealed, /Nobody got this one\./);
       assert.match(revealed, /I couldn't check looser answers on this question just now, so only close matches counted\./);
-      assert.doesNotMatch(revealed, /until tomorrow/);
+      assert.doesNotMatch(revealed, /I can't check looser ones/);
       assert.equal(ai.calls(), 2, "asked once more at the close, not four times");
     } finally { rig.close(); }
   }
@@ -173,7 +173,7 @@ test("B2: only the budget turns AI judging off for the round, and says so", { sk
     ok(await rig.alarm());
     assert.deepEqual(guesses(rig), [{ user_id: IDS.cy, state: "wrong" }]);
     assert.equal(roundRow(rig)!.ai_note, 1);
-    assert.match(revealText(await fireUntil(rig, reveals)), /I can't check looser answers until tomorrow\./);
+    assert.match(revealText(await fireUntil(rig, reveals)), /I can't check looser ones\./);
   } finally { rig.close(); }
 });
 

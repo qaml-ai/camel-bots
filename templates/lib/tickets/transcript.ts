@@ -7,7 +7,7 @@ import { errorText, fitText, isBusy, zonedParts, type Job } from "../core/index.
 import { PRIORITIES, SUMMARY_PROMPT, TEXT, TRANSCRIPT_DM, TRANSCRIPT_MAX } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { getState, getTicket, save, type Ticket } from "./store.ts";
-import { logCard, orNull, staffCard, today, transcriptName, typeName } from "./cards.ts";
+import { aiHour, logCard, orNull, staffCard, transcriptName, typeName } from "./cards.ts";
 import { aiFailed, burstOn } from "./ai.ts";
 
 const PAGE = 100;
@@ -106,7 +106,7 @@ export async function copyFile(ctx: Ctx, core: TicketsCore, t: Ticket): Promise<
 /** Two sentences for the staff, when the AI is on and three or more people's messages are there; "" when not. */
 async function summaryOf(ctx: Ctx, core: TicketsCore, t: Ticket, messages: readonly FetchedMessage[], text: string): Promise<string> {
   const s = await core.settings(t.guild_id), state = await getState(ctx, t.guild_id);
-  if (t.summary || messages.filter(message => !message.author.bot).length < 3 || s.ai === "off" || state.ai_off_day === today() || burstOn(state)) return t.summary;
+  if (t.summary || messages.filter(message => !message.author.bot).length < 3 || s.ai === "off" || state.ai_off_day === aiHour() || burstOn(state)) return t.summary;
   const prompt = `${SUMMARY_PROMPT}\n\n${text.length > 12_000 ? `${text.slice(0, 8_000)}\n…\n${text.slice(-4_000)}` : text}`;
   return ctx.ai({ prompt }).then(reply => fitText(reply.text.trim(), 400), error => aiFailed(ctx, core, t.guild_id, error).then(() => ""));
 }

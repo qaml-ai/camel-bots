@@ -7,9 +7,9 @@
 //
 // The budget: the module can't read what camel charged, so it estimates each call (DECIDE_PRICE) on the cache row;
 // the hourly sweep adds them up (ai_spend), for a public bot's cap on one server (AI_DAILY_PER_SERVER). When camel
-// says the budget is used, it pauses until midnight UTC and tells staff once.
+// says the bot is out of AI, the check tries again every hour and tells staff once per pause.
 import type { Ctx, DecisionState, Json, Questions } from "camel-bots";
-import { isDayBudget, errorText } from "../core/index.ts";
+import { errorText, fitText, isDayBudget } from "../core/index.ts";
 import { AI_DAILY_PER_SERVER, AI_TROUBLE, CONTEXT, DECIDE_PRICE, LEARN } from "./config.ts";
 import { actLine, askLine, rowOf, saveRow, type Rule, type Server } from "./server.ts";
 import { cachedMessage } from "./store.ts";
@@ -105,6 +105,9 @@ export async function judge(ctx: Ctx, server: Server, items: readonly Judging[])
 
 // ── The budget ──
 
+// Try again within an hour of a renewal or credit purchase without asking on every message.
+const BUDGET_RETRY_MS = 3_600_000;
+/** When a server's own daily spending cap resets. */
 const nextMidnight = (now = Date.now()) => (Math.floor(now / 86_400_000) + 1) * 86_400_000;
 const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 
@@ -114,23 +117,26 @@ export const spendOf = (server: Server): Spend => {
   return spend.day === today() ? spend : { day: today(), total: 0, servers: {} };
 };
 
-/** Whether the AI is paused now: camel's budget used (until midnight UTC), troubles, or this server's own cap. */
+/** Whether the bot is out of AI, repeated calls failed, or this server reached its own cap. */
 export function aiPaused(server: Server, now = Date.now()): boolean {
   return rowOf<number>(server.bot, "ai_paused_until", 0) > now || rowOf<number>(server.rows, "ai_paused_until", 0) > now;
 }
 
-/** Whether the AI is paused because the day's budget is used: the bot's, so every server hears of it, not only the one that hit it. */
+/** Whether the AI is paused because the bot is out of AI. Every server hears of it. */
 export const budgetPaused = (server: Server, now = Date.now()) => rowOf<number>(server.bot, "ai_budget_until", 0) > now;
 
-/** A call failed: camel's budget pauses the AI until midnight UTC; other failures, 5 in a row, rest it 5 minutes. */
+/** A call failed: running out of AI pauses the check for an hour; other failures, 5 in a row, rest it 5 minutes. */
 export async function aiFailed(ctx: Ctx, core: ModCore, server: Server, error: unknown): Promise<"budget" | "trouble" | "failed"> {
   const said = errorText(error);
   core.log(`the AI check failed, so a message stays up: ${said}`);
   if (isDayBudget(error, /AI budget/i)) {
-    server.bot.set("ai_paused_until", nextMidnight());
-    server.bot.set("ai_budget_until", nextMidnight());
-    await saveRow(ctx, "", "ai_paused_until", nextMidnight());
-    await saveRow(ctx, "", "ai_budget_until", nextMidnight());
+    const until = Date.now() + BUDGET_RETRY_MS;
+    const words = fitText(said.trim(), 300);
+    const why = words && !/[.!?]$/.test(words) ? fitText(words, 299) + "." : words;
+    for (const [key, value] of Object.entries({ ai_paused_until: until, ai_budget_until: until, ai_budget_why: why })) {
+      server.bot.set(key, value);
+      await saveRow(ctx, "", key, value);
+    }
     return "budget";
   }
   const failures = Math.max(0, rowOf<number>(server.bot, "ai_failures", 0)) + 1;

@@ -1,6 +1,6 @@
 {
   "module": "voice",
-  "recordedAt": 1795047263945,
+  "recordedAt": 1796064692156,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -81,7 +81,7 @@
       "voice_listen"
     ],
     "configKeys": [],
-    "sourceHash": "904f483928adf2c7",
+    "sourceHash": "d6f3860656f3e077",
     "root": {
       "t": "Page",
       "p": {
@@ -603,7 +603,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget."
+                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI."
                             }
                           }
                         },
@@ -694,7 +694,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget."
+                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI."
                             }
                           }
                         }
@@ -2212,30 +2212,30 @@
       "value": {
         "rows": [
           {
-            "id": "1794992903936",
+            "id": "1796010332153",
             "title": "Call in Lounge",
-            "when_line": "Yesterday, 42 minutes",
+            "when_line": "Today, 42 minutes",
             "people_line": "5 people spoke in this call.",
             "summary": "**What came up**  \nWhether to move game night to Saturdays  \nThe new #clips forum\n\n**Decided**  \nKeep game night on Friday  \nClips go in the forum from next week\n\n**To do**  \nRowan posts the bracket  \nMika updates the rules"
           },
           {
-            "id": "1794890663936",
+            "id": "1795908092153",
             "title": "Call in Game night",
             "when_line": "2 days ago, 18 minutes",
             "people_line": "3 people spoke in this call.",
             "summary": "**What came up**  \nA bug in the bot's welcome message\n\n**To do**  \nNoor checks the welcome message"
           },
           {
-            "id": "1794766883936",
+            "id": "1795784312153",
             "title": "Call in Lounge",
-            "when_line": "4 days ago, 65 minutes",
+            "when_line": "3 days ago, 65 minutes",
             "people_line": "7 people spoke in this call.",
             "summary": "**What came up**  \nPlanning the Mario Kart tournament  \nPrize ideas\n\n**Decided**  \nEight players, single elimination  \nWinner gets the VIP role"
           },
           {
-            "id": "1794579203936",
+            "id": "1795596632153",
             "title": "Call in Game night",
-            "when_line": "6 days ago, 25 minutes",
+            "when_line": "5 days ago, 25 minutes",
             "people_line": "4 people spoke in this call.",
             "summary": "Nothing much came up. People chatted about their week."
           }
@@ -2249,30 +2249,30 @@
       "value": {
         "rows": [
           {
-            "id": "1794992903936",
+            "id": "1796010332153",
             "title": "Call in Lounge",
-            "when_line": "Yesterday, 42 minutes",
+            "when_line": "Today, 42 minutes",
             "people_line": "5 people spoke in this call.",
             "summary": "**What came up**  \nWhether to move game night to Saturdays  \nThe new #clips forum\n\n**Decided**  \nKeep game night on Friday  \nClips go in the forum from next week\n\n**To do**  \nRowan posts the bracket  \nMika updates the rules"
           },
           {
-            "id": "1794890663936",
+            "id": "1795908092153",
             "title": "Call in Game night",
             "when_line": "2 days ago, 18 minutes",
             "people_line": "3 people spoke in this call.",
             "summary": "**What came up**  \nA bug in the bot's welcome message\n\n**To do**  \nNoor checks the welcome message"
           },
           {
-            "id": "1794766883936",
+            "id": "1795784312153",
             "title": "Call in Lounge",
-            "when_line": "4 days ago, 65 minutes",
+            "when_line": "3 days ago, 65 minutes",
             "people_line": "7 people spoke in this call.",
             "summary": "**What came up**  \nPlanning the Mario Kart tournament  \nPrize ideas\n\n**Decided**  \nEight players, single elimination  \nWinner gets the VIP role"
           },
           {
-            "id": "1794579203936",
+            "id": "1795596632153",
             "title": "Call in Game night",
-            "when_line": "6 days ago, 25 minutes",
+            "when_line": "5 days ago, 25 minutes",
             "people_line": "4 people spoke in this call.",
             "summary": "Nothing much came up. People chatted about their week."
           }
@@ -2295,7 +2295,7 @@
             "name": "Mateo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794788063936
+            "saved_at": 1795805492153
           },
           {
             "id": "218340561972927109",
@@ -2303,7 +2303,7 @@
             "name": "Ezra",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794701663936
+            "saved_at": 1795719092153
           },
           {
             "id": "218340561972919190",
@@ -2311,7 +2311,7 @@
             "name": "Yuki",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794615263936
+            "saved_at": 1795632692153
           },
           {
             "id": "218340561972911271",
@@ -2319,7 +2319,7 @@
             "name": "Sam",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794528863936
+            "saved_at": 1795546292153
           },
           {
             "id": "218340561972903352",
@@ -2327,7 +2327,7 @@
             "name": "Lena",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794442463936
+            "saved_at": 1795459892153
           },
           {
             "id": "218340561972895433",
@@ -2335,7 +2335,7 @@
             "name": "Theo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794356063936
+            "saved_at": 1795373492153
           },
           {
             "id": "218340561972887514",
@@ -2343,7 +2343,7 @@
             "name": "Priya",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794269663936
+            "saved_at": 1795287092153
           },
           {
             "id": "218340561972871676",
@@ -2351,7 +2351,7 @@
             "name": "Kai",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 2,
-            "saved_at": 1794183263936
+            "saved_at": 1795200692153
           },
           {
             "id": "218340561972879595",
@@ -2359,7 +2359,7 @@
             "name": "Jun Park",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794183263936
+            "saved_at": 1795200692153
           },
           {
             "id": "218340561972863757",
@@ -2367,7 +2367,7 @@
             "name": "Noor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1794010463936
+            "saved_at": 1795027892153
           },
           {
             "id": "218340561972840000",
@@ -2375,7 +2375,7 @@
             "name": "Mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 2,
-            "saved_at": 1793924063936
+            "saved_at": 1794941492153
           },
           {
             "id": "218340561972847919",
@@ -2383,7 +2383,7 @@
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 1,
-            "saved_at": 1793924063936
+            "saved_at": 1794941492153
           }
         ],
         "total": 12
@@ -2403,14 +2403,14 @@
             "user_id": "218340561973069651",
             "name": "Elif",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1794615263936
+            "at": 1795632692153
           },
           {
             "id": "218340561973061732",
             "user_id": "218340561973061732",
             "name": "Dax",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1794528863936
+            "at": 1795546292153
           }
         ],
         "total": 2
@@ -2432,7 +2432,7 @@
             "name": "Kai",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "notes": 2,
-            "saved_at": 1794183263936
+            "saved_at": 1795200692153
           }
         ],
         "total": 1
