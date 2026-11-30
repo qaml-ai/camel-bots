@@ -12,6 +12,7 @@
     "MANAGER_V2_MODEL": "azure/gpt-6.1-terra",
     "REFERRALS": "on",
     "TEMPLATE_STARTS": "ab",
+    "TIER_CAPACITY": "off",
     "TIER_GATES": "on",
     "VOICE": "on"
   },

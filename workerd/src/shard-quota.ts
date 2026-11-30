@@ -48,8 +48,7 @@ export function capacityErrorMessage(cap: SqliteCapName, capacityLabel?: string)
 /** A write can finish exactly at the platform ceiling. The next write needs room to start. */
 export function checkStorageCeiling(bytes: number, ceiling: number, afterWrite: boolean, options?: QuotaCheckOptions): void {
   if (afterWrite ? bytes <= ceiling : bytes < ceiling) return;
-  const legacy = !options?.capacityLabel && options?.enforceCaps === undefined;
-  throw new Error(legacy ? `The database is full (${ceiling} bytes at most)` : capacityErrorMessage("storage_bytes", options?.capacityLabel));
+  throw new Error(options?.enforceCaps ? capacityErrorMessage("storage_bytes", options.capacityLabel) : `The database is full (${ceiling} bytes at most)`);
 }
 
 function effectiveLimit(override: number | undefined, fallback: number): number {

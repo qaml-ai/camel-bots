@@ -41,6 +41,7 @@ import type { BotAgents } from "../../src/app/agents.ts";
 import { callVoice, DEFAULT_VOICE } from "../../src/shared/voices.ts";
 import { addressNames, names, RECORDING, recordOptions, transcriptionPrompt, type VoiceJoinOptions } from "../../src/app/voice-options.ts";
 import { limitHit } from "../../src/ops/limit-hits.ts";
+import { aiBack, botAiUsed, listenUsed, voicePreviewsUsed } from "../../src/app/ai-back.ts";
 import { recordVoiceTurnSpend, settleVoiceSession, type VoiceSpendDeps } from "../../src/app/voice-v2/spend.ts";
 import type { AnalyticsSink } from "../../src/analytics/index.ts";
 import type { R2ObjectStore } from "../../src/storage/r2-object-store.ts";
@@ -59,8 +60,6 @@ const VOICE_NEEDS: ReadonlyArray<readonly [bigint, string]> = [
   [Permissions.SPEAK, "Speak"],
   [Permissions.SEND_MESSAGES, "Send Messages"],
 ];
-const LISTEN_CREDIT_USED =
-  "This bot's owner has used today's AI budget for their bots and has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
 const AUTO_JOIN_HOLD_SECS = 10 * 60;
 const RECORDING_PREFIX = (id: string) => `voice-v2/${id}/`;
 
@@ -501,6 +500,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     accept,
     released,
   } = deps;
+  /** When `subject`'s AI comes back (src/app/ai-back.ts), for a refusal's words: the day's, the month's or a plan's. */
+  const backFor = (subject: string) => aiBack(db, subject, credits?.isMonthlyCovered?.(subject) === true);
 
   const voiceHeaders = (guild: string): Record<string, string> => ({
     "content-type": "application/json",
@@ -1039,7 +1040,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       const { credit, out, since } = await botCreditNow(db, bot);
       if (out) {
         limitHit("ai_budget", bot, null);
-        throw new HostError(LISTEN_CREDIT_USED);
+        throw new HostError(listenUsed(await backFor(credit.subject)));
       }
       let spendLimitUsd: number | undefined;
       if (credits) {
@@ -1047,13 +1048,13 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         if (refused) {
           await noteCreditRefusal(db, bot, since, creditError(refused));
           limitHit("ai_budget", bot, null);
-          throw new HostError(LISTEN_CREDIT_USED);
+          throw new HostError(listenUsed(await backFor(credit.subject)));
         }
         const rem = await credits.remaining(credit.subject, credit.bucket);
         if (!rem.allowed) {
           await noteCreditRefusal(db, bot, since, creditError(rem.refusal!));
           limitHit("ai_budget", bot, null);
-          throw new HostError(LISTEN_CREDIT_USED);
+          throw new HostError(listenUsed(await backFor(credit.subject)));
         }
         if (rem.enabled) {
           const { rows: [active] } = await db.query<{ n: number }>(
@@ -1070,7 +1071,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
               creditError({ reason: "balance", endUser: credit.subject, bucket: credit.bucket, message: "Out of credit" }),
             );
             limitHit("ai_budget", bot, null);
-            throw new HostError(LISTEN_CREDIT_USED);
+            throw new HostError(listenUsed(await backFor(credit.subject)));
           }
           spendLimitUsd = share;
         }
@@ -1425,7 +1426,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         if (refusal) {
           await noteCreditRefusal(db, bot, since, creditError(refusal));
           limitHit("ai_budget", bot, null);
-          throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+          throw new HostError(botAiUsed(await backFor(subject)), "day");
         }
       }
       const voiceOpt = call.options?.voice;
@@ -1580,7 +1581,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         const refusal = await credits.refusal(input.owner, BUILDER_BUCKET);
         if (refusal) {
           limitHit("builder_budget", input.bot, input.owner);
-          throw new HostError("Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)");
+          throw new HostError(voicePreviewsUsed(await backFor(input.owner)));
         }
       }
       try {
@@ -1612,7 +1613,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
           status === 404
             ? "Voice previews aren't available yet"
             : status === 402
-              ? "Your camel-builder budget for today is used up: previews come back tomorrow (midnight UTC)"
+              ? voicePreviewsUsed(await backFor(input.owner))
               : status === 400 && code !== "SPEECH_UNAVAILABLE"
                 ? "camel couldn't say that line: try other words"
                 : "The preview couldn't be made; try again",

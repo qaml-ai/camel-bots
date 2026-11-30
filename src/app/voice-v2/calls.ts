@@ -6,6 +6,7 @@ import { callVoice } from "../../shared/voices.ts";
 import { EVENT_FILES } from "../../runtime/index.ts";
 import { botCreditNow, creditError, noteCreditRefusal } from "../credits.ts";
 import { limitHit } from "../../ops/limit-hits.ts";
+import { botAiUsed } from "../ai-back.ts";
 import { joinOptions } from "../voice-options.ts";
 import { decodeAudio } from "./media/audio-decode.ts";
 import { recordingPrefix, type Join, type VoiceService } from "./service.ts";
@@ -57,7 +58,7 @@ export class VoiceHost {
       if (refusal) {
         await noteCreditRefusal(this.service.db, bot, since, creditError(refusal));
         limitHit("ai_budget", bot, null);
-        throw new HostError("This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "day");
+        throw new HostError(botAiUsed(await this.service.aiBack(subject)), "day");
       }
     }
     const { audio } = await this.service.deps.camelRun.speech({ text, voice: typeof call.options.voice === "object" ? callVoice(await savedVoice(this.service.db, bot)) : call.options.voice, subject, bucket, context: { bot } });

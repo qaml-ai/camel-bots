@@ -138,6 +138,10 @@ export function tierRank(tier: PlanTier): number {
 
 export type TierRolloutMode = "off" | "team" | "on";
 
+export function tierCapacityEnforced(mode: TierRolloutMode, owner: string | null, team: readonly string[]): boolean {
+  return mode === "on" || (mode === "team" && owner !== null && (owner.startsWith("pw_") || team.includes(owner)));
+}
+
 export function parseRolloutMode(value: string | undefined, fallback: TierRolloutMode = "off"): TierRolloutMode {
   const normalized = value?.trim().toLowerCase();
   if (!normalized) return fallback;

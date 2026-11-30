@@ -26,7 +26,7 @@ export function planLine(credits: NonNullable<MeCredits>, locale = "en-US"): str
   const plan = credits.plan;
   if (!plan) return null;
   const when = plan.renewsAt ? translate(", renews {date}", { date: shortDay(plan.renewsAt, locale) }) : plan.endsAt ? translate(", ends {date}", { date: shortDay(plan.endsAt, locale) }) : "";
-  if (plan.tier === "pro") return `camelBot Pro: ${number(plan.left, locale)} left${when}`;
+  if (plan.tier === "pro") return translate("camelBot Pro: {count} left{when}", { count: number(plan.left, locale), when });
   return translate("Monthly plan: {count} left{when}", { count: number(plan.left, locale), when });
 }
 
@@ -40,10 +40,10 @@ export function costInCredits(usd: number, locale = "en-US"): string {
   return Math.round(credits) === 1 ? translate("1 credit") : translate("{count} credits", { count: whole(credits, locale) });
 }
 
-/** The test channel shows shared monthly free AI or camel-builder's daily usage. */
+/** The test channel's line: what is used of the free AI ("AI today: 12 of 60 used"); past the free amount, what the day has used. */
 export function aiTodayLine(budget: { spentUsd: number; dailyUsd: number }, locale = "en-US", period: "day" | "month" = "day"): string {
   const spent = whole(creditsOfCostUsd(budget.spentUsd), locale);
   if (period === "day" && budget.spentUsd > budget.dailyUsd) return translate("AI today: {spent} credits", { spent });
-  return translate(period === "month" ? "Free AI this month: {spent} of {limit} credits" : "AI today: {spent} of {limit} credits",
+  return translate(period === "month" ? "Free AI this month: {spent} of {limit} used" : "AI today: {spent} of {limit} used",
     { spent, limit: whole(creditsOfCostUsd(budget.dailyUsd), locale) });
 }

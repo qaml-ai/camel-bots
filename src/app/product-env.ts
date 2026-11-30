@@ -97,6 +97,7 @@ export function productOptionsFromEnv(env: Record<string, string | undefined>) {
     publicLinks,
     templateStarts: startsMode,
     tierGates: parseRolloutMode(env.TIER_GATES, "off"),
+    tierCapacity: parseRolloutMode(env.TIER_CAPACITY, "off"),
     referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
     rewards: { mode: rewardsMode, monthlyCredits: rewardsMonthlyCredits },
     creators: { mode: creatorsMode },

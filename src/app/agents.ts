@@ -13,6 +13,7 @@ import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import { DAILY_BACK, aiBack, botAiUsed } from "./ai-back.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
@@ -49,7 +50,7 @@ const FOLLOW_RETRY_MS = 60_000;
 
 /** What a bot is told when camelRun's own spending limit (the tenant's monthly cap), not its daily budget, stops a turn. */
 export const SERVICE_LIMIT = "AI is unavailable right now: the AI service's spending limit has been reached";
-export const dailyLimit = (_usd?: number) => `This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.`;
+export const dailyLimit = (_usd?: number) => botAiUsed(DAILY_BACK);
 
 /** The post-deploy smoke's agent key (BotAgents.smoke): its own agent, apart from every key the bot uses. */
 export const SMOKE_KEY = "camel-smoke";
@@ -211,6 +212,15 @@ export class BotAgents {
   private readonly env: string;
   /** The bots' model as bot_agent_definitions records it: "" for camelRun's default. */
   private readonly model: string;
+
+  /**
+   * What a turn refused for credit says (`used`). A live bot's (`subject`, its payer), under the monthly free tier, says
+   * when its owner's AI comes back (src/app/ai-back.ts: the 1st, or more credits on a paid plan), read only once refused.
+   */
+  private async usedWords(used: string, subject: string | undefined): Promise<string> {
+    if (used !== dailyLimit() || !subject || this.options.credits?.isMonthlyCovered?.(subject) !== true) return used;
+    return botAiUsed(await aiBack(this.options.db, subject, true));
+  }
 
   constructor(options: AgentsOptions) {
     this.options = options;
@@ -465,8 +475,11 @@ export class BotAgents {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
     files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
-    /** The end user's bucket the turn spends from (src/app/credits.ts), and what to say when camelRun refuses it for that credit. */
-    credit: { bucket: string; used: string; since?: number };
+    /**
+     * The end user's bucket the turn spends from (src/app/credits.ts), and what to say when camelRun refuses it for that
+     * credit; `subject`, a live bot's payer, whose AI comes back when usedWords says.
+     */
+    credit: { bucket: string; used: string; since?: number; subject?: string };
     /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts). */
     chain?: number;
     /** Its tools' own lines for while they run (toolWorking), kept with its stream. */
@@ -514,7 +527,7 @@ export class BotAgents {
       if (creditRefused(error)) {
         if (turn.credit.since !== undefined) await noteCreditRefusal(db, bot, turn.credit.since, error);
         limitHit(turn.credit.bucket === BUILDER_BUCKET ? "builder_budget" : "ai_budget", bot, null);
-        throw new HostError(turn.credit.used, "day");
+        throw new HostError(await this.usedWords(turn.credit.used, turn.credit.subject), "day");
       }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
@@ -613,7 +626,7 @@ export class BotAgents {
     // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused here as camelRun would.
     if (out) {
       limitHit("ai_budget", bot, null);
-      throw new HostError(dailyLimit(dailyUsd), "day");
+      throw new HostError(await this.usedWords(dailyLimit(dailyUsd), credit.subject), "day");
     }
     let creditCap = Number.POSITIVE_INFINITY;
     if (this.options.credits) {
@@ -621,7 +634,7 @@ export class BotAgents {
       if (!rem.allowed) {
         await noteCreditRefusal(db, bot, since, creditError(rem.refusal!));
         limitHit("ai_budget", bot, null);
-        throw new HostError(dailyLimit(dailyUsd), "day");
+        throw new HostError(await this.usedWords(dailyLimit(dailyUsd), credit.subject), "day");
       }
       if (rem.enabled) creditCap = this.options.credits.gptSpendLimitUsd(rem.rawUsd);
     }
@@ -636,7 +649,7 @@ export class BotAgents {
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since }, chain: sendDepth(event), working: toolWorking(manifest, config),
+      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since, subject: credit.subject }, chain: sendDepth(event), working: toolWorking(manifest, config),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };

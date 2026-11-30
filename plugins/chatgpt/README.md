@@ -61,8 +61,8 @@ password or a token.
   Upload the file in camelBots' web chat or send the builder a public download URL. The test channel is in camelBots,
   not a channel in the person's Discord server. This applies to GIFs and other images alike (#348).
 
-  Everything goes through the web app's code (Bots, Builder): the same budget ($50 a day, 120 messages in 10 minutes),
-  the same one conversation with camel-builder (the web chat shows turns started from ChatGPT), and the same install
+  Everything goes through the web app's code (Bots, Builder): the same free AI and credits, at most 600 messages in
+  10 minutes, the same one conversation with camel-builder (the web chat shows turns started from ChatGPT), and the same install
   link. Publishing, rolling back, deleting and uninstalling never happen through camel-builder here. When it asks to
   publish, the answer points to `publish_bot`, and the rest point to the bot's page.
 - **Widget.** One bot card (`text/html;profile=mcp-app`, empty CSP domain lists, nothing loaded from elsewhere). It

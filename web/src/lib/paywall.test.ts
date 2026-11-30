@@ -1,8 +1,16 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { I18nProvider } from "@/i18n";
+import es from "@/i18n/es.json";
+import { renderWithClient } from "@/test/render";
 import { CREDIT_OFFERS, PAYWALL_TRIGGERS } from "@shared/paywall";
-import { notifyTierLimitError, type MeCredits } from "@/api/types";
+import { tierLimitCounts } from "@shared/tier-limit-words";
+import { ApiError, type MeCredits, type TierLimitInfo } from "@/api/types";
 
 vi.mock("@/api", () => ({ api: { paywallEvent: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock("@/lib/bot-journey", () => ({ flushBotJourney: async () => {} }));
+vi.mock("@/api/builder-chat", () => ({ builderChat: vi.fn() }));
 import { api } from "@/api";
 import {
   backIn,
@@ -11,6 +19,8 @@ import {
   messagesLeft,
   paywallOffers,
   paywallWords,
+  PLAN_COMPARISON_ROWS,
+  recommendedTierFor,
   setCheckoutHandler,
   startCheckout,
   usageBarText,
@@ -112,10 +122,14 @@ describe("paywallOffers and tier pricing", () => {
     }
     const { plans, packs } = paywallOffers("menu", "free");
     expect(plans[0]!.points.join(" ")).toContain("High bot capacity");
-    expect(plans[0]!.points.join(" ")).toContain("~100 builds");
+    expect(plans[0]!.points.join(" ")).toContain("1,000 AI credits a month (about 100 camel-builder messages)");
     expect(plans[1]!.points.join(" ")).toContain("Scale bot capacity");
-    expect(plans[1]!.points.join(" ")).toContain("~220 builds");
+    expect(plans[1]!.points.join(" ")).toContain("2,200 AI credits a month (about 220 camel-builder messages)");
     expect(packs.map(p => p.messages)).toEqual([50, 105, 265]);
+  });
+
+  it("says a plan's bot capacity as storage and traffic against Free's, from the tiers", () => {
+    expect(paywallWords("capacity_limit").line).toBe("Your bot is handling a lot of data and traffic. Plus gives it 4× the storage and 5× the traffic of Free, and Pro gives it 16× and 20×.");
   });
 
   it("marks hard paywalls separately from gift and referrals", () => {
@@ -127,15 +141,6 @@ describe("paywallOffers and tier pricing", () => {
       expect(words.title.length).toBeGreaterThan(0);
       expect(words.line.length).toBeGreaterThan(0);
     }
-    const exact = paywallWords("bot_limit", {
-      resource: "bot",
-      tier: "plus",
-      requiredTier: "pro",
-      limit: 3,
-      current: 3,
-      message: "You've reached your camelBot Plus limit of 3 live bots.",
-    });
-    expect(exact.line).toBe("You've reached your camelBot Plus limit of 3 live bots.");
   });
 
   it("never lets smaller packs beat a bigger one for the same money", () => {
@@ -145,6 +150,44 @@ describe("paywallOffers and tier pricing", () => {
       const smalls = Math.floor((big.priceUsd - middles * middle.priceUsd) / small.priceUsd);
       expect(middles * middle.credits + smalls * small.credits).toBeLessThan(big.credits);
     }
+  });
+});
+
+describe("tier-limit refusals", () => {
+  const old = { resource: "bot", tier: "free", requiredTier: null, limit: 1, current: 12, message: "Server's limit message." } satisfies TierLimitInfo;
+  const bots = tierLimitCounts("bot", "free", 12, 1)!;
+
+  it("builds the line from counts and falls back to the server's words for older or unrecognized details", () => {
+    expect(paywallWords("bot_limit", { ...bots, message: old.message }).line).toBe(
+      "You have 12 live bots, over your Free plan limit of 1. Existing bots stay online. Pause 12 bots to make room, or upgrade to camelBot Pro and pause 3.",
+    );
+    expect(paywallWords("bot_limit", old).line).toBe(old.message);
+    expect(paywallWords("capacity_limit", { ...bots, resource: "capacity", message: old.message }).line).toBe(old.message);
+  });
+
+  it("suggests the plan that raises the limit even when further removals are needed", () => {
+    expect(recommendedTierFor("bot_limit", "free", bots)).toBe("pro");
+    expect(recommendedTierFor("bot_limit", "free", { ...bots, editor: true })).toBeNull();
+    expect(recommendedTierFor("page_limit", "plus", tierLimitCounts("page", "plus", 12, 1))).toBeNull();
+    expect(recommendedTierFor("page_limit", "free", tierLimitCounts("page", "free", 15, 1))).toBe("plus");
+    expect(recommendedTierFor("bot_limit", "pro", bots)).toBeNull();
+  });
+
+  it("uses requiredTier on older refusals and the trigger when there is no refusal", () => {
+    expect(recommendedTierFor("bot_limit", "free", old)).toBeNull();
+    expect(recommendedTierFor("bot_limit", "free", { ...old, requiredTier: "plus" })).toBe("plus");
+    expect(recommendedTierFor("bot_limit", "free")).toBe("plus");
+  });
+
+  it("keeps finite counts and explicit null upgrades and discards malformed fields", () => {
+    const parse = (extra: unknown) => new ApiError(402, "tier_limit", old.message, undefined, undefined, undefined, extra).tierLimit;
+    expect(parse(bots)).toStrictEqual({ ...bots, message: old.message });
+    const noUpgrade = tierLimitCounts("page", "plus", 12, 1)!;
+    expect(parse(noUpgrade)).toStrictEqual({ ...noUpgrade, message: old.message });
+    expect(parse(old)).toStrictEqual(old);
+    expect(parse({ ...old, editor: true })).toStrictEqual({ ...old, editor: true });
+    for (const editor of [false, "true", 1]) expect(parse({ ...old, editor })).toStrictEqual(old);
+    expect(parse({ ...old, adding: Infinity, needed: "12", upgradeTier: "free", upgradeNeeded: NaN })).toStrictEqual(old);
   });
 });
 
@@ -189,10 +232,14 @@ describe("automatic opening", () => {
     expect(reloaded.outOfFreeAi(NOW + 2000)).toBe(false);
     expect(reloaded.outOfFreeAi(NOW + 86_400_000)).toBe(true);
   });
-  it("opens on the matching trigger when a 402 tier_limit arrives", async () => {
+  it.each(["nested", "flat"])("opens on the matching trigger and keeps the counts from a %s 402 tier_limit", async shape => {
     await import("./paywall");
-    notifyTierLimitError({ resource: "server", tier: "free", requiredTier: "plus", limit: 2, current: 2, message: "Server limit hit." });
-    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "server_limit" });
+    const { realApi } = await import("@/api/real");
+    const detail = { ...tierLimitCounts("bot", "free", 12, 1)!, editor: true, message: "Bot limit hit." };
+    const body = shape === "nested" ? { error: { code: "tier_limit", ...detail } } : { error: "tier_limit", ...detail };
+    vi.stubGlobal("fetch", async () => Response.json(body, { status: 402 }));
+    await expect(realApi.updateBot("my-bot", { paused: false })).rejects.toMatchObject({ code: "tier_limit", tierLimit: detail });
+    expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "bot_limit" });
   });
   it("does not replace an open dialog; a click can always open it", async () => {
     const wall = await import("./paywall");
@@ -230,4 +277,20 @@ describe("the bar's words", () => {
     expect(usageBarText("low", 1, at)).toBe("About 1 message of today's free AI left. It comes back in 4 hours.");
     expect(usageBarText("out", 1, at)).toBe("You're out of free AI for today. It comes back in 4 hours.");
   });
+});
+
+
+it("reads the headline, comparison and offers after the active catalog loads", async () => {
+  const words = () => {
+    const { plans, packs } = paywallOffers("menu", "free");
+    const credits = PLAN_COMPARISON_ROWS("day")[3]!;
+    return [paywallWords("menu").title, credits.label, credits.free, plans[0]!.button, packs[0]!.points[2]];
+  };
+  const english = ["Plans & credits", "Monthly AI credits", "Daily free", "Get Plus", "They never expire"];
+  expect(words()).toEqual(english);
+  window.history.replaceState(null, "", "?lang=es");
+  const view = renderWithClient(createElement(I18nProvider, { children: createElement("span", null, "ready") }));
+  await vi.waitFor(() => expect(view.textContent).toBe("ready"));
+  const catalog: Record<string, string> = es;
+  expect(words()).toEqual(english.map(key => catalog[key]));
 });

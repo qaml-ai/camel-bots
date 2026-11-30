@@ -732,7 +732,8 @@ Assumptions, each marked:
 | 5,000 members (100 people) | 800 → $2.40 | 40 → $0.40 | 15 → $0.23 | 15 → $0.05 | 1,500 → $0.05 | **$3.13** |
 | 50,000 members (demand 6,000+) | capped at 800 → $2.40 (up to $3.60 on cache misses) | 80 → $0.80 | capped at 40 → $0.60 | 25 → $0.08 | 4,000 → $0.12 | **$4.00** ($5.20 at worst) |
 
-The free amount is 45 credits a day ($0.257143 raw; `src/shared/free-tier.ts`). These defaults can use bought or
+The free amount is 100 credits a month shared with camel-builder and the owner's other bots (45 credits a day,
+$0.257143 raw, outside the monthly free tier; `src/shared/free-tier.ts`). These defaults can use bought, plan or
 earned credits after it; once the allowance and credits run out, it
 rests (below). A 50,000-member server needs a bigger allowance and **Replies a day** raised, which camel-builder tells
 the owner. A bot in several servers shares one day: **Replies a day** is per server so one big server can't silence

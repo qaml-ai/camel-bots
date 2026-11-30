@@ -28,14 +28,15 @@ export function mockPurchaseArrives(gives: number) {
 
 export function mockCredits(earned = 0): MeResponse["credits"] {
   if (mode === null && !earned) return undefined;
+  const provider = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mockStripe") === "1" ? "stripe" : "discord";
   const now = new Date();
   const renewsAt = month ? mockRenewsAt(now.getTime()) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
   return {
     balance: credits + earned,
     plan: mode === "pro"
-      ? { tier: "pro", provider: "discord", left: 2200, renewsAt, endsAt: null }
+      ? { tier: "pro", provider, left: 2200, renewsAt, endsAt: null }
       : mode === "plan"
-        ? { tier: "plus", provider: "discord", left: month === "plus" ? 600 : 1000, renewsAt, endsAt: null }
+        ? { tier: "plus", provider, left: month === "plus" ? 600 : 1000, renewsAt, endsAt: null }
         : null,
     ...(month ? { freePeriod: "month" as const } : {}),
     store: STORE,

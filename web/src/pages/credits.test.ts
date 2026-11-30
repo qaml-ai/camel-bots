@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -16,6 +17,13 @@ vi.mock("@/i18n", async (original) => {
     T: ({ source }: { source: string }) => source,
   };
 });
+vi.mock("@/lib/billing", async (original) => ({
+  ...await original<typeof import("@/lib/billing")>(),
+  useBillingConfig: () => ({ enabled: false, hasPortal: false }),
+  openBillingPortal: vi.fn(),
+}));
+import { openBillingPortal } from "@/lib/billing";
+import { renderWithClient } from "@/test/render";
 import { CreditsView, PoolDetail } from "./credits";
 import { usageOf } from "@/lib/usage";
 import type { CreditLedger, CreditsToday } from "@/api/types";
@@ -193,4 +201,16 @@ test("renders compact plan summary with progressive disclosure, keeping AI usage
   for (const text of ["Free AI this month", "Resets in 18d", "Free accounts include 100 AI credits a month", "New accounts also get 125 welcome credits that last 14 days."]) {
     expect(freeHtml2).toContain(text);
   }
+});
+
+
+test("Upgrade to Pro opens the Stripe subscriber's customer portal", () => {
+  const view = renderWithClient(createElement(CreditsView, {
+    ledger, tier: "plus", older: [], onOlder: () => {}, now: NOW,
+    credits: { balance: 1000, plan: { tier: "plus", provider: "stripe", left: 1000, renewsAt: null, endsAt: null }, store: "", products: null },
+  }));
+  const button = [...view.querySelectorAll("button")].find(button => button.textContent === "Upgrade to Pro");
+  expect(button).toBeDefined();
+  button!.click();
+  expect(openBillingPortal).toHaveBeenCalledExactlyOnceWith({ returnPath: "/settings/credits" });
 });

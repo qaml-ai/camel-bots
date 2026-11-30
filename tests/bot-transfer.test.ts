@@ -20,6 +20,8 @@ import { BotSecrets } from "../src/app/bot-secrets.ts";
 import { MADE_WITH_PLAN_BOTS, MADE_WITH_OFF_CREDITS, microOfCredits } from "../src/app/credit-skus.ts";
 import { botCreditNow, noteCreditRefusal } from "../src/app/credits.ts";
 import { MadeWithOff } from "../src/app/made-with-off.ts";
+import { TierGates, TierLimitError } from "../src/app/tier-gates.ts";
+import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { Versions } from "../src/app/versions.ts";
 import { referralsReport } from "../src/ops/referrals-report.ts";
 import { rewardsReport } from "../src/ops/rewards-report.ts";
@@ -509,6 +511,85 @@ test("banning an account includes bots transferred away within 30 days", async (
   assert.equal((await db.query("select banned_at from users where id='b'")).rows[0].banned_at, null);
   assert.deepEqual((await bans.unbanUser("a", { by: "test", via: "ops-api" })).bots, ["bot"]);
   assert.deepEqual((await db.query("select owner,banned_at,paused from app_bots where bot='bot'")).rows, [{ owner: "b", banned_at: null, paused: true }]);
+});
+
+test("a transfer checks the receiver's live bots and apps, and shares only problem codes with the sender", async () => {
+  const { db } = await world();
+  const tierGates = new TierGates({ db, mode: "team", team: ["b"], resolveTier: async owner => {
+    assert.equal(owner, "b");
+    return "free";
+  } });
+  const { transfers } = new Sharing({ db, publicUrl: "https://bots.example", tierGates, apps: { onTransferTeam: async () => true } });
+  const preview = () => transfers.check("a", "bot", "b");
+  const versions = new Versions(db);
+  for (const bot of ["other", "bot"]) await versions.create(bot, "", {});
+  await versions.release("other", 1);
+  assert.deepEqual((await preview()).problems, []);
+  await versions.release("bot", 1);
+  assert.deepEqual((await preview()).problems, [{ code: "plan_live_bots" }]);
+  assert.deepEqual((await transfers.check("a", "bot", "c")).problems, []); // Outside rollout.
+  await db.query("update app_bots set paused = true where bot = 'bot'");
+  assert.deepEqual((await preview()).problems, []);
+  await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)
+    values ('incoming','a','one','a','','unused','ready'), ('gone','b','two','b','','unused','deleted');
+    update discord_bots set app='incoming' where bot='bot'`);
+  assert.deepEqual((await preview()).problems, [{ code: "plan_apps" }]);
+  await db.query("update app_bots set paused = false where bot = 'bot'");
+  const codes = [{ code: "plan_live_bots" }, { code: "plan_apps" }];
+  assert.deepEqual((await preview()).problems, codes);
+  const offer = await transfers.send("a", "bot", "b", "bo");
+  assert.deepEqual(offer.problems, codes);
+  assert.deepEqual((await transfers.view("a", "bot"))?.problems, codes);
+  assert.deepEqual((await transfers.view("b", "bot"))?.problems, [
+    { code: "plan_live_bots", tier: "free", count: 1, limit: 1, adds: 1 },
+    { code: "plan_apps", tier: "free", count: 0, limit: 0, adds: 1 },
+  ]);
+
+  const accept = () => transfers.respond("b", "bot", offer.id, true);
+  takeLimitHits();
+  for (const [resource, current, message] of [
+    ["bot", 1, "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10."],
+    ["byob", 0, "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5."],
+  ] as const) {
+    await assert.rejects(accept, (error: unknown) => {
+      assert.ok(error instanceof TierLimitError);
+      assert.deepEqual([error.status, error.code, error.message], [402, "tier_limit", message]);
+      assert.deepEqual([error.tierLimit.resource, error.tierLimit.current, error.tierLimit.adding, error.tierLimit.editor], [resource, current, 1, undefined]);
+      return true;
+    });
+    assert.deepEqual(takeLimitHits().map(hit => hit.limit), [`tier_${resource}`]);
+    if (resource === "bot") await db.query("update app_bots set paused = true where bot = 'other'");
+  }
+  assert.equal((await db.query("select owner from app_bots where bot='bot'")).rows[0].owner, "a");
+});
+
+test("accept rechecks live capacity after the preflight", async () => {
+  const { db } = await world();
+  // The receiver fills their last live place while Discord checks the incoming app.
+  let fillPlace = false;
+  const versions = new Versions(db);
+  const tierGates = new TierGates({ db, mode: "on", resolveTier: async () => "plus" });
+  await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)
+    values ('moving','a','one','moving','','unused','ready');
+    update discord_bots set app='moving' where bot='bot';
+    insert into app_bots(bot,owner) values ('second','b'),('third','b')`);
+  for (const id of ["bot", "other", "second", "third"]) {
+    const v = await versions.create(id, "", {});
+    if (id !== "third") await versions.release(id, v.version);
+  }
+  const transfers = new BotTransfers({ db, tierGates, apps: { onTransferTeam: async () => {
+    if (fillPlace) await versions.release("third", 1);
+    return true;
+  } } });
+  const offer = await transfers.send("a", "bot", "b", "bo");
+  assert.deepEqual(offer.problems, []);
+  fillPlace = true;
+  await assert.rejects(transfers.respond("b", "bot", offer.id, true), (error: unknown) => {
+    assert.ok(error instanceof TierLimitError);
+    assert.deepEqual([error.tierLimit.tier, error.tierLimit.resource, error.tierLimit.current], ["plus", "bot", 3]);
+    return true;
+  });
+  assert.equal((await db.query("select owner from discord_apps where application_id='moving'")).rows[0].owner, "a");
 });
 
 test("the recipient's active apps include the incoming app at send and accept", async () => {

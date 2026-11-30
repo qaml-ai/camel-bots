@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { credits, resetsIn, signedCredits, timeLeft } from "./credit-ledger";
+import { credits, historyName, resetsIn, signedCredits, timeLeft } from "./credit-ledger";
 
 test("credits read as people read them: whole past 100, a decimal under, signed in the history", () => {
   expect([credits(1240.4), credits(12.46), credits(0.04), credits(-0.01)]).toEqual(["1,240", "12.5", "0", "0"]);
@@ -21,4 +21,11 @@ test("numbers and dates take the chosen locale; names stay as they are", async (
   expect([amount(1240, "de"), amount(12.5, "de"), amount(1240, "hi")]).toEqual(["1.240", "12,5", "1,240"]);
   expect(shortDate("2026-12-01T00:00:00.000Z", "ja")).toBe("12月1日");
   expect([resourceName("ai"), resourceName("builder")]).toEqual(["AI replies", "camel-builder"]);
+});
+
+test("a plan's month in the history is named by its plan: Pro's as camelBot Pro, Plus's and older ones as camelBot Plus", () => {
+  expect(historyName("plan", "camelBot Pro: 2200 credits for the month")).toBe("camelBot Pro");
+  expect(historyName("plan", "camelBot Pro: 1200 upgrade credits for the month from 2026-11-29")).toBe("camelBot Pro");
+  expect(historyName("plan", "camelBot Plus: 1000 credits for the month")).toBe("camelBot Plus");
+  expect(historyName("plan", null)).toBe("camelBot Plus");
 });

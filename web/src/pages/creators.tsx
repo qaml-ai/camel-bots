@@ -1,7 +1,7 @@
 import { AtSign, ChevronDown, ExternalLink, Hash, ImageOff, Link as LinkIcon, Megaphone, Mic, X, type LucideIcon } from "lucide-react";
 import { type Dispatch, type FormEvent, type ReactNode, type SetStateAction, useEffect, useId, useRef, useState } from "react";
 import { ApiError, videoState, type AddCreatorVideo, type CreatorMe } from "@/api";
-import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
+import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useMe, useWithdrawCreator } from "@/api/queries";
 import { Checkbox, fieldLabel, Select } from "@/components/discord/controls";
 import { modalContent, modalFooter } from "@/components/discord/modal";
 import { useGetHelp } from "@/components/discord/use-get-help";
@@ -102,11 +102,13 @@ function Page({ title, lead, notice, action, children }: { title: string; lead: 
  */
 function Tiles({ off = false }: { off?: boolean }) {
   const copy = useCreatorCopy();
+  // Monthly free AI is one pool for camel-builder and the bots: its tiles say so.
+  const tiles = useMe().data?.credits?.freePeriod === "month" ? copy.monthlyTiles : copy.tiles;
   return (
     // Side by side; one over the other where two would squeeze their words onto three lines.
     <div className="@container">
       <div className="grid grid-cols-2 gap-3 @max-[440px]:grid-cols-1 @max-[440px]:gap-2">
-        {copy.tiles.map((tile) => (
+        {tiles.map((tile) => (
           <Card key={tile.what} className="grid content-start gap-1 px-4 pt-3.5 pb-4 @max-[440px]:pt-3 @max-[440px]:pb-3.5">
             <p className={cn("text-xl leading-7 font-bold", off ? "text-muted-foreground" : "text-dc-strong")}>{tile.amount}</p>
             <p className="text-sm leading-[18px] text-dc-text">{tile.what}</p>

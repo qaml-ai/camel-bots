@@ -250,6 +250,7 @@
     "SMOKE_BOT": "b38b998981b759286",
     "MONTHLY_FREE_TIER": "on",
     "TIER_GATES": "on",
+    "TIER_CAPACITY": "off",
     "STRIPE_CHECKOUT": "on",
     "STRIPE_PRICES": "pack500:price_1UhGByGvliMKf4vHdEmsfBUU,pack1000:price_1UhGC1GvliMKf4vH6o17bQV1,pack2500:price_1UhGC3GvliMKf4vHPfEthEcO,plan:price_1UhGC6GvliMKf4vHMwy11jRb,pro:price_1UhGC8GvliMKf4vHTrl6etF8",
     "STRIPE_PORTAL_CONFIGURATION": "bpc_1UhGCqGvliMKf4vHxK2ukbTU",

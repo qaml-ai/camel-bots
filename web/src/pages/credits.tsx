@@ -1,6 +1,7 @@
 import { Gauge, Sparkles, X, Zap } from "lucide-react";
 import { FREE_TIER } from "@shared/free-tier";
 import { TIER_LIMITS, type PlanTier } from "@shared/tiers";
+import { capacityTimes } from "@shared/capacity";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -289,7 +290,8 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
   const botsText = limits.maxLiveBots === 1 ? t("1 live bot") : t("Up to {n} live bots", { n: number(limits.maxLiveBots) });
   const serversText = limits.maxServersPerBot === null ? t("Unlimited servers") : t("Up to {n} servers per bot", { n: number(limits.maxServersPerBot) });
   const capacity = limits.capacityLabel === "Scale" ? t("Scale bot capacity") : limits.capacityLabel === "High" ? t("High bot capacity") : t("Standard bot capacity");
-  const capacityText = tier === "pro" ? t("Scale (25×)") : tier === "plus" ? t("High (5×)") : t("Standard");
+  // The multiples from the limits themselves (src/shared/capacity.ts), as the plans' comparison says them.
+  const capacityText = tier === "free" ? t("Standard") : t(tier === "pro" ? "Scale ({storage}× storage, {traffic}× traffic)" : "High ({storage}× storage, {traffic}× traffic)", capacityTimes(tier));
   const summaryLine = `${botsText} · ${serversText} · ${capacity}`;
 
   const specs = [
@@ -371,7 +373,8 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               variant="grey"
               size="sm"
               className="max-sm:flex-1"
-              onClick={() => openPaywall("menu", upgradeRef.current)}
+              disabled={portalBusy}
+              onClick={() => plan?.provider === "stripe" ? void handlePortal() : openPaywall("menu", upgradeRef.current)}
             >
               {t("Upgrade to Pro")}
             </Button>
@@ -660,7 +663,7 @@ function HistoryRows({ rows }: { rows: CreditLedger["history"]["rows"] }): React
       {rows.map(row => (
         <li key={row.id} className="flex min-h-11 items-center gap-4 border-t border-border py-2 text-sm first:border-t-0">
           <span className="w-[46px] flex-none text-[13px] whitespace-nowrap text-muted-foreground">{shortDate(row.at, locale)}</span>
-          <span className="min-w-0 flex-1 break-words text-dc-text">{historyName(row.kind)}{row.label ? <span className="text-muted-foreground"> · {row.label}</span> : null}</span>
+          <span className="min-w-0 flex-1 break-words text-dc-text">{historyName(row.kind, row.label)}{row.label ? <span className="text-muted-foreground"> · {row.label}</span> : null}</span>
           <span className={cn("flex-none font-semibold whitespace-nowrap tabular-nums", row.kind === "writeoff" ? "text-muted-foreground" : row.credits > 0 ? "text-success" : "text-dc-text")}>
             {row.kind === "writeoff" ? decimal(row.credits, locale) : signedCredits(row.credits, locale)}
           </span>

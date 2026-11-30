@@ -1,5 +1,6 @@
-import { TierGates } from "./tier-gates.ts";
-import type { TierRolloutMode } from "../shared/tiers.ts";
+import { errorResponse } from "../api/http.ts";
+import { TierGates, TierLimitError } from "./tier-gates.ts";
+import { parseRolloutMode, type TierRolloutMode } from "../shared/tiers.ts";
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
@@ -103,7 +104,7 @@ import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
-import { setCapObservedSink } from "../storage/cap-observed.ts";
+import { recordCapObserved, setCapObservedSink } from "../storage/cap-observed.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
 import { AnalyticsSink, CfAnalyticsClient, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type CfAnalyticsConfig, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
@@ -341,6 +342,7 @@ export interface NodeConfig {
   publicLinks?: "on" | "off";
   templateStarts?: TemplateStartsMode;
   tierGates?: TierRolloutMode;
+  tierCapacity?: TierRolloutMode;
   /** Referral rollout and the program-wide UTC monthly budget. */
   referrals?: { mode: ReferralMode; monthlyUsd: number };
   rewards?: RewardsSettings;
@@ -505,10 +507,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     }));
   }
   setCapObservedSink((bot, o) => {
-    void opsEvent(db, "sqlite_cap_observed", bot, {
-      cap: o.cap, limit: o.limit, value: o.value, day: o.day, level: o.level ?? "limit",
-      ...(o.enforced !== undefined ? { enforced: o.enforced } : {}),
-    });
+    void recordCapObserved(db, bot, { ...o, level: o.level ?? "limit" });
   });
   started.push(() => setCapObservedSink(null));
   const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);
@@ -860,7 +859,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     db, erlc: roblox.erlc, secret: (bot, name) => secrets.valueForHost(bot, name, "api.erlc.gg").catch(() => undefined), deliver: (key, events) => inbox.accept(key, events),
   }) : undefined;
   const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
+  const tierCapacity = config.tierCapacity ?? parseRolloutMode(process.env.TIER_CAPACITY, "off");
+  const capacityTeam = config.ops?.mcpUsers ?? OPS_MCP_USERS;
   const dispatcher = new Dispatcher({
+    tierCapacity, team: capacityTeam,
     copies, imageAssets, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(analytics ? { analytics } : {}),
@@ -899,7 +901,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (!result.ran && !result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
 
-  const release = async (bot: string, version: number, healBase?: number) => {
+  const release = async (bot: string, version: number, healBase?: number, actor?: string) => {
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.
@@ -911,8 +913,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
     if (stored.handlers?.includes("erlc") && !erlcFeed) throw new Error(ERLC_OFF_RELEASE);
     await transaction(db, async sql => {
+      await tierGates.assertCanGoLive(bot, sql, actor);
       await versions.release(bot, version, sql, healBase);
-      await schedules.sync(bot, stored.manifest, sql);
+      await schedules.sync(bot, stored.manifest, sql, actor);
       // Without Twitch no version has `twitch` (above): what an earlier one heard goes.
       if (twitch) await twitch.sync(bot, stored.manifest, sql);
       else await sql.query("delete from twitch_follows where bot = $1", [bot]);
@@ -1251,6 +1254,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     winBack: config.ownerNotices?.winBack === true,
   }) : undefined;
   const ownerNotices = apps && config.web ? new OwnerNotices({
+    tierCapacity: { mode: tierCapacity, team: capacityTeam },
     db, ownership, rest, referrals: config.referrals?.mode === "on", publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
@@ -1326,7 +1330,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
     if (path.startsWith("/internal/") && request.method === "POST") {
       try { return await internal(request, path); }
-      catch (error) { return json({ error: (error as Error).message }, 500); }
+      catch (error) {
+        if (error instanceof TierLimitError) return errorResponse(error);
+        return json({ error: (error as Error).message }, 500);
+      }
     }
     const page = web && await web(request);
     if (page) return page;

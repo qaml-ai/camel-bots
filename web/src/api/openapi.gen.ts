@@ -2025,7 +2025,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Owner only. Preview name_taken, not_on_app_team and too_soon, plus voice_live and made_with_renewing for this bot. Editor account limits are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable. */
+        /** Owner only. Preview name_taken, not_on_app_team, too_soon, voice_live, made_with_renewing, plan_live_bots and plan_apps. The editor’s counts and tier are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable. */
         get: operations["getApiBotsBy_idTransferCheck"];
         put?: never;
         post?: never;
@@ -2062,7 +2062,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A cap refusal includes count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable. */
+        /** Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A plan limit returns 402 tier_limit. Other cap refusals include count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable. */
         post: operations["postApiBotsBy_idTransferAccept"];
         delete?: never;
         options?: never;
@@ -2587,9 +2587,22 @@ export interface components {
                 resource?: "bot" | "byob" | "server" | "schedule" | "page" | "collaborator" | "public_link" | "capacity";
                 /** @enum {string} */
                 tier?: "free" | "plus" | "pro";
+                /** @description tier_limit: an editor's change, refused on the bot owner's plan; only the owner can upgrade */
+                editor?: boolean;
                 /** @enum {string|null} */
                 requiredTier?: "plus" | "pro" | null;
                 current?: number;
+                /** @description How many the refused change adds. */
+                adding?: number;
+                /** @description How many to pause or remove to make room on the current plan. */
+                needed?: number;
+                /**
+                 * @description The requiredTier when a plan fits, otherwise the cheapest plan with the highest limit. Null when no plan raises the limit.
+                 * @enum {string|null}
+                 */
+                upgradeTier?: "plus" | "pro" | null;
+                /** @description How many to pause or remove after upgrading to upgradeTier. Zero when the change fits there, null without an upgrade. */
+                upgradeNeeded?: number | null;
                 /** @description Transfer accept only. The recipient’s total including this bot. */
                 count?: number;
                 /** @description The applicable cap. */
@@ -3120,7 +3133,13 @@ export interface components {
         };
         TransferProblem: {
             /** @enum {string} */
-            code: "name_taken" | "over_feeds" | "over_twitch" | "over_webhooks" | "not_on_app_team" | "voice_live" | "made_with_renewing" | "over_apps" | "too_soon";
+            code: "name_taken" | "over_feeds" | "over_twitch" | "over_webhooks" | "not_on_app_team" | "voice_live" | "made_with_renewing" | "over_apps" | "too_soon" | "plan_live_bots" | "plan_apps";
+            /**
+             * @description Incoming plan problems only. The recipient's tier.
+             * @enum {string}
+             */
+            tier?: "free" | "plus" | "pro";
+            /** @description For plan problems, the recipient's current count before the transfer. For other caps, the total including this bot. */
             count?: number;
             limit?: number;
             /**
@@ -3128,7 +3147,7 @@ export interface components {
              * @enum {string}
              */
             scope?: "all" | "others";
-            /** @description Incoming cap problems only. This bot’s contribution to count under the applicable limit. */
+            /** @description Incoming cap problems only. How many the transfer adds under the applicable limit. */
             adds?: number;
         };
         BotTransfer: {
@@ -3169,7 +3188,7 @@ export interface components {
         TransferCheck: {
             problems: {
                 /** @enum {string} */
-                code: "name_taken" | "not_on_app_team" | "too_soon" | "voice_live" | "made_with_renewing";
+                code: "name_taken" | "not_on_app_team" | "too_soon" | "voice_live" | "made_with_renewing" | "plan_live_bots" | "plan_apps";
             }[];
         };
         SendTransfer: {

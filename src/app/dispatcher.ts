@@ -15,7 +15,7 @@ import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
-import { TIER_LIMITS, parseRolloutMode, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import { activeOwnerTier } from "./creator-sql.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -150,7 +150,7 @@ export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
 }
 
 export interface DispatcherOptions {
-  tierGates?: TierRolloutMode;
+  tierCapacity?: TierRolloutMode;
   team?: readonly string[];
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   publicUrl?: string;
@@ -961,9 +961,8 @@ export class Dispatcher {
         this.botTierCache.set(bot, entry);
       }
       ({ owner, tier } = entry);
-      const mode = this.options.tierGates ?? parseRolloutMode(typeof process !== "undefined" ? process.env?.TIER_GATES : undefined, "off");
-      const team = this.options.team ?? OPS_MCP_USERS;
-      enforceCaps = mode === "on" || (mode === "team" && owner !== null && (owner.startsWith("pw_") || team.includes(owner)));
+      const mode = this.options.tierCapacity ?? parseRolloutMode(typeof process !== "undefined" ? process.env?.TIER_CAPACITY : undefined, "off");
+      enforceCaps = tierCapacityEnforced(mode, owner, this.options.team ?? OPS_MCP_USERS);
     } catch (error) {
       tier = "free";
       console.error(JSON.stringify({ type: "bot_capacity_lookup_failed", bot, error: error instanceof Error ? error.message : String(error) }));

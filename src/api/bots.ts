@@ -73,7 +73,7 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
 import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
-import type { TierGates } from "../app/tier-gates.ts";
+import { lockLiveBots, type TierGates } from "../app/tier-gates.ts";
 import { compilePages, customPagePaths, hasCustomPageForOthers, isGeneratedPage } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
@@ -239,7 +239,7 @@ export interface BotsDeps {
   versions: Versions;
   dispatcher: Dispatcher;
   /** The node's release: point the bot at a version, sync schedules, then its manifest and commands. */
-  release(bot: string, version: number, healBase?: number): Promise<void>;
+  release(bot: string, version: number, healBase?: number, actor?: string): Promise<void>;
   /** Best-effort qualification after publishing, including template starts without a builder message. */
   qualifyReferral?: (owner: string) => Promise<void>;
   /** The app's REST client (its bot token): channels of guilds. */
@@ -1344,15 +1344,6 @@ export class Bots {
     return this.deps.admin.directory.dmChats(bot);
   }
 
-  /** Serialize additions to the owner's live-bot count across creates and resumes. */
-  private withLiveBotLock(owner: string, work: (sql: Db | Sql) => Promise<void>) {
-    if (!this.deps.tierGates?.covered(owner)) return work(this.deps.db);
-    return transaction(this.deps.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`live-bots:${owner}`]);
-      await work(sql);
-    });
-  }
-
   /**
    * A bot from the template: on Camel's app with the name its owner picked (free among their bots), or with `appId`
    * under one of their own apps from the start (ready, and running no other bot), named after the app. Such a bot is
@@ -1381,10 +1372,7 @@ export class Bots {
       bot, owner: user, server_storage_required: true, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
       ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
     };
-    await this.withLiveBotLock(user, async sql => {
-      await this.deps.tierGates?.assertCanCreateBot(user, sql);
-      await sql.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
-    });
+    await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
     try {
       // A new profile, under its app from the start (no guild or release yet: nothing to check or register).
       await this.deps.admin.directory.createBot({ id: bot, name, description: input.description, ...(input.appId ? { app: input.appId } : {}) });
@@ -1430,7 +1418,7 @@ export class Bots {
     let described = false;
     if (input.name !== undefined || input.description !== undefined) {
       // Reject a combined rename and resume before changing the Discord profile.
-      if (before?.paused && input.paused === false) await this.deps.tierGates?.assertCanUnpauseBot(owner, bot);
+      if (before?.paused && input.paused === false) await this.deps.tierGates?.assertCanUnpauseBot(owner, bot, this.deps.db, user);
       const current = (await this.deps.admin.directory.bot(bot))!;
       renamed = input.name === undefined ? undefined : fromTo(current.name, input.name);
       described = input.description !== undefined && input.description !== (current.description ?? "");
@@ -1447,10 +1435,6 @@ export class Bots {
       catch (error) { throw this.conflict(error); }
     }
     const update = async (sql: Db | Sql) => {
-      if (input.paused === false && this.deps.tierGates?.covered(owner)) {
-        const { rows: [current] } = await sql.query("select paused from app_bots where bot = $1 for no key update", [bot]);
-        if (current?.paused) await this.deps.tierGates.assertCanUnpauseBot(owner, bot, sql);
-      }
       await sql.query(`
         update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
           avatar_color = case when $4 then $5 else avatar_color end,
@@ -1460,8 +1444,17 @@ export class Bots {
         [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
           pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
     };
-    if (input.paused === false) await this.withLiveBotLock(owner, update);
-    else await update(this.deps.db);
+    const gates = this.deps.tierGates;
+    if (input.paused === false && gates?.enabled) {
+      await transaction(this.deps.db, async sql => {
+        const { rows: [current] } = await sql.query("select owner, paused from app_bots where bot = $1 for no key update", [bot]);
+        if (current?.paused && gates.covered(current.owner)) {
+          await lockLiveBots(sql, current.owner);
+          await gates.assertCanUnpauseBot(current.owner, bot, sql, user);
+        }
+        await update(sql);
+      });
+    } else await update(this.deps.db);
     if (input.paused === false || input.resumeSchedule !== undefined) {
       await transaction(this.deps.db, async sql => {
         await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
@@ -2030,7 +2023,7 @@ export class Bots {
   }
 
   /** HEAD may already contain the proposed files. Only accepted drafts and the live release supply existing pages. */
-  private async checkPageTier(bot: string, paths: readonly string[]) {
+  private async checkPageTier(bot: string, paths: readonly string[], actor?: string) {
     const gates = this.deps.tierGates;
     if (!gates?.enabled || !paths.length) return;
     const db = this.deps.db;
@@ -2045,7 +2038,7 @@ export class Bots {
       const saved = await reach(() => this.deps.drafts.repoClient.ls(state.repo_id, { at: state.saved_snapshot, glob: "ui/*.tsx" }, AbortSignal.timeout(5_000)));
       for (const entry of saved.entries) if (entry.type === "file") existing.add(entry.path.replace(/^\/+/, ""));
     }
-    await gates.assertCanAddCustomPages(state.owner, bot, paths, existing);
+    await gates.assertCanAddCustomPages(state.owner, bot, paths, existing, actor);
     return existing;
   }
 
@@ -2056,7 +2049,7 @@ export class Bots {
    * changes nothing: `saved` false.
    */
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq?: number; commit?: string }, by?: string): Promise<{ saved: boolean; files: string[] }> {
-    const existingPages = await this.checkPageTier(bot, customPagePaths(files));
+    const existingPages = await this.checkPageTier(bot, customPagePaths(files), by);
     const built = await this.bundle(bot, files, existingPages);
     if (!built.ok) throw badRequest(built.problems.map(problem => problem.message).join("; "));
     const steps = await this.stepsProblem(bot, built.manifest);
@@ -3106,6 +3099,7 @@ export class Bots {
   async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
     // Before a version is made. publish checks again.
     await assertBotNotBanned(this.deps.db, bot);
+    await this.deps.tierGates?.assertCanGoLive(bot, undefined, user);
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);
@@ -3126,8 +3120,8 @@ export class Bots {
       const found = await this.deps.versions.get(bot, number);
       if (!found) throw notFound(`No version ${number}`);
       await this.assertCollaboratorWebhookPolicy(bot, found.manifest, user);
-      await this.checkPageTier(bot, (found.pages ?? []).filter(page => !isGeneratedPage(page)).map(page => `ui/${page.id}.tsx`));
-      await this.deps.tierGates?.assertManifestSchedules(bot, (found.manifest.schedules ?? []).map(s => s.name));
+      await this.checkPageTier(bot, (found.pages ?? []).filter(page => !isGeneratedPage(page)).map(page => `ui/${page.id}.tsx`), user);
+      await this.deps.tierGates?.assertManifestSchedules(bot, (found.manifest.schedules ?? []).map(s => s.name), this.deps.db, user);
       if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
     }
@@ -3135,7 +3129,7 @@ export class Bots {
       const { rows: [created] } = await this.deps.db.query("select parent_version from bot_versions where bot = $1 and version = $2", [bot, number]);
       if (created?.parent_version !== healBase || (await this.deps.versions.released(bot))?.version !== healBase) throw new Error("The heal base is no longer live");
     }
-    await this.publish(bot, number, healBase);
+    await this.publish(bot, number, healBase, user);
     await recordChange(this.deps.db, bot, user, "released", { version: number, ...(label ? { label } : {}), ...(version !== undefined ? { again: true } : {}), ...(healBase !== undefined ? { heal: true } : {}) });
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
     return { ...released, ...(warnings.length ? { warnings } : {}) };
@@ -3148,9 +3142,9 @@ export class Bots {
   }) {
     const sources = codeOf(files);
     const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
-    const existingPages = await this.checkPageTier(bot, customPagePaths(files));
+    const existingPages = await this.checkPageTier(bot, customPagePaths(files), options.user);
     const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files, existingPages);
-    if (bundled.ok) await this.deps.tierGates?.assertManifestSchedules(bot, (bundled.manifest.schedules ?? []).map(s => s.name));
+    if (bundled.ok) await this.deps.tierGates?.assertManifestSchedules(bot, (bundled.manifest.schedules ?? []).map(s => s.name), this.deps.db, options.user);
     const steps = bundled.ok ? await this.stepsProblem(bot, bundled.manifest) : null;
     const problems = !bundled.ok ? bundled.problems : steps ? [{ file: ENTRY, message: steps }] : await this.types(sources);
     if (!bundled.ok || problems.length) {
@@ -3229,7 +3223,7 @@ export class Bots {
         }
       }
     };
-    try { await this.publish(bot, made.version, options.expectedVersion); }
+    try { await this.publish(bot, made.version, options.expectedVersion, options.user); }
     catch (error) {
       // Node.release changes the live pointer before its Discord/agent sync finishes. Keep that release undoable;
       // reporting it as an unapplied failure would lose both its history and the chance to undo it.
@@ -3277,7 +3271,7 @@ export class Bots {
   }
 
   /** Every release, template update and rollback publishes here: never a banned bot (src/app/bans.ts). */
-  private async publish(bot: string, version: number, healBase?: number) {
+  private async publish(bot: string, version: number, healBase?: number, actor?: string) {
     await assertBotNotBanned(this.deps.db, bot);
     const target = await this.deps.versions.get(bot, version);
     if (target) {
@@ -3286,7 +3280,7 @@ export class Bots {
       const steps = await this.stepsProblem(bot, target.manifest);
       if (steps) throw new ApiError(422, "database_steps_dropped", steps);
     }
-    try { await this.deps.release(bot, version, healBase); }
+    try { await this.deps.release(bot, version, healBase, actor); }
     catch (error) {
       if (error instanceof ManifestError) throw new ApiError(422, "manifest_invalid", error.message);
       // camelRun refused one of its agents (an unknown model): its words, for the owner and camel-builder.
@@ -3353,7 +3347,7 @@ export class Bots {
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");
     }
-    try { await this.publish(bot, copy.version, options.expectedVersion); }
+    try { await this.publish(bot, copy.version, options.expectedVersion, user); }
     catch (error) {
       if (options.expectedVersion === undefined) throw error;
       const live = (await this.deps.versions.releasedMetadata(bot))?.version;
@@ -3656,7 +3650,7 @@ export class Bots {
             const { rows: [row] } = await sql.query(`select owner, exists (
               select 1 from discord_bindings where bot = $1 and guild = $2
             ) as bound from app_bots where bot = $1`, [bot, guild]);
-            if (row && !row.bound) await gates.assertCanBindNewServer(row.owner, bot, guild, sql);
+            if (row && !row.bound) await gates.assertCanBindNewServer(row.owner, bot, guild, sql, options.by ?? (options.public ? null : undefined));
             if (options.save) await options.save(sql);
             else await bindChannels(sql, bot, guild, all ? ALL_CHANNELS : wanted, { auto: all && options.auto === true }, true);
           });

@@ -168,7 +168,7 @@ for (const moment of USAGE_SCENARIOS) test(`mock amounts and runway reconcile ac
   const ledger = mockCredits(state, `?mockUsage=${moment}`);
   const pool = today.botsPool!;
   const builder = ledger.today!.pools.find(row => row.pool === "builder")!;
-  expect(aiTodayLine(mockBuilderBudget(`?mockUsage=${moment}`)!)).toBe(`AI today: ${builder.usedCredits} of ${builder.freeCredits} credits`);
+  expect(aiTodayLine(mockBuilderBudget(`?mockUsage=${moment}`)!)).toBe(`AI today: ${builder.usedCredits} of ${builder.freeCredits} used`);
   expect(ledger.balance).toBe(today.balance);
   expect(ledger.today?.resetsAt).toBe(today.resetsAt);
   expect(today.bots.reduce((sum, row) => sum + row.freeCredits, 0)).toBe(pool.usedCredits);

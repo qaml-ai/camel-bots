@@ -76,6 +76,6 @@ for (const moment of moments) {
     await page.getByRole("combobox", { name: "Message camel-builder" }).fill("@mochi ");
     const builderUsed: Record<string, number> = { moment1: 6, moment2: 29, moment3: 38, moment4: 51, "no-credits": 29, out: 51 };
     const channel = page.getByRole("region", { name: "mochi's test channel" });
-    await expect(channel.getByText(`AI today: ${builderUsed[moment]} of 60 credits`, { exact: true })).toBeVisible();
+    await expect(channel.getByText(`AI today: ${builderUsed[moment]} of 60 used`, { exact: true })).toBeVisible();
   });
 }

@@ -1,3 +1,4 @@
+import { tierLimitCounts, tierLimitWords } from "@shared/tier-limit-words";
 import { translate } from "@/i18n";
 import type { Bot, BotTransfer, LastTransfer, TransferOutcome, TransferProblem, TransferProblemCode } from "@/api/types";
 
@@ -108,10 +109,11 @@ function otherSecretsWords(count: number, alone: boolean, name: string): string 
 /**
  * What the editor it's for takes on if they accept, from `owner`. `others`: the editors besides them and the owner, who
  * stay too. The transfer's `facts`: its secrets (the owner's keys), its own app, its AI's last 7 days, the "Made with
- * camelAI" line. `freeAi`: their bots' daily free AI in credits, when the page knows it (the usage card's).
+ * camelAI" line. `freeAi`: their bots' free AI in credits, when the page knows it (the usage card's), a day's or, with
+ * `period` "month", a month's shared with camel-builder (none with a paid plan, which replaces it).
  */
-export function recipientLines(bot: Pick<Bot, "name">, owner: string, facts: BotTransfer["facts"], { others, freeAi = null, locale = "en" }: {
-  others: string[]; freeAi?: number | null; locale?: string;
+export function recipientLines(bot: Pick<Bot, "name">, owner: string, facts: BotTransfer["facts"], { others, freeAi = null, locale = "en", period = "day" }: {
+  others: string[]; freeAi?: number | null; locale?: string; period?: "day" | "month";
 }): ChangeLine[] {
   const name = bot.name;
   const staying = [owner, ...others];
@@ -121,7 +123,10 @@ export function recipientLines(bot: Pick<Bot, "name">, owner: string, facts: Bot
   // Who pays first, then how it pays (their free AI, then credits), then what it has cost lately.
   const ai = [
     translate("You pay for its AI from now on."),
-    freeAi ? translate("It uses your free AI first ({credits} credits a day across your bots), then your credits.", { credits: number(freeAi) }) : translate("It uses your free AI first, then your credits."),
+    period === "month"
+      ? freeAi ? translate("It uses your free AI first ({credits} credits a month, shared by camel-builder and your bots), then your credits.", { credits: number(freeAi) })
+        : freeAi === 0 ? translate("It uses your credits.") : translate("It uses your free AI first, then your credits.")
+      : freeAi ? translate("It uses your free AI first ({credits} credits a day across your bots), then your credits.", { credits: number(freeAi) }) : translate("It uses your free AI first, then your credits."),
     ...(used === null ? []
       : used === 0 ? [translate("It hasn't used any AI in the last 7 days.")]
       : daily >= 1 ? [translate("In the last 7 days it used about {credits} credits (about {daily} a day).", { credits: number(used), daily: number(daily) })]
@@ -232,6 +237,18 @@ export function problemWords(problem: TransferProblem, side: "owner" | "recipien
         return { title: translate("Your bots would have too many webhooks"), short: "", fix: "retry", text: exact ?? (counted
           ? translate("With {name}, your bots would have {count} webhooks (links other services use to send them messages). One account can have {limit}. Remove some in their Settings, then check again.", { name, count, limit })
           : translate("With {name}, your bots would have more webhooks (links other services use to send them messages) than one account can. Remove some in their Settings, then check again.", { name })) };
+      case "plan_live_bots":
+      case "plan_apps": {
+        const liveBot = problem.code === "plan_live_bots";
+        const detail = counted && problem.tier ? tierLimitCounts(liveBot ? "bot" : "byob", problem.tier, count, problem.adds ?? 1) : null;
+        return {
+          title: liveBot ? translate("Your plan has no room for another live bot") : translate("Your plan has no room for another Discord app"),
+          text: detail ? `${tierLimitWords(detail, translate)} ${translate("Then check again.")}`
+            : liveBot ? translate("Pause a bot or upgrade your plan, then check again.")
+              : translate("Remove a Discord app you don't use or upgrade your plan, then check again."),
+          fix: "retry", short: "",
+        };
+      }
       case "over_apps":
         return { title: translate("You'd have too many Discord apps"), short: "", fix: "retry", text: exact ?? (counted
           ? translate("With {name}'s app, you'd have {count} Discord apps here. One account can have {limit}. Remove one you don't use, then check again.", { name, count, limit })
@@ -272,6 +289,18 @@ export function problemWords(problem: TransferProblem, side: "owner" | "recipien
         title: translate("{person}'s bots would have too many webhooks", { person }),
         text: translate("With {name}, {person} would have too many webhooks. They'll need to remove some before they can accept.", { name, person }),
         short: translate("Would have too many webhooks with {name}.", { name }),
+      };
+    case "plan_live_bots":
+      return {
+        title: translate("{person}'s plan has no room for another live bot", { person }),
+        text: translate("{name} is live, so it would count toward {person}'s live bots. They'll need to pause a bot or upgrade their plan before they can accept.", { name, person }),
+        short: translate("No room for another live bot on their plan."),
+      };
+    case "plan_apps":
+      return {
+        title: translate("{person}'s plan has no room for another Discord app", { person }),
+        text: translate("{name} has its own Discord app, which would count toward {person}'s plan. They'll need to remove an app or upgrade their plan before they can accept.", { name, person }),
+        short: translate("No room for another Discord app on their plan."),
       };
     case "over_apps":
       return {

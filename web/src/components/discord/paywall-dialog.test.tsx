@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TIER_LIMITS } from "@shared/tiers";
+import { tierLimitCounts } from "@shared/tier-limit-words";
 import type { Me } from "@/api/types";
 
 vi.mock("@tanstack/react-router", () => ({
@@ -42,12 +44,21 @@ vi.mock("@/i18n", async (original) => {
   };
 });
 
+vi.mock("@/lib/billing", async (original) => ({
+  ...await original<typeof import("@/lib/billing")>(),
+  useBillingConfig: () => ({ enabled: true, products: ["pro", "plan", "pack500"] }),
+  openBillingPortal: vi.fn(),
+  startStripeCheckout: vi.fn(),
+}));
+
+import { openBillingPortal, startStripeCheckout } from "@/lib/billing";
+import { renderWithClient } from "@/test/render";
 import { Dialog } from "@/components/ui/dialog";
 import { PaywallBody } from "./paywall-dialog";
 
 const store = "https://discord.com/application-directory/1/store";
 
-function makeMe(tier: "free" | "plus" | "pro"): Me {
+function makeMe(tier: "free" | "plus" | "pro", provider: "stripe" | "discord" = "discord"): Me {
   return {
     id: "u1",
     name: "Ana",
@@ -63,7 +74,7 @@ function makeMe(tier: "free" | "plus" | "pro"): Me {
     tierLimits: TIER_LIMITS[tier],
     credits: {
       balance: tier === "free" ? 0 : tier === "plus" ? 1000 : 2200,
-      plan: tier === "free" ? null : { tier, provider: "discord", left: tier === "plus" ? 1000 : 2200, renewsAt: "2026-12-30T00:00:00Z", endsAt: null },
+      plan: tier === "free" ? null : { tier, provider, left: tier === "plus" ? 1000 : 2200, renewsAt: "2026-12-30T00:00:00Z", endsAt: null },
       store,
       products: {
         pack500: `${store}/500`,
@@ -106,13 +117,60 @@ function renderBody(me: Me, trigger: Parameters<typeof PaywallBody>[0]["trigger"
 }
 
 describe("PaywallBody", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ["plus", "stripe", "Upgrade to Pro", "portal"],
+    ["plus", "discord", "Upgrade to Pro", "store"],
+    ["free", "stripe", "Get Pro", "checkout"],
+  ] as const)("opens the correct destination for tier=%s provider=%s button=%s destination=%s", (tier, provider, label, destination) => {
+    const me = makeMe(tier, provider);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    window.history.replaceState(null, "", "/bots/mochi");
+    const client = new QueryClient();
+    client.setQueryData(["me"], me);
+    const view = renderWithClient(<Dialog open><PaywallBody me={me} trigger="menu" /></Dialog>, client);
+    const button = [...view.querySelectorAll("button")].find(button => button.textContent === label);
+    expect(button).toBeDefined();
+    button!.click();
+    if (destination === "portal") expect(openBillingPortal).toHaveBeenCalledExactlyOnceWith({ returnPath: "/bots/mochi" });
+    else expect(openBillingPortal).not.toHaveBeenCalled();
+    if (destination === "store") expect(open).toHaveBeenCalledExactlyOnceWith(`${store}/pro`, "_blank", "noopener,noreferrer");
+    else expect(open).not.toHaveBeenCalled();
+    if (destination === "checkout") expect(startStripeCheckout).toHaveBeenCalledExactlyOnceWith({ product: "pro", trigger: "menu", returnPath: "/bots/mochi" });
+    else expect(startStripeCheckout).not.toHaveBeenCalled();
+  });
+
+  it.each(["stripe", "discord"] as const)("keeps pack checkout available to a %s subscriber", provider => {
+    const me = makeMe("pro", provider);
+    const client = new QueryClient();
+    client.setQueryData(["me"], me);
+    const view = renderWithClient(<Dialog open><PaywallBody me={me} trigger="menu" /></Dialog>, client);
+    view.querySelector<HTMLButtonElement>('[data-pack="pack500"] button')!.click();
+    expect(startStripeCheckout).toHaveBeenCalledExactlyOnceWith({ product: "pack500", trigger: "menu", returnPath: window.location.pathname });
+    expect(openBillingPortal).not.toHaveBeenCalled();
+  });
+
+  it("shows the owner's plan limit to an editor with one close button", () => {
+    const detail = { ...tierLimitCounts("bot", "free", 1, 1)!, editor: true as const };
+    const html = renderBody({ ...makeMe("plus"), creator: "offer" }, "bot_limit", detail);
+    expect(html).toContain("The owner's plan is at its limit");
+    expect(html).toContain("This counts toward the owner's plan, which has no room for another live bot. Ask the owner to make room or upgrade their plan.");
+    expect(html).toContain("Got it");
+    expect(html.match(/<button\b/g)).toHaveLength(1);
+    expect(html).not.toMatch(/data-plan|data-pack|Top-up credits|Compare everything|Want free credits|free-credits|creators|camelBot Plus|Monthly plan/);
+  });
+
   it("shows focused Plus and Pro cards with progressive disclosure on hard paywalls, without a competing Invite box", () => {
     const html = renderBody(makeMe("free"), "out");
     for (const text of [
       "You're out of free AI for today",
       "Plans", "Top-up credits",
-      "camelBot Plus", "$9.99", "1,000 AI credits / month", "High bot capacity",
-      "camelBot Pro", "$19.99", "2,200 AI credits / month", "Scale bot capacity",
+      "camelBot Plus", "$9.99", "1,000 AI credits a month", "High bot capacity",
+      "camelBot Pro", "$19.99", "2,200 AI credits a month", "Scale bot capacity",
       "Compare everything included",
       "Want free credits?", 'href="/free-credits"', "See ways to earn",
     ]) {
@@ -143,6 +201,28 @@ describe("PaywallBody", () => {
     expect(pubHtml).toContain("Current plan");
     expect(pubHtml).toContain("Upgrade to Pro");
     expect(pubHtml).not.toContain("Top-up credits");
+  });
+
+  it("shows a Free owner with 12 live bots how many to pause and recommends the Pro card", () => {
+    const detail = tierLimitCounts("bot", "free", 12, 1)!;
+    const html = renderBody(makeMe("free"), "bot_limit", { ...detail, message: "Older server message." });
+    expect(html).toContain("You have 12 live bots, over your Free plan limit of 1. Existing bots stay online. Pause 12 bots to make room, or upgrade to camelBot Pro and pause 3.");
+    expect(html.match(/>Recommended</g)).toHaveLength(1);
+    const pro = html.match(/<article data-plan="pro"[^>]*>[\s\S]*?<\/article>/)?.[0];
+    expect(pro).toContain(">Recommended<");
+  });
+
+  it("shows no recommendation or enabled plan button for a Pro owner at the limit", () => {
+    const html = renderBody(makeMe("pro"), "bot_limit", tierLimitCounts("bot", "pro", 10, 1)!);
+    expect(html).toContain("Pause a bot to make room.");
+    expect(html).not.toContain("Recommended");
+    const cards = html.match(/<article data-plan="(?:plus|pro)"[^>]*>[\s\S]*?<\/article>/g) ?? [];
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      const buttons = card.match(/<button\b[^>]*>/g) ?? [];
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0]).toContain('disabled=""');
+    }
   });
 
   it("defaults Pro subscribers to Top-up credits on usage/menu triggers and shows all 3 packs", () => {

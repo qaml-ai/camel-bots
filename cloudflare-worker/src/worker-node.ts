@@ -51,7 +51,7 @@ import {
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
-import type { CapObservation } from "../../src/storage/cap-observed.ts";
+import { recordCapObserved, type CapObservation } from "../../src/storage/cap-observed.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
@@ -606,6 +606,7 @@ export interface WorkerEnv {
   MONTHLY_FREE_TIER?: string;
   MONTHLY_FREE_TIER_CUTOFF?: string;
   TIER_GATES?: string;
+  TIER_CAPACITY?: string;
   STRIPE_CHECKOUT?: string;
   STRIPE_PRICES?: string;
   STRIPE_PORTAL_CONFIGURATION?: string;
@@ -1689,13 +1690,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const workerdToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || env.WORKERD_AUTH_TOKEN?.trim();
   const onCapObserved = db
     ? (bot: string, o: CapObservation) => {
-        const work = opsEvent(
-          db,
-          "sqlite_cap_observed",
-          bot,
-          { cap: o.cap, limit: o.limit, value: o.value, day: o.day },
-          WORKER_NODE_NAME,
-        );
+        const work = recordCapObserved(db, bot, { ...o }, WORKER_NODE_NAME);
         if (options.background) options.background(work, "sqlite_cap_observed");
         else void work;
       }
@@ -1864,8 +1859,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let stripeMode: TierRolloutMode = "off";
   let monthlyFreeTier: TierRolloutMode = "off";
   let tierGatesMode: TierRolloutMode = "off";
+  let tierCapacity: TierRolloutMode = "off";
   try { monthlyFreeTier = parseRolloutMode(env.MONTHLY_FREE_TIER, "off"); } catch { console.error("Invalid MONTHLY_FREE_TIER"); }
   try { tierGatesMode = parseRolloutMode(env.TIER_GATES, "off"); } catch { console.error("Invalid TIER_GATES"); }
+  try { tierCapacity = parseRolloutMode(env.TIER_CAPACITY, "off"); } catch { console.error("Invalid TIER_CAPACITY"); }
   if (env.STRIPE_SECRET_KEY) {
     try { stripePrices = parseStripePrices(env.STRIPE_PRICES); } catch { console.error("Invalid STRIPE_PRICES"); }
     try { stripeMode = parseRolloutMode(env.STRIPE_CHECKOUT, "off"); } catch { console.error("Invalid STRIPE_CHECKOUT"); }
@@ -2601,7 +2598,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }, { state: isolateBotLimitsState, ...(internalSecret ? { secret: internalSecret } : {}) })
         : undefined;
       dispatcher = new Dispatcher({
-        tierGates: tierGatesMode,
+        tierCapacity,
         team,
         copies,
         imageAssets,
@@ -2682,7 +2679,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           : Promise.resolve({ ran: false as const, reason: "Previews are not served on this node", retry: true }),
     });
 
-    const release = async (bot: string, version: number, healBase?: number) => {
+    const release = async (bot: string, version: number, healBase?: number, actor?: string) => {
       const stored = await versions.get(bot, version);
       if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
       const profile = await directory.bot(bot);
@@ -2691,8 +2688,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       const prepared = await agents!.prepare(bot, profile.name, stored.manifest);
       if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
       await transaction(db, async (sql) => {
+        await tierGates.assertCanGoLive(bot, sql, actor);
         await versions.release(bot, version, sql, healBase);
-        await schedules!.sync(bot, stored.manifest, sql);
+        await schedules!.sync(bot, stored.manifest, sql, actor);
         if (twitch) await twitch.sync(bot, stored.manifest, sql);
         else await sql.query("delete from twitch_follows where bot = $1", [bot]);
         await webhooks!.sync(bot, stored.manifest, sql);
@@ -3347,6 +3345,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         send: noticeSettings.send, tips, sendTips: noticeSettings.tips,
         referrals: referralsMode === "on",
         monthlyFreeTier,
+        tierCapacity: { mode: tierCapacity, team },
         team,
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),
