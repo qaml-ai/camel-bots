@@ -1,4 +1,4 @@
-import { dailyLimit } from "../src/app/agents.ts";
+import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { classifyFailure, kindKey } from "../src/ops/heal.ts";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { REFERRAL_CREDITS, REFERRAL_COPY } from "../src/shared/referral-copy.ts";
@@ -11,7 +11,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, WALLET_WAIT_MS, type ApiConfig } from "../src/api/api.ts";
 import { builderDayUsed, builderFreeLow, builderFreeUsed, creditsNote, creditsNoteV2, dailyBuilderLimit } from "../src/api/builder.ts";
-import { DAILY_BACK, aiBack, botAiUsed, listenUsed, nextUtcMonthStart, utcDate, voicePreviewsUsed } from "../src/app/ai-back.ts";
+import { DAILY_BACK, aiBack, botAiUsed, listenUsed, nextUtcMonthStart, previewAiUsed, utcDate, voicePreviewsUsed } from "../src/app/ai-back.ts";
+import { CamelRunAi } from "../src/app/ai.ts";
+import { CamelRunError } from "../src/app/camelrun.ts";
+import { BUILDER_BUCKET, EndUserCredits } from "../src/app/credits.ts";
+import { PreviewRuns } from "../src/app/preview-runs.ts";
+import { Turns } from "../src/app/turns.ts";
+import type { Db } from "../src/db.ts";
+import type { AgentEvent, ScheduleEvent } from "../src/types.ts";
 import { aboutMessages } from "../src/shared/paywall.ts";
 import { TIER_LIMITS } from "../src/shared/tiers.ts";
 import { Auth } from "../src/api/auth.ts";
@@ -97,6 +104,91 @@ test("monthly free AI: a bot's AI, listening and voice previews refused say the 
   assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), null), { period: "month", at: Date.UTC(2026, 11, 1) });
   assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), { renewsAt: "2026-12-14T08:00:00.000Z" }), { period: "plan", at: Date.parse("2026-12-14T08:00:00.000Z") });
   assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), { renewsAt: null }), { period: "plan", at: null });
+});
+
+const previewAt = Date.UTC(2026, 10, 30, 22);
+const preview = { owner: "preview-owner", actor: "person", generation: 1, code: "draft" } as const;
+const previewMonthUsed = "Your free AI for this month is used up, so AI in previews is paused. It comes back on December 1, or as soon as you buy credits.";
+const previewPlanUsed = "You've used all your AI credits, so AI in previews is paused. It comes back as soon as you have more.";
+const previewRefusal = { endUser: preview.owner, bucket: BUILDER_BUCKET, reason: "balance", message: "This end user is out of credit" } as const;
+const previewCamelRun = { url: "https://run.example", apiKey: "test", fetch: async () => Response.json({ id: "agent" }) };
+
+function previewDb(tier: "plus" | null, other: (sql: string, values: unknown[]) => object[] = () => []): Db {
+  const query = async (sql: string, values: unknown[] = []) => {
+    if (sql.startsWith("select to_regclass")) return { rows: [{ ok: true }] };
+    if (sql.startsWith("select (select case when p.product")) return { rows: [{ tier }] };
+    return { rows: other(sql.trim(), values) };
+  };
+  return { query, connect: async () => ({ query, release() {} }) } as unknown as Db;
+}
+
+function previewCredits(db: Db) {
+  return new EndUserCredits({ db, camelRun: previewCamelRun, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1, monthlyFreeTier: "team", team: [preview.owner] });
+}
+
+test("AI in previews uses the same daily words and gives the date when monthly credits come back", () => {
+  assert.equal(previewAiUsed(DAILY_BACK, previewAt), "camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 2 hours.");
+  assert.equal(previewAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) }), previewMonthUsed);
+  assert.equal(previewAiUsed({ period: "plan", at: Date.UTC(2026, 11, 14) }), "You've used all your AI credits, so AI in previews is paused. It comes back on December 14, or as soon as you buy credits.");
+  assert.equal(previewAiUsed({ period: "plan", at: null }), previewPlanUsed);
+});
+
+test("ctx.ai refused in a preview uses the preview owner's monthly Free words", async t => {
+  t.mock.method(Date, "now", () => previewAt);
+  t.mock.method(console, "error", () => {});
+  const db = previewDb(null);
+  const credits = previewCredits(db);
+  const refusal = t.mock.method(credits, "refusal", async () => previewRefusal);
+  const ai = new CamelRunAi({ db, ...previewCamelRun, dailyUsd: 1, credits });
+  await assert.rejects(ai.run({ bot: "test-bot", preview }, { prompt: "hello" }), { message: previewMonthUsed, limit: "day" });
+  assert.deepEqual(refusal.mock.calls[0]?.arguments, [preview.owner, BUILDER_BUCKET]);
+});
+
+test("preview agent sends refused locally or by camelRun use the preview owner's plan words", async t => {
+  t.mock.method(console, "error", () => {});
+  const db = previewDb("plus", sql => {
+    if (sql.startsWith("select count(")) return [{ n: 0 }];
+    if (sql.startsWith("insert into preview_runs")) return [{ seq: 1 }];
+    return [];
+  });
+  let allowed = false;
+  const credits = previewCredits(db);
+  t.mock.method(credits, "remaining", async () => ({ allowed, enabled: false, rawUsd: 0 }));
+  const agents = new BotAgents({
+    db, credits, versions: {} as never, node: "test", dailyUsd: 1, runs: new PreviewRuns(db), camelRun: previewCamelRun,
+  });
+  const prompt = t.mock.method(agents.camelRun, "prompt", async () => {
+    throw new CamelRunError(402, previewRefusal.message, "END_USER_CREDIT");
+  });
+  const at = Date.now();
+  const event: ScheduleEvent = { kind: "schedule", bot: "test-bot", name: "ask", at, scheduledAt: at, firedAt: at, guild: null, channel: null, user: null };
+  const send = () => agents.sendPreview({ bot: event.bot, event, preview, manifest: { agents: { helper: { instructions: "Help." } } }, name: null, key: "one", text: "hello", options: {} });
+  await assert.rejects(send(), { message: previewPlanUsed, limit: "day" });
+  assert.equal(prompt.mock.callCount(), 0);
+  allowed = true;
+  await assert.rejects(send(), { message: previewPlanUsed, limit: "day" });
+  assert.equal(prompt.mock.callCount(), 1);
+});
+
+test("a preview turn ending for the owner's AI budget delivers the monthly Free words", async t => {
+  t.mock.method(Date, "now", () => previewAt);
+  const row = { id: "turn", bot: "test-bot", name: "helper", key: "one", agent_id: "agent", state: "running", budget_usd: "0.25", preview: { ...preview, run: 1 }, created_at: new Date(previewAt) };
+  const db = previewDb(null, (sql, values) => {
+    if (sql.startsWith("update bot_agent_turns") && sql.includes("set lease_node")) return [row];
+    if (sql.startsWith("update bot_agent_turns set state = 'ended'")) return [{ ...row, outcome: JSON.parse(values[2] as string) }];
+    return [];
+  });
+  const credits = previewCredits(db);
+  const agents = new BotAgents({ db, versions: {} as never, node: "test", dailyUsd: 1, camelRun: previewCamelRun });
+  t.mock.method(agents.camelRun, "request", async () => ({ id: row.id, state: "completed", outcome: { result: { code: "end_user_credit" } } }));
+  let delivered: AgentEvent["error"];
+  const turns = new Turns({
+    db, agents, node: "test", dailyUsd: 1, directory: {} as never, credits,
+    dispatch: async () => assert.fail("expected preview delivery"), discord: async () => assert.fail("expected no stream"),
+    previewDeliver: async event => { delivered = event.error; return { ran: false, reason: "test" }; },
+  });
+  assert.equal(await turns.runOne(row.id), "done");
+  assert.deepEqual(delivered, { code: "budget", limit: "day", message: previewMonthUsed });
 });
 
 test("with the monthly free tier on, camel-builder is told each plan, its limits, packs and where to buy, all from the tiers", () => {

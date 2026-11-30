@@ -730,7 +730,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const aiStats = new AiCallStats();
   // The MCP OAuth server's steps by hour (src/api/oauth-counts.ts), written when the hour turns (the minute tick below).
   const oauthCounts = new OAuthCounts({ db, node: config.node });
-  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, credits,
+  const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, stats: aiStats, credits,
     nativeTextApiKey: v2Tenant.apiKey, v2Tenant,
     ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
@@ -885,7 +885,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   };
   turns = new Turns({
     db, node: config.node, agents, dailyUsd, credits, dispatch: event => dispatcher.dispatch(event), discord: restOf, directory, dms, dmChat, ...(personas ? { personas } : {}), ...(config.turnsTickMs ? { tickMs: config.turnsTickMs } : {}),
-    runs, previewDailyUsd, ...(previewFiles ? { previewFiles } : {}),
+    runs, ...(previewFiles ? { previewFiles } : {}),
     previewDeliver: (event, preview, costUsd) => previewDeliver ? previewDeliver(event, preview, costUsd) : Promise.resolve({ ran: false, reason: "Previews are not served on this node", retry: true }),
   });
   // Events from outside (gateway messages, interactions, repeating schedules): written before their bots run, retried

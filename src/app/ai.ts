@@ -6,8 +6,10 @@ import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, creditError, noteCreditRefusal, type Credit, type EndUserCredits } from "./credits.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { DAILY_BACK, aiBack, botAiUsed } from "./ai-back.ts";
+import { DAILY_BACK, aiBack, botAiUsed, previewAiUsed, type AiBack } from "./ai-back.ts";
 import { BUILDER_V2_RUNTIME, sniffImageMime, v2RuntimeUrl, type BuilderV2Tenant } from "./builder-v2.ts";
+
+export { resetsIn } from "./ai-back.ts";
 
 export type AiRequest = Parameters<BotHost["ai"]>[0];
 export type AiCallOptions = NonNullable<Parameters<BotHost["ai"]>[1]>;
@@ -40,30 +42,12 @@ interface Wallet {
   admit(bucketOverride?: string): Promise<void>;
   /** Total cost, with the part paid by the separate decide allowance marked when requested. */
   record(usd: number, decide?: boolean, call?: string): Promise<void>;
-  used: string;
+  used(back: AiBack): string;
   /** A bot camelRun refused for credit today, its owner's credit unchanged since (bot_credit_out): its calls are refused here. */
   out?: boolean;
   /** When the call began: a refusal marks the bot out only if its owner's credit hasn't changed since (noteCreditRefusal). */
   since?: number;
 }
-
-/**
- * When a day's budget starts again, from now, as people say it: "in 5 hours" (days are UTC days, but a time zone's
- * midnight isn't the person's, so it's said in hours from now).
- */
-export function resetsIn(now = Date.now()): string {
-  const midnight = new Date(now);
-  midnight.setUTCHours(24, 0, 0, 0);
-  const hours = Math.ceil((midnight.getTime() - now) / 3_600_000);
-  return hours <= 1 ? "in about an hour" : `in ${hours} hours`;
-}
-
-/** A live bot's AI refused for its owner's credit, with daily free AI (src/app/ai-back.ts); CamelRunAi.usedWords says the monthly words. */
-const BOT_AI_USED = botAiUsed(DAILY_BACK);
-
-/** camel-builder's own daily limit, used up by AI in previews: what it is, apart from the bots' AI budget, and when it starts again. */
-export const previewBudgetUsed = (_usd: number, now = Date.now()) =>
-  `camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets ${resetsIn(now)}.`;
 
 /** What a heal replay's ctx.ai says once the attempt's own cap is spent (src/ops/healer.ts). */
 export const HEAL_BUDGET_USED = "The self-healing attempt's AI budget is used";
@@ -140,8 +124,6 @@ export interface AiOptions {
   db: pg.Pool;
   /** Each bot's camelRun spend per UTC day, but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
-  /** Each person's camel-builder budget per UTC day, as previews' AI tells them it is used (BUILDER_LIMITS by default). */
-  previewDailyUsd?: number;
   /** The model every run uses (BOT_MODEL), whatever the bot asks for; camelRun's default without it. */
   model?: string;
   /**
@@ -347,7 +329,7 @@ export class CamelRunAi implements Ai {
     };
     if (heal) {
       if (!(heal.left() > 0)) throw new HostError(HEAL_BUDGET_USED);
-      return { bot, credit: {}, admit: async () => {}, record: async usd => { if (usd > 0) spent?.(usd); }, used: HEAL_BUDGET_USED };
+      return { bot, credit: {}, admit: async () => {}, record: async usd => { if (usd > 0) spent?.(usd); }, used: () => HEAL_BUDGET_USED };
     }
     if (preview) {
       // A preview with nobody to pay for it (no owner).
@@ -365,10 +347,10 @@ export class CamelRunAi implements Ai {
             on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [preview.owner, usd]);
           await debitCredit(credit, usd, decide, call);
         },
-        used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
+        used: previewAiUsed,
       };
     }
-    const [{ credit, out, since }, daily] = await Promise.all([botCreditNow(db, bot), botDailyUsd(db, bot, dailyUsd)]);
+    const { credit, out, since } = await botCreditNow(db, bot);
     return {
       bot,
       credit,
@@ -384,7 +366,7 @@ export class CamelRunAi implements Ai {
             decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
         await debitCredit(credit, usd, decide, call);
       },
-      used: BOT_AI_USED,
+      used: botAiUsed,
     };
   }
 
@@ -395,14 +377,11 @@ export class CamelRunAi implements Ai {
     throw new HostError(await this.usedWords(wallet), "day");
   }
 
-  /**
-   * What a refused call says (wallet.used). A live bot's, under the monthly free tier, says when its owner's AI comes
-   * back (src/app/ai-back.ts: the 1st, or more credits on a paid plan), read only now that it is refused.
-   */
+  /** Read when the payer's AI comes back only once a call is refused. */
   private async usedWords(wallet: Wallet): Promise<string> {
     const subject = "subject" in wallet.credit ? wallet.credit.subject : undefined;
-    if (wallet.used !== BOT_AI_USED || !subject || this.options.credits?.isMonthlyCovered?.(subject) !== true) return wallet.used;
-    return botAiUsed(await aiBack(this.options.db, subject, true));
+    const monthly = subject && this.options.credits?.isMonthlyCovered?.(subject) === true;
+    return wallet.used(monthly ? await aiBack(this.options.db, subject, true) : DAILY_BACK);
   }
 
   /** camelRun refused a bot's call for credit: the bot may be out for the day (noteCreditRefusal). */

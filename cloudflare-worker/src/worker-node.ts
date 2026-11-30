@@ -2379,7 +2379,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       url: camelRunUrl,
       apiKey: camelRunApiKey || "unconfigured",
       dailyUsd,
-      previewDailyUsd,
       stats: aiStats,
       credits,
       nativeTextApiKey: v2Tenant.apiKey,
@@ -2671,7 +2670,6 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       dmChat,
       ...(personas ? { personas } : {}),
       runs,
-      previewDailyUsd,
       ...(previewFiles ? { previewFiles } : {}),
       previewDeliver: (event, preview, costUsd) =>
         previewDeliver

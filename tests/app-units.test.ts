@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { AI_TOO_SLOW, CamelRunAi, IMAGE_TOO_SLOW, jsonInText, maskModel, previewBudgetUsed, previewSpent, resetsIn } from "../src/app/ai.ts";
+import { AI_TOO_SLOW, CamelRunAi, IMAGE_TOO_SLOW, jsonInText, maskModel, previewSpent, resetsIn } from "../src/app/ai.ts";
 import { dailyBuilderLimit } from "../src/api/builder.ts";
 import { commitReason } from "../src/app/dispatcher.ts";
 import { modelWarnings } from "../src/api/bots.ts";
@@ -496,7 +496,7 @@ test("ai: stateless runs (/v2/runs/text), JSON mode, local end-user credits and 
 
     // A preview's cost goes to builder_preview_spend, never bot_ai_spend.
     await db.query("insert into users (id, name) values ('ana', 'Ana')");
-    const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, previewDailyUsd: 10 });
+    const previews = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1 });
     const heard: number[] = [];
     const preview = { bot: "c", preview: { owner: "ana" }, spent: (usd: number) => heard.push(usd) };
     const botSpend = async () => Number((await db.query("select usd from bot_ai_spend where bot = 'c'")).rows[0].usd);
@@ -976,5 +976,4 @@ test("camel-builder's daily limit says what it is and when it starts again, in h
   assert.equal(resetsIn(at(23, 30)), "in about an hour");
   assert.equal(resetsIn(at(0)), "in 24 hours");
   assert.equal(dailyBuilderLimit(2, at(19)), "camel-builder's own daily limit (separate from your bots' AI budget) is used up. It resets in 5 hours.");
-  assert.equal(previewBudgetUsed(2, at(22)), "camel-builder's own daily limit (separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 2 hours.");
 });
