@@ -435,6 +435,7 @@ export class AppGatewayPoolController {
 
   #poolIndex: number;
   #poolCount: number;
+  readonly #explicitPoolCount: boolean;
   #loaded = false;
   #loadPromise: Promise<void> | null = null;
   #configPersisted = false;
@@ -483,6 +484,7 @@ export class AppGatewayPoolController {
 
     this.#poolIndex = options.poolIndex ?? 0;
     this.#poolCount = options.poolCount ?? DEFAULT_POOL_COUNT;
+    this.#explicitPoolCount = options.poolCount !== undefined;
     this.#reconcileIntervalMs = options.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
     this.#handshakeTimeoutMs = options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
     this.#reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
@@ -548,8 +550,10 @@ export class AppGatewayPoolController {
         if (saved) {
           this.#configPersisted = true;
           if (this.#poolIndex === 0 && saved.poolIndex !== 0) this.#poolIndex = saved.poolIndex;
-          if (this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
+          if (!this.#explicitPoolCount && this.#poolCount === DEFAULT_POOL_COUNT && saved.poolCount !== DEFAULT_POOL_COUNT) {
             this.#poolCount = saved.poolCount;
+          } else if (this.#explicitPoolCount && saved.poolCount !== this.#poolCount) {
+            await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
           }
         }
         this.#loaded = true;
@@ -619,6 +623,11 @@ export class AppGatewayPoolController {
         await this.#storage.put(POOL_CONFIG_KEY, { poolIndex: this.#poolIndex, poolCount: this.#poolCount });
         this.#configPersisted = true;
       }
+    }
+
+    if (this.#poolIndex >= this.#poolCount) {
+      await this.stop();
+      return emptyResult(true);
     }
 
     const owned = new Map<string, PoolAppSpec>();
@@ -787,6 +796,10 @@ export class AppGatewayPoolController {
    */
   async onAlarm(): Promise<void> {
     await this.load();
+    if (this.#poolIndex >= this.#poolCount) {
+      await this.stop();
+      return;
+    }
     if (this.#stopped) {
       this.#alarmScheduledAt = null;
       return;

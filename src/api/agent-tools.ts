@@ -111,6 +111,50 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       [agentId],
     )).rowCount ?? 0) > 0;
     if (!hasRunning) {
+      // A late tool call from a completed text turn (e.g. a DM turn) must never fall back to a live voice call on the
+      // same agent: if both a live voice call and any prior text turn exist for this agent, resolve requestId via v2.
+      if (config.v2Tenant) {
+        const hasAnyTurn = ((await db.query(
+          `select 1 from bot_agent_turns where agent_id = $1 limit 1`,
+          [agentId],
+        )).rowCount ?? 0) > 0;
+        if (hasAnyTurn) {
+          const hasLiveVoice = ((await db.query(
+            `select 1 from voice_calls where agent_id = $1 and state = 'live' limit 1`,
+            [agentId],
+          )).rowCount ?? 0) > 0;
+          if (hasLiveVoice) {
+            const fetcher = config.fetch ?? fetch;
+            try {
+              const res = await fetcher(
+                `${v2RuntimeUrl(config.v2Tenant)}/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}`,
+                {
+                  method: "GET",
+                  headers: { authorization: `Bearer ${config.v2Tenant.apiKey}` },
+                  signal: AbortSignal.timeout(5_000),
+                },
+              );
+              if (res.ok) {
+                const run = await res.json() as { idempotencyKey?: unknown };
+                if (typeof run?.idempotencyKey === "string" && run.idempotencyKey) {
+                  const matchedAny = ((await db.query(
+                    `select 1 from bot_agent_turns where agent_id = $1 and id = $2 limit 1`,
+                    [agentId, run.idempotencyKey],
+                  )).rowCount ?? 0) > 0;
+                  if (matchedAny) {
+                    rememberRunTurn(cacheKey, run.idempotencyKey);
+                    return { turn: undefined, allowVoiceFallback: false };
+                  }
+                }
+              } else if (res.status !== 404) {
+                return { turn: undefined, allowVoiceFallback: false };
+              }
+            } catch {
+              return { turn: undefined, allowVoiceFallback: false };
+            }
+          }
+        }
+      }
       // No running bot_agent_turns row exists for this agent; live voice_calls may authorize this requestId.
       return { turn: undefined, allowVoiceFallback: true };
     }
@@ -165,7 +209,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     let run: PreviewRun;
     try {
       run = await config.previewTool({
-        bot, preview: { owner: rows[0].owner, generation, code, actor: turn?.preview?.actor ?? "person" }, name, args: args ?? {},
+        bot, preview: { owner: turn?.preview?.owner ?? rows[0].owner, generation, code, actor: turn?.preview?.actor ?? "person" }, name, args: args ?? {},
         call: { id: context.idempotencyKey, agent: { name: agent, key }, turn: turn?.id ?? null },
       });
     } catch (error) {

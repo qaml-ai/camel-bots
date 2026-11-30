@@ -537,4 +537,72 @@ describe("Stripe checkout in Postgres", () => {
     const { rows: afterReconcileForeign } = await db.query("select key from credit_events where key = any($1::text[])", [foreignKeys]);
     assert.equal(afterReconcileForeign.length, 0, "reconcileRecent must skip foreign account events");
   });
+
+  it("scopes historical full refund strictly to invoice A without expiring later invoice B or deleting the subscription", async () => {
+    const who = "hist-refund-user", sub = "sub_hist_refund", now = Math.floor(Date.now() / 1000);
+    await db.query("insert into users(id,name) values ($1,$1) on conflict do nothing", [who]);
+    const invA: StripeObject = {
+      id: "in_hist_A", billing_reason: "subscription_create", subscription: sub, customer: "cus_hist",
+      amount_paid: 999, payment_intent: "pi_hist_A",
+      parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
+      lines: { data: [{ pricing: { price_details: { price: prices.price.plan } }, amount: 999, period: { start: now - 40_000, end: now + 5_000 } }] },
+    };
+    const invB: StripeObject = {
+      id: "in_hist_B", billing_reason: "subscription_cycle", subscription: sub, customer: "cus_hist",
+      amount_paid: 999, payment_intent: "pi_hist_B",
+      parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
+      lines: { data: [{ pricing: { price_details: { price: prices.price.plan } }, amount: 999, period: { start: now + 5_000, end: now + 45_000 } }] },
+    };
+    await stripe.processEvent(event("invoice.paid", invA));
+    await credits.spend(who, { amount: microOfCredits(200), key: "hist-spend-a", reference: "Spend month 1" });
+    await stripe.processEvent(event("invoice.paid", invB));
+    // Month 1 unused 800 expired when Month 2 granted 1000.
+    assert.equal(await balance(who), microOfCredits(1000));
+
+    // Full refund of historical invoice A: should only claw back the 200 spent from A (as debt), NOT expire B's 1000 or delete the subscription.
+    await stripe.processEvent(event("charge.refunded", {
+      id: "ch_hist_A", invoice: invA.id, payment_intent: "pi_hist_A", amount: 999, amount_refunded: 999, refunded: true,
+    }));
+    // Remaining balance = B's 1000 - A's 200 debt = 800 (B's lot was NOT expired!).
+    assert.equal(await balance(who), microOfCredits(800));
+    assert.equal((await stripe.activeSubscription(who))?.entitlement, "stripe:" + sub);
+    const { rows: [subRow] } = await db.query("select status, stripe_deleted from credit_subscriptions where subscription=$1", [sub]);
+    assert.equal(subRow.status, 0);
+    assert.equal(subRow.stripe_deleted, false);
+    const { rows: [purchaseRow] } = await db.query("select deleted, ended_at from credit_purchases where entitlement=$1", ["stripe:" + sub]);
+    assert.equal(purchaseRow.deleted, false);
+    assert.equal(purchaseRow.ended_at, null);
+  });
+
+  it("does not expire newer invoice B or grant stale invoice A when retrying an incomplete grant for invoice A", async t => {
+    const who = "incomplete-retry-user", sub = "sub_incomplete_retry", now = Math.floor(Date.now() / 1000);
+    await db.query("insert into users(id,name) values ($1,$1) on conflict do nothing", [who]);
+    const invA: StripeObject = {
+      id: "in_inc_A", billing_reason: "subscription_create", subscription: sub, customer: "cus_inc",
+      amount_paid: 999,
+      parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
+      lines: { data: [{ pricing: { price_details: { price: prices.price.plan } }, amount: 999, period: { start: now - 10_000, end: now + 5_000 } }] },
+    };
+    const invB: StripeObject = {
+      id: "in_inc_B", billing_reason: "subscription_cycle", subscription: sub, customer: "cus_inc",
+      amount_paid: 1999,
+      parent: { subscription_details: { subscription: sub, metadata: { owner: who } } },
+      lines: { data: [{ pricing: { price_details: { price: prices.price.pro! } }, amount: 1999, period: { start: now + 5_000, end: now + 45_000 } }] },
+    };
+    // Simulate invoice A recording stripe_invoices + credit_plan_months (granted_at = null) and failing during credits.grant.
+    const grantMock = t.mock.method(credits, "grant");
+    grantMock.mock.mockImplementationOnce(async () => { throw new Error("transient grant failure"); });
+    await assert.rejects(stripe.processEvent(event("invoice.paid", invA)), /transient grant failure/);
+    assert.equal(await balance(who), 0);
+
+    // Later invoice B succeeds and grants 2200 Pro credits.
+    await stripe.processEvent(event("invoice.paid", invB));
+    assert.equal(await balance(who), microOfCredits(2200));
+
+    // Retrying older incomplete invoice A must NOT expire B's 2200 credits or grant A's 1000 credits.
+    await stripe.processEvent(event("invoice.paid", invA));
+    assert.equal(await balance(who), microOfCredits(2200));
+    const { rows: [monthA] } = await db.query("select granted_at from credit_plan_months where lot_key like $1 order by period_start asc limit 1", [`stripe-plan:${sub}:%`]);
+    assert.equal(monthA.granted_at, null);
+  });
 });

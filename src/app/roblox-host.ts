@@ -25,6 +25,8 @@ import type { RobloxLink, RobloxLinks } from "./roblox-links.ts";
 export const DEFAULT_KEY_SECRET = "ROBLOX_API_KEY";
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const DEFAULT_ERLC_SECRET = "ERLC_SERVER_KEY";
+export const ROBLOX_OPEN_CLOUD_HOST = "apis.roblox.com";
+export const ERLC_API_HOST = "api.erlc.gg";
 export const ERLC_COMMANDS_NEEDED = "ctx.roblox.erlc().command needs `erlcCommands: true` in the bot's manifest (publish it again after adding it)";
 /** ER:LC commands that remove people or let them back: the breaker counts them. */
 const ERLC_BANS = /^:(ban|pban|tban|kick|unban)\b/i;
@@ -41,8 +43,8 @@ export interface RobloxHostOptions {
   erlc?: Erlc;
   /** Whether a Discord user is the event's person or shares one of the bot's servers (DiscordBotHost.sharesServer). */
   sharesServer(user: Snowflake): Promise<boolean>;
-  /** A secret's value, or undefined when the bot has none by that name; absent where bots have no secrets. */
-  secret?: (name: string) => Promise<string | undefined>;
+  /** A secret's value for target `host`, or undefined when the bot has none by that name; absent where bots have no secrets. */
+  secret?: (name: string, host: string) => Promise<string | undefined>;
   /** DiscordBotHost.actOutside: the ledger, its rate and the breaker. */
   act(call: string, action: string, guild: Snowflake | null, target: string, reason: string | undefined, said: string, act: () => Promise<unknown>): Promise<void>;
   /** A preview: the sample link, and rank changes logged, not made. */
@@ -63,7 +65,7 @@ export function robloxHost(options: RobloxHostOptions): RobloxHost {
     const name = secret ?? options.manifest.erlc?.secret ?? DEFAULT_ERLC_SECRET;
     if (typeof name !== "string" || !SECRET_NAME.test(name)) throw new HostError("ctx.roblox.erlc takes the name of one of the bot's secrets, like ERLC_SERVER_KEY");
     if (!options.secret) throw new HostError("ctx.roblox.erlc needs the bot's secrets (its server key), which this server doesn't have yet");
-    const key = await options.secret(name);
+    const key = await options.secret(name, ERLC_API_HOST);
     if (!key) throw new HostError(`ctx.roblox.erlc needs the private server's key in the bot's secret ${name}: its owner copies it from the server's settings in ER:LC (ER:LC API, API Key) and adds it on the bot's page`);
     return { erlc: options.erlc, name, key };
   };
@@ -87,7 +89,7 @@ export function robloxHost(options: RobloxHostOptions): RobloxHost {
       if (typeof secret !== "string" || !SECRET_NAME.test(secret)) throw new HostError("secret is the name of one of the bot's secrets, like ROBLOX_API_KEY");
       const reason = reasonOf(given);
       if (!options.secret) throw new HostError("ctx.roblox.setRank needs the bot's secrets (its Open Cloud key), which this server doesn't have yet");
-      const key = await options.secret(secret);
+      const key = await options.secret(secret, ROBLOX_OPEN_CLOUD_HOST);
       if (!key) {
         throw new HostError(`ctx.roblox.setRank needs the group's Open Cloud API key in the bot's secret ${secret}: its owner makes one at create.roblox.com (Open Cloud, API keys: the group, with group:write) and adds it on the bot's page`);
       }

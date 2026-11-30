@@ -33,6 +33,14 @@ test("agent-tools: live voice tool call with signed requestId succeeds via voice
         const anyRunning = turns.some(t => t.state === "running");
         return { rows: anyRunning ? [{ "?column?": 1 }] : [], rowCount: anyRunning ? 1 : 0 };
       }
+      if (sql.includes("select 1 from bot_agent_turns") && sql.includes("id = $2")) {
+        const [, id] = params as [string, string];
+        const found = turns.some(t => t.id === id);
+        return { rows: found ? [{ "?column?": 1 }] : [], rowCount: found ? 1 : 0 };
+      }
+      if (sql.includes("select 1 from bot_agent_turns where agent_id = $1 limit 1")) {
+        return { rows: turns.length > 0 ? [{ "?column?": 1 }] : [], rowCount: turns.length > 0 ? 1 : 0 };
+      }
       if (sql.includes("from bot_agent_turns") && sql.includes("id = $2") && sql.includes("state = 'running'")) {
         const [, id] = params as [string, string];
         const found = turns.find(t => t.id === id && t.state === "running");
@@ -56,6 +64,7 @@ test("agent-tools: live voice tool call with signed requestId succeeds via voice
       v2LookupCalls++;
       if (url.endsWith("/run_v2_500")) return new Response("upstream error", { status: 502 });
       if (url.endsWith("/run_v2_matched")) return Response.json({ id: "run_v2_matched", idempotencyKey: "turn_text" });
+      if (url.endsWith("/run_v2_completed_dm")) return Response.json({ id: "run_v2_completed_dm", idempotencyKey: "turn_dm_done" });
       return new Response(null, { status: 404 });
     }
     return fetch(input, init);
@@ -124,4 +133,90 @@ test("agent-tools: live voice tool call with signed requestId succeeds via voice
   const nonVoiceNoRunning = await invoke("run_v2_unknown");
   assert.equal(nonVoiceNoRunning.result.isError, true, "non-voice unresolvable requestId with 0 running turns must fail closed");
   assert.equal(events.length, 2);
+
+  // 5) Late tool call from a completed DM turn MUST NOT fall back to a live voice_calls guild on the same agent.
+  liveVoiceGuild = GUILD;
+  turns = [{ id: "turn_dm_done", state: "delivered", guild: null, channel: "200000000000000002", user_id: "300000000000000001", user_name: "Ana" }];
+  const lookupsBeforeLateDm = v2LookupCalls;
+  const lateDm = await invoke("run_v2_completed_dm");
+  assert.equal(lateDm.result.isError, true, "late completed DM turn must fail closed instead of inheriting voice guild");
+  assert.equal(events.length, 2);
+  assert.equal(v2LookupCalls, lookupsBeforeLateDm + 1);
+
+  // Subsequent retry of the same late DM runId hits the cache without calling v2 again and still fails closed.
+  const lateDmRetry = await invoke("run_v2_completed_dm");
+  assert.equal(lateDmRetry.result.isError, true);
+  assert.equal(v2LookupCalls, lookupsBeforeLateDm + 1);
+  assert.equal(events.length, 2);
+
+  // Indeterminate v2 lookup error (502) while a completed turn and live voice call both exist must fail closed.
+  const lateDm500 = await invoke("run_v2_500");
+  assert.equal(lateDm500.result.isError, true);
+  assert.equal(events.length, 2);
+
+  // A genuine live voice call requestId (v2 returns 404 / not a text turn) still succeeds via voice_calls even when completed turns exist.
+  const voiceWithHistory = await invoke("vc_live_req_2");
+  assert.equal(voiceWithHistory.result.isError, undefined, "live voice call must still succeed when unrelated completed turns exist");
+  assert.equal(events.length, 3);
+  assert.equal(events[2]!.guild, GUILD);
+  assert.equal(events[2]!.call.turn, null);
+});
+
+test("agent-tools: previewCall forwards collaborator's turn.preview.owner rather than app_bots.owner", async () => {
+  const runtime = await fakeAgentRuntime();
+  after(() => runtime.close());
+
+  const OWNER = "owner-user-1";
+  const COLLAB = "collab-user-2";
+  const receivedPreviews: Array<{ owner: string; generation: number; code: string; actor: string }> = [];
+
+  const db = {
+    async query(sql: string) {
+      if (sql.includes("select owner from app_bots")) {
+        return { rows: [{ owner: OWNER }], rowCount: 1 };
+      }
+      if (sql.includes("select tools from preview_agents")) {
+        return { rows: [{ tools: [{ name: "lookup", input: {} }] }], rowCount: 1 };
+      }
+      if (sql.includes("select state as _turn_state") && sql.includes("from bot_agent_turns")) {
+        return {
+          rows: [{
+            _turn_state: "running",
+            id: "prev-turn-1",
+            preview: { owner: COLLAB, generation: 3, code: "draft", run: 7, actor: "person" },
+          }],
+          rowCount: 1,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  };
+
+  const handler = agentToolsHandler({
+    db: db as any,
+    versions: { releasedManifest: async () => null } as unknown as Versions,
+    v2Tenant: { tenantId: "test", apiKey: "v2-key", url: `${runtime.url}/v2` },
+    publicUrl: PUBLIC_URL,
+    dispatch: async () => { throw new Error("not used for preview"); },
+    previewTool: async input => {
+      receivedPreviews.push(input.preview);
+      return { seq: 8, bot: BOT, owner: input.preview.owner, actor: input.preview.actor, code: input.preview.code, kind: "run", request: { kind: "tool" }, actions: [], outcome: { ok: true, result: { ok: true }, wallMs: 1, logs: [] }, createdAt: new Date().toISOString() } as any;
+    },
+  });
+
+  const token = await runtime.rt.token(
+    { subject: OWNER, agent: "prev-agt-1", context: { bot: BOT, agent: "helper", key: "k1", preview: 3, code: "draft" }, tenant: "test" },
+    toolsAudience("test", BOT, PUBLIC_URL),
+    { claims: { req: "prev-turn-1" } },
+  );
+  const response = await handler(new Request(`${PUBLIC_URL}/agents/mcp/${BOT}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: {} } }),
+  }), BOT);
+  assert.equal(response.status, 200);
+  const body = (await response.json()) as { result: { isError?: boolean } };
+  assert.equal(body.result.isError, undefined);
+  assert.equal(receivedPreviews.length, 1);
+  assert.equal(receivedPreviews[0]!.owner, COLLAB, "collaborator preview tool must bill/run as collaborator, not bot owner");
 });

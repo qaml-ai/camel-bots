@@ -648,7 +648,7 @@ export class DiscordApps {
     const sealed = await this.#options.vault.seal(found.applicationId, clean);
     // At the limit: one of the owner's apps may have been deleted on Discord since it was last checked.
     if (!expect && (await this.counted(owner, found.applicationId)) >= MAX_APPS_PER_OWNER) await this.checkOwner(owner);
-    const created = await transaction(this.#options.db, async (sql) => {
+    const connectState = await transaction(this.#options.db, async (sql) => {
       // One connect per owner at a time, so two can't both pass the limit.
       await lockAppOwner(sql, owner);
       const { rows } = await sql.query<{ n: number }>("select count(*)::int as n from discord_apps where owner = $1 and application_id <> $2 and status <> 'deleted'", [owner, found.applicationId]);
@@ -659,16 +659,17 @@ export class DiscordApps {
         throw new AppError("limit", 409, `You can connect at most ${MAX_APPS_PER_OWNER} Discord applications. Remove one you don't use first (an app deleted on Discord doesn't count).`);
       }
       if (existing && existing.owner !== owner) throw new AppError("taken", 409, "Another camel account has connected this application.");
-      await sql.query(
+      const { rows: [inserted] } = await sql.query<{ token_generation: number }>(
         `insert into discord_apps (application_id, owner, bot_user_id, name, avatar, banner, description, public_key, flags, token, status, token_at)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ready', now())
          on conflict (application_id) do update set bot_user_id = excluded.bot_user_id, name = excluded.name, avatar = excluded.avatar,
            banner = excluded.banner, description = excluded.description, public_key = excluded.public_key, flags = excluded.flags,
            token = excluded.token, token_generation = discord_apps.token_generation + 1, token_at = now(), token_refused_at = null, status = 'ready', status_detail = null,
-           gateway_state = null, gateway_detail = null, gateway_since = now(), commands_problem_kind = null, commands_problem = null, gone_checked_at = null, updated_at = now()`,
+           gateway_state = null, gateway_detail = null, gateway_since = now(), commands_problem_kind = null, commands_problem = null, gone_checked_at = null, updated_at = now()
+         returning token_generation`,
         [found.applicationId, owner, found.botUserId, found.name, found.avatar, found.banner, found.description, found.publicKey, found.flags, sealed],
       );
-      return !existing;
+      return !existing ? { created: true as const, generation: inserted!.token_generation, token: sealed } : { created: false as const };
     });
     // Discord PINGs the endpoint before it takes it: the row (its public key) must exist by now.
     const endpoint = this.interactionsUrl(found.applicationId);
@@ -676,7 +677,14 @@ export class DiscordApps {
       try {
         await this.#rest(clean).patch("/applications/@me", { body: { interactions_endpoint_url: endpoint } });
       } catch (error) {
-        if (created) await this.#options.db.query("delete from discord_apps where application_id = $1", [found.applicationId]);
+        if (connectState.created) {
+          await this.#options.db.query(
+            `delete from discord_apps
+             where application_id = $1 and owner = $2 and token_generation = $3 and token = $4
+               and not exists (select 1 from discord_bots where app = $1)`,
+            [found.applicationId, owner, connectState.generation, connectState.token],
+          );
+        }
         throw new AppError("endpoint", 502, discordFailure(`Discord didn't take camel's interactions endpoint (${endpoint})`, error, found.applicationId));
       }
     }
@@ -902,8 +910,12 @@ export class DiscordApps {
       await checkClientSecret(applicationId, clean, this.#options.apiBase, owner);
       sealed = await this.#options.vault.seal(secretContext(applicationId), clean);
     }
-    await this.#options.db.query("update discord_apps set client_secret = $2, updated_at = now() where application_id = $1", [applicationId, sealed]);
-    return (await this.get(owner, applicationId))!;
+    const { rowCount } = await this.#options.db.query(
+      "update discord_apps set client_secret = $2, updated_at = now() where application_id = $1 and owner = $3",
+      [applicationId, sealed, owner],
+    );
+    if (!rowCount) throw new AppError("not_found", 404, "No such Discord application");
+    return this.owned(owner, applicationId);
   }
 
   /**

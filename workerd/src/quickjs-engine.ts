@@ -381,7 +381,38 @@ const GUEST_SETUP_JS = `(function __setup__(
     }
     const len = origNumber(source.length);
     if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-    const pinnedIter = typeof iter === "function" ? function () { return fnCall(iter, source); } : iter;
+    const pinnedIter = typeof iter === "function" ? function () {
+      const inner = fnCall(iter, source);
+      if (inner == null || (typeof inner !== "object" && typeof inner !== "function")) return inner;
+      const innerNext = inner.next;
+      if (typeof innerNext !== "function") return inner;
+      const innerReturn = inner.return;
+      const innerThrow = inner.throw;
+      let seen = 0;
+      let nextCheck = mathMax(1, mathTrunc((MEM_CHECK_THRESHOLD + bpe - 1) / bpe));
+      const wrapped = {
+        __proto__: null,
+        next() {
+          const step = fnCall(innerNext, inner);
+          if (step == null || typeof step !== "object") return step;
+          const done = !!step.done;
+          if (done) return { __proto__: null, done: true, value: undefined };
+          seen++;
+          if (seen >= nextCheck) {
+            hostCheckMem(seen * bpe);
+            nextCheck = seen + 4096;
+          }
+          return { __proto__: null, done: false, value: step.value };
+        },
+      };
+      if (typeof innerReturn === "function") {
+        wrapped.return = function () { return fnApply(innerReturn, inner, arguments); };
+      }
+      if (typeof innerThrow === "function") {
+        wrapped.throw = function () { return fnApply(innerThrow, inner, arguments); };
+      }
+      return wrapped;
+    } : iter;
     return objectCreate(source, {
       __proto__: null,
       [symIterator]: { __proto__: null, value: pinnedIter, enumerable: false },
@@ -503,8 +534,9 @@ const GUEST_SETUP_JS = `(function __setup__(
         if (targetLen <= s.length) return s;
         const pad = fillString === undefined ? " " : origString(fillString);
         if (pad.length === 0) return s;
-        if (targetLen >= MEM_CHECK_THRESHOLD) {
-          hostCheckMem(targetLen * 2);
+        const bytes = targetLen * 2;
+        if (bytes >= MEM_CHECK_THRESHOLD) {
+          hostCheckMem(bytes);
         }
         return fnCall(origPad, s, targetLen, pad);
       },
