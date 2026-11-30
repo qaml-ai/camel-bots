@@ -684,6 +684,7 @@ export type DecisionResult =
 /** An image camelRun made. */
 export interface GeneratedImage { data: Uint8Array; contentType: string; width: number; height: number }
 export type SvgPicture = { bytes: Uint8Array; contentType: "image/png" | "image/jpeg" };
+export type SvgPictureSize = { bytes: number; width: number; height: number };
 
 /** An image a model sees (`ctx.ai`'s, or an agent send's), as the bridge checked it: an attachment's URL and what it says of itself, or an event's file's bytes. */
 export type AiImage = { url: string; name?: string; contentType?: string; size?: number } | { data: Uint8Array; name?: string; contentType?: string };
@@ -890,6 +891,10 @@ export interface BotHost {
     assetNames?(): Promise<string[]>;
     /** renderSvg's `pic_` ids: a page picture of the event's server (a test run's: the test server's), or null. */
     picture?(id: string): Promise<SvgPicture | null>;
+    /** Stored bytes and dimensions by asset:NAME or pic_ id. Missing pictures are omitted. */
+    sizes?(refs: string[]): Promise<Map<string, SvgPictureSize>>;
+    /** Take one of the bot's ctx.fetch requests this minute for a new avatar or icon download. False past the limit. */
+    takeFetch?(): boolean;
   };
   /**
    * Typed answers with probabilities from camelRun's decision model, billed to the owner's shared bots pool as `ai` is.

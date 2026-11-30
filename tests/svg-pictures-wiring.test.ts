@@ -53,15 +53,21 @@ test("the live and preview dispatchers draw the bot's saved image and the event 
   options.imageAssets = {
     async read(bot, name) { assetReads.push([bot, name]); return { bytes: png, contentType: "image/png", width: 1, height: 1 }; },
     async names() { return ["card"]; },
+    async sizes() { return new Map([["card", { bytes: png.length, width: 1, height: 1 }]]); },
   };
-  options.discord.pictures = { async read(scope, id) {
-    pictureReads.push([scope, id]);
-    return { bytes: jpeg, row: { format: "jpg" } as PictureRow };
-  } };
+  options.discord.pictures = {
+    async read(scope, id) { pictureReads.push([scope, id]); return { bytes: jpeg, row: { format: "jpg" } as PictureRow }; },
+    async sizes() { return new Map([[picture, { bytes: jpeg.length, width: 1, height: 1 }]]); },
+  };
+  const icon = `https://cdn.discordapp.com/icons/${guild}/abcdef0123456789abcdef0123456789.png?size=256`;
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(url) === icon ? Promise.resolve(new Response(new Uint8Array(png))) : original(url, init));
   const { script, manifest } = await bundleBot({ "bot.ts": `
     export const manifest = {};
     export default { async message(event, ctx) {
       const card = await ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1">' +
+        '<image href="${icon}" x="0" y="0" width="1" height="1"/>' +
         '<image href="asset:card" x="0" y="0" width="1" height="1"/><image href="${picture}" x="1" y="0" width="1" height="1"/></svg>',
         { name: "card.png" });
       await ctx.reply({ files: [card] });
@@ -81,6 +87,7 @@ test("the live and preview dispatchers draw the bot's saved image and the event 
   await checkCard(reply.files![0].data);
   assert.deepEqual(assetReads, [[bot, "card"]]);
   assert.deepEqual(pictureReads, [[{ bot, guild, preview: false }, picture]]);
+  assert.equal(options.outbound.windows(bot)[bot]?.length, 1);
 
   const preview = await node.dispatcher.preview({ bot, owner, store: bot + "--preview-0", script, manifest, event: event(),
     preview: { generation: 0, code: "saved", actor: "person" } });
@@ -93,6 +100,7 @@ test("the live and preview dispatchers draw the bot's saved image and the event 
   await checkCard(new Uint8Array(await kept.arrayBuffer()));
   assert.deepEqual(assetReads, [[bot, "card"], [bot, "card"]]);
   assert.deepEqual(pictureReads, [[{ bot, guild, preview: false }, picture], [{ bot, guild, preview: true }, picture]]);
+  assert.equal(options.outbound.windows(bot)[bot]?.length, 2);
 });
 
 test("the Worker dispatcher's picture stores use its bindings", async t => {

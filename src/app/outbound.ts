@@ -168,13 +168,20 @@ export class Outbound {
     }
   }
 
-  private take(bot: string) {
+  /** One of `bot`'s requests this minute, or false past `perMinute`: ctx.fetch's, and renderSvg's avatar downloads. */
+  takeRequest(bot: string): boolean {
     const now = Date.now();
     const recent = (this.recent.get(bot) ?? []).filter(at => at > now - 60_000);
-    if (recent.length >= this.perMinute) throw new Refused(`fetch is limited to ${this.perMinute} requests a minute per bot`);
+    if (recent.length >= this.perMinute) return false;
     recent.push(now);
     this.recent.set(bot, recent);
     if (this.recent.size > 10_000) for (const [key, times] of this.recent) if (!times.some(at => at > now - 60_000)) this.recent.delete(key);
+    return true;
+  }
+
+  private take(bot: string) {
+    if (!this.takeRequest(bot)) throw new Refused(`fetch is limited to ${this.perMinute} requests a minute per bot`);
+    const now = Date.now();
     const received = (this.received.get(bot) ?? []).filter(entry => entry.at > now - 60_000);
     if (received.length) this.received.set(bot, received); else this.received.delete(bot);
     const bytes = received.reduce((sum, entry) => sum + entry.bytes, 0);

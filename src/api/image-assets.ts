@@ -176,6 +176,12 @@ export class BotImageAssets {
     return rows.map(row => row.name);
   }
 
+  async sizes(bot: string, names: string[]) {
+    const { rows } = await this.options.db.query<{ name: string; bytes: number; width: number; height: number }>(
+      `select name, size_bytes as bytes, width, height from bot_image_assets where bot_id = $1 and name = any($2::text[])`, [bot, names]);
+    return new Map(rows.map(({ name, ...size }) => [name, size]));
+  }
+
   async read(bot: string, name: unknown, again = true): Promise<{ bytes: Uint8Array; contentType: "image/png" | "image/jpeg"; width: number; height: number } | null> {
     if (!validName(name)) return null;
     const { rows: [row] } = await this.options.db.query<{ object_key: string; content_type: ImageAsset["contentType"]; width: number; height: number }>(

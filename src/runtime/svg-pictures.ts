@@ -1,7 +1,7 @@
 import type { BotImageAssets } from "../api/image-assets.ts";
 import type { PagePictures } from "../api/page-pictures.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import type { BotHost, SvgPicture } from "../types.ts";
+import type { BotHost, SvgPicture, SvgPictureSize } from "../types.ts";
 import { IMAGE_RENDER_LIMITS, RenderPlatformError, checkSvgBytes, checkSvgPictureFiles, waitForRender } from "./image-render.ts";
 import { DEFAULT_AVATARS } from "./default-avatars.ts";
 import { imageInfo } from "./image-info.ts";
@@ -10,7 +10,7 @@ import { decodeXmlEntities, inlineImageData, svgHrefs } from "./svg-scan.ts";
 
 export const SVG_PICTURE_LIMITS = Object.freeze({ refs: 16, bytes: 4 * 1024 * 1024, fetches: 16, resolveMs: 5_000, avatarBytes: 1024 * 1024, avatarMs: 3_000 });
 
-type PictureSource = Pick<BotHost["images"], "asset" | "assetNames" | "picture">;
+type PictureSource = Pick<BotHost["images"], "asset" | "assetNames" | "picture" | "sizes" | "takeFetch">;
 // As in src/api/image-assets.ts and src/api/page-pictures.ts, without loading the database here.
 const ASSET_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const PICTURE_ID = /^pic_[a-z2-7]{26}$/;
@@ -29,8 +29,38 @@ const EMBED = CDN + "/embed/avatars/";
 const defaultAvatars: Array<SvgPicture | undefined> = [];
 /** The default avatar for `index`: Discord's, once this isolate has it, else the bundled placeholder. */
 const defaultAvatar = (index: number): SvgPicture => defaultAvatars[index] ?? DEFAULT_AVATARS[index]!;
-/** Tests only: forget the fetched default avatars. */
-export function forgetDefaultAvatars(): void { defaultAvatars.length = 0; }
+const isDefaultAvatar = (picture: SvgPicture) => DEFAULT_AVATARS.includes(picture) || defaultAvatars.includes(picture);
+let pausedUntil = 0;
+let lastFailureLog = -Infinity;
+let failures: Record<string, number> = {};
+
+function avatarFailure(bot: string | null, reason: string): void {
+  failures[reason] = (failures[reason] ?? 0) + 1;
+  const now = Date.now();
+  if (now - lastFailureLog < 60_000) return;
+  console.error(JSON.stringify({ type: "svg_avatar_fetch_failed", bot, failures }));
+  lastFailureLog = now;
+  failures = {};
+}
+
+function pauseAvatarFetches(header: string | null): void {
+  const now = Date.now(), value = header?.trim() ?? "";
+  let ms = 60_000;
+  if (/^\d+$/.test(value)) ms = Number(value) * 1000;
+  else if (/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/i.test(value)) {
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) ms = date - now;
+  }
+  pausedUntil = Math.max(pausedUntil, now + Math.min(60_000, Math.max(0, ms)));
+}
+
+/** Tests only: clear the isolate's avatar state. */
+export function forgetDefaultAvatars(): void {
+  defaultAvatars.length = 0;
+  pausedUntil = 0;
+  lastFailureLog = -Infinity;
+  failures = {};
+}
 
 export function discordPictureUrl(raw: string): { url: string; fallback: number } | null {
   let url: URL;
@@ -47,16 +77,20 @@ export function discordPictureUrl(raw: string): { url: string; fallback: number 
 }
 
 export async function fetchDiscordPicture(url: string, fetchImpl: typeof fetch, options: {
-  bot: string | null; signal: AbortSignal;
+  bot: string | null; signal: AbortSignal; resolveTimeout?: AbortSignal;
 }): Promise<SvgPicture | null> {
   const link = discordPictureUrl(url);
   if (!link) return null;
-  const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SVG_PICTURE_LIMITS.avatarMs)]);
+  const signals = [options.signal, AbortSignal.timeout(SVG_PICTURE_LIMITS.avatarMs)];
+  if (options.resolveTimeout) signals.push(options.resolveTimeout);
+  const signal = AbortSignal.any(signals);
   try {
     const response = await waitForRender(signal, () => fetchImpl(link.url, {
       redirect: "manual", headers: { accept: "image/png" }, signal,
     }));
     if (response.status !== 200 || !response.body) {
+      if (response.status === 429) pauseAvatarFetches(response.headers.get("retry-after"));
+      if (response.status !== 404) avatarFailure(options.bot, response.status === 200 ? "type" : String(response.status));
       void response.body?.cancel().catch(() => {});
       return null;
     }
@@ -81,10 +115,18 @@ export async function fetchDiscordPicture(url: string, fetchImpl: typeof fetch, 
     }
     const bytes = Buffer.concat(chunks, size);
     const contentType = pictureType(bytes);
-    if (contentType !== "image/png" && contentType !== "image/jpeg") return null;
+    if (contentType !== "image/png" && contentType !== "image/jpeg") {
+      avatarFailure(options.bot, "type");
+      return null;
+    }
     if (!link.url.startsWith(EMBED)) return { bytes, contentType };
     return defaultAvatars[link.fallback] ??= { bytes, contentType };
-  } catch { return null; }
+  } catch (error) {
+    if (!options.signal.aborted) {
+      avatarFailure(options.bot, signal.aborted || (error instanceof Error && error.name === "TimeoutError") ? "timeout" : "error");
+    }
+    return null;
+  }
 }
 
 function pictureRef(value: string): { key: string; fallback?: number } | null {
@@ -108,6 +150,8 @@ export class SvgPictureCache {
   readonly discord = new Map<string, SvgPicture>();
   get fetches() { return this.discord.size; }
 
+  peek(key: string): SvgPicture | undefined { return this.#stored.get(key); }
+
   get(key: string): SvgPicture | undefined {
     const picture = this.#stored.get(key);
     if (picture) {
@@ -129,26 +173,20 @@ export class SvgPictureCache {
   }
 }
 
-async function readStoredPicture(ref: string, source: PictureSource, bot: string | null, signal: AbortSignal): Promise<SvgPicture> {
-  async function read<T>(start: () => Promise<T>): Promise<T> {
-    try { return await waitForRender(signal, start); }
-    catch (error) {
-      signal.throwIfAborted();
-      console.error(JSON.stringify({ type: "svg_picture_read_failed", bot, ref, error: String(error) }));
-      throw new RenderPlatformError(`renderSvg couldn't read ${ref} just now; the problem is on our side. Try again.`);
-    }
-  }
+type ReadPicture = <T>(ref: string, start: () => Promise<T>) => Promise<T>;
+
+async function readStoredPicture(ref: string, source: PictureSource, read: ReadPicture): Promise<SvgPicture> {
   if (ref.startsWith("asset:")) {
     if (!source.asset) throw new TypeError("Saved images (asset:) aren't available here.");
     const name = ref.slice(6);
-    const asset = await read(() => source.asset!(name));
+    const asset = await read(ref, () => source.asset!(name));
     if (asset) return asset;
-    const names = source.assetNames ? await read(() => source.assetNames!()) : [];
+    const names = source.assetNames ? await read(ref, () => source.assetNames!()) : [];
     throw new TypeError(names.length ? `No saved image named ${name}. This bot's saved images: ${names.join(", ")}.`
       : `No saved image named ${name}: this bot has no saved images yet.`);
   }
   if (!source.picture) throw new TypeError("Server pictures (pic_) aren't available here.");
-  const picture = await read(() => source.picture!(ref));
+  const picture = await read(ref, () => source.picture!(ref));
   if (!picture) throw new TypeError(`${ref} isn't a picture of this server for this bot. A pic_ id works only in events from the server it was picked in (in a test run, the test server's).`);
   return picture;
 }
@@ -162,6 +200,22 @@ export interface ResolvedSvg {
   pictures: ReadonlyMap<string, SvgPicture>;
   /** A rendered file that drew a pic_ belongs to the event's server. */
   server: boolean;
+}
+
+function picturePixels(picture: SvgPicture): number {
+  const info = imageInfo(picture.bytes);
+  return info ? info.width * info.height : 0;
+}
+
+function checkPictureBudget(bytes: number, pixels: number, bot: string | null) {
+  if (bytes > SVG_PICTURE_LIMITS.bytes) {
+    limitHit("svg_picture_bytes", bot, null, SVG_PICTURE_LIMITS.bytes);
+    throw new RangeError("renderSvg's pictures add up to more than 4 MB in one SVG (each different picture counts once). Use smaller saved images.");
+  }
+  if (pixels > IMAGE_RENDER_LIMITS.maxPixels) {
+    limitHit("svg_picture_pixels", bot, null, IMAGE_RENDER_LIMITS.maxPixels);
+    throw new RangeError("renderSvg's pictures add up to more than 4,194,304 pixels in one SVG (each placement counts). Use smaller saved images or fewer pictures.");
+  }
 }
 
 export async function resolveSvgPictures(svg: unknown, source: PictureSource, options: {
@@ -224,33 +278,61 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
   function place(key: string, picture: SvgPicture) {
     const ref = refs.get(key)!;
     const previous = defaults.get(picture);
+    if (!previous) bytes += picture.bytes.byteLength;
+    pixels += picturePixels(picture) * ref.uses;
+    checkPictureBudget(bytes, pixels, bot);
     if (previous) ref.file = previous;
     else {
-      bytes += picture.bytes.byteLength;
-      if (bytes > SVG_PICTURE_LIMITS.bytes) {
-        limitHit("svg_picture_bytes", bot, null, SVG_PICTURE_LIMITS.bytes);
-        throw new RangeError("renderSvg's pictures add up to more than 4 MB in one SVG (each different picture counts once). Use smaller saved images.");
-      }
       ref.file = prefix + pictures.size;
       pictures.set(ref.file, picture);
-      if (DEFAULT_AVATARS.includes(picture) || defaultAvatars.includes(picture)) defaults.set(picture, ref.file);
-    }
-    const info = imageInfo(picture.bytes);
-    pixels += (info ? info.width * info.height : 0) * ref.uses;
-    if (pixels > IMAGE_RENDER_LIMITS.maxPixels) {
-      limitHit("svg_picture_pixels", bot, null, IMAGE_RENDER_LIMITS.maxPixels);
-      throw new RangeError("renderSvg's pictures add up to more than 4,194,304 pixels in one SVG (each placement counts). Use smaller saved images or fewer pictures.");
+      if (isDefaultAvatar(picture)) defaults.set(picture, ref.file);
     }
   }
 
   const timeout = AbortSignal.timeout(options.resolveMs ?? SVG_PICTURE_LIMITS.resolveMs);
   const deadline = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  async function read<T>(ref: string, start: () => Promise<T>): Promise<T> {
+    try { return await waitForRender(deadline, start); }
+    catch (error) {
+      deadline.throwIfAborted();
+      console.error(JSON.stringify({ type: "svg_picture_read_failed", bot, ref, error: String(error) }));
+      throw new RenderPlatformError(`renderSvg couldn't read ${ref} just now; the problem is on our side. Try again.`);
+    }
+  }
+
+  async function checkSizes() {
+    const missing: string[] = [];
+    const counted = new Set<SvgPicture>();
+    let knownBytes = 0, knownPixels = 0;
+    for (const [key, ref] of refs) {
+      const cached = ref.fallback === undefined ? cache.peek(key)
+        : cache.discord.get(key) ?? (key.startsWith(EMBED) ? defaultAvatars[ref.fallback] : undefined);
+      if (cached) {
+        if (!counted.has(cached)) knownBytes += cached.bytes.byteLength;
+        if (isDefaultAvatar(cached)) counted.add(cached);
+        knownPixels += picturePixels(cached) * ref.uses;
+      } else if (ref.fallback === undefined) missing.push(key);
+    }
+    if (source.sizes && missing.length) {
+      const sizes = await read(missing.join(", "), () => source.sizes!(missing));
+      for (const key of missing) {
+        const size = sizes.get(key);
+        if (size) {
+          knownBytes += size.bytes;
+          knownPixels += size.width * size.height * refs.get(key)!.uses;
+        }
+      }
+    }
+    checkPictureBudget(knownBytes, knownPixels, bot);
+  }
+
   try {
+    await checkSizes();
     for (const [key, ref] of refs) {
       if (ref.fallback === undefined) {
         let picture = cache.get(key);
         if (!picture) {
-          picture = await readStoredPicture(key, source, bot, deadline);
+          picture = await readStoredPicture(key, source, read);
           cache.keep(key, picture);
         }
         place(key, picture);
@@ -260,14 +342,22 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
       }
     }
     if (needed) {
+      deadline.throwIfAborted();
       // Stop outstanding downloads on a budget refusal. Keep a result for every URL we requested.
       const batch = new AbortController();
-      const signal = AbortSignal.any([deadline, batch.signal]);
+      const signal = options.signal ? AbortSignal.any([options.signal, batch.signal]) : batch.signal;
       const downloads = [...newLinks].map(async ([url, fallback]) => {
-        // A failed link draws its user's default without another fetch.
-        const picture = await fetchDiscordPicture(url, options.fetch ?? globalThis.fetch, { bot, signal }) ?? defaultAvatar(fallback);
+        // Another event may have fetched this default while we read the stored pictures.
+        const cached = url.startsWith(EMBED) && defaultAvatars[fallback];
+        if (cached) return place(url, cached);
+        let downloaded: SvgPicture | null = null;
+        if (Date.now() >= pausedUntil) {
+          if (source.takeFetch?.() === false) limitHit("svg_avatar_minute", bot, null, 60);
+          else downloaded = await fetchDiscordPicture(url, options.fetch ?? globalThis.fetch, { bot, signal, resolveTimeout: timeout });
+        }
+        const picture = downloaded ?? defaultAvatar(fallback);
         cache.discord.set(url, picture);
-        if (!signal.aborted) place(url, picture);
+        if (!signal.aborted && !timeout.aborted) place(url, picture);
       });
       try { await Promise.all(downloads); }
       catch (error) {
@@ -295,8 +385,21 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
 }
 
 export function svgPictureHost(bot: string, guild: string | null | undefined, preview: boolean,
-  assets?: Pick<BotImageAssets, "read" | "names">, pictures?: Pick<PagePictures, "read">): PictureSource {
+  assets?: Pick<BotImageAssets, "read" | "names" | "sizes">, pictures?: Pick<PagePictures, "read" | "sizes">): PictureSource {
   const source: PictureSource = {};
+  if (assets || pictures) {
+    source.sizes = async refs => {
+      const names = refs.filter(ref => ref.startsWith("asset:")).map(ref => ref.slice(6));
+      const ids = refs.filter(ref => ref.startsWith("pic_"));
+      const [saved, server] = await Promise.all([
+        assets && names.length ? assets.sizes(bot, names) : [],
+        pictures && guild && ids.length ? pictures.sizes({ bot, guild, preview }, ids) : [],
+      ]);
+      const sizes = new Map<string, SvgPictureSize>(server);
+      for (const [name, size] of saved) sizes.set("asset:" + name, size);
+      return sizes;
+    };
+  }
   if (assets) {
     source.asset = async name => {
       const asset = await assets.read(bot, name);

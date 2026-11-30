@@ -141,7 +141,7 @@ test("only image elements can load pictures; other hrefs and skipped markup go t
 test("unknown images and unavailable stores explain what can be used", async () => {
   await assert.rejects(resolveSvgPictures(card("asset:x"), {}), { name: "TypeError", message: "Saved images (asset:) aren't available here." });
   await assert.rejects(resolveSvgPictures(card(pic), {}), { name: "TypeError", message: "Server pictures (pic_) aren't available here." });
-  await assert.rejects(resolveSvgPictures(card("asset:x"), { asset: async () => null, assetNames: async () => ["card", "rank"] }),
+  await assert.rejects(resolveSvgPictures(card("asset:x"), { sizes: async () => new Map(), asset: async () => null, assetNames: async () => ["card", "rank"] }),
     { name: "TypeError", message: "No saved image named x. This bot's saved images: card, rank." });
   await assert.rejects(resolveSvgPictures(card("asset:x"), { asset: async () => null }),
     { name: "TypeError", message: "No saved image named x: this bot has no saved images yet." });
@@ -223,6 +223,7 @@ test("failed avatars draw the bundled default, including redirects, bad bytes an
 });
 
 test("an avatar's own timeout draws the default", async t => {
+  const log = t.mock.method(console, "error", () => {});
   const timeouts: number[] = [];
   const avatarDeadline = new AbortController();
   t.mock.method(AbortSignal, "timeout", (ms: number) => {
@@ -237,6 +238,7 @@ test("an avatar's own timeout draws the default", async t => {
   } });
   assert.equal(called, 1);
   assert.deepEqual(timeouts, [5_000, 3_000]);
+  assert.deepEqual(JSON.parse(log.mock.calls[0].arguments[0]), { type: "svg_avatar_fetch_failed", bot: null, failures: { timeout: 1 } });
   assert.deepEqual([...result.pictures.values()], [DEFAULT_AVATARS[1]]);
 });
 
@@ -373,12 +375,14 @@ test("a render stops waiting for storage on abort or deadline", async () => {
   await assert.rejects(resolveSvgPictures("<svg/>", {}, { signal: controller.signal }), error => error === reason);
   await assert.rejects(resolveSvgPictures(card("asset:x"), { asset: () => new Promise(resolve => setTimeout(() => resolve(png), 30)) }, { resolveMs: 5 }),
     { name: "RenderPlatformError", message: "renderSvg couldn't load its pictures in time. Try again." });
+  await assert.rejects(resolveSvgPictures(card("asset:x"), { sizes: () => new Promise(resolve => setTimeout(() => resolve(new Map()), 30)) }, { resolveMs: 5 }),
+    { name: "RenderPlatformError", message: "renderSvg couldn't load its pictures in time. Try again." });
 });
 
 test("storage failures log the cause and expose only the reference", async t => {
   const log = t.mock.method(console, "error", () => {});
   const fail = async () => { throw new Error("internal storage key"); };
-  for (const [ref, source] of [["asset:x", { asset: fail }], ["asset:x", { asset: async () => null, assetNames: fail }], [pic, { picture: fail }]] as const) {
+  for (const [ref, source] of [["asset:x", { sizes: fail }], ["asset:x", { asset: fail }], ["asset:x", { asset: async () => null, assetNames: fail }], [pic, { picture: fail }]] as const) {
     await assert.rejects(resolveSvgPictures(card(ref), source, { bot: "b" }), error =>
       error instanceof RenderPlatformError && error.message === `renderSvg couldn't read ${ref} just now; the problem is on our side. Try again.`);
     assert.deepEqual(JSON.parse(String(log.mock.calls.at(-1)!.arguments[0])), {
@@ -389,19 +393,30 @@ test("storage failures log the cause and expose only the reference", async t => 
 
 test("svgPictureHost passes the bot and event scope and skips page picture reads without a guild", async () => {
   const calls: unknown[] = [];
+  const size = { bytes: 123, width: 1, height: 2 };
   const assets = {
     read: async (bot: string, name: unknown) => { calls.push([bot, name]); return { ...png, width: 1, height: 1 }; },
     names: async (bot: string) => { calls.push(bot); return ["card"]; },
+    sizes: async (bot: string, names: string[]) => { calls.push([bot, names]); return new Map([["card", size]]); },
   };
-  const pictures = { read: async (scope: PictureScope, id: unknown) => { calls.push([scope, id]); return null; } };
+  const pictures = {
+    read: async (scope: PictureScope, id: unknown) => { calls.push([scope, id]); return null; },
+    sizes: async (scope: PictureScope, ids: string[]) => { calls.push([scope, ids]); return new Map([[pic, size]]); },
+  };
   for (const preview of [true, false]) {
     const host = svgPictureHost("cards", guild, preview, assets, pictures);
     assert.deepEqual(await host.asset!("card"), png);
     assert.deepEqual(await host.assetNames!(), ["card"]);
     assert.equal(await host.picture!(pic), null);
     assert.deepEqual(calls.splice(0), [["cards", "card"], "cards", [{ bot: "cards", guild, preview }, pic]]);
+    assert.deepEqual(await host.sizes!(["asset:card", "asset:missing", pic]), new Map([["asset:card", size], [pic, size]]));
+    assert.deepEqual(calls.splice(0), [["cards", ["card", "missing"]], [{ bot: "cards", guild, preview }, [pic]]]);
+    await host.sizes!([pic]);
+    assert.deepEqual(calls.splice(0), [[{ bot: "cards", guild, preview }, [pic]]]);
   }
-  assert.equal(await svgPictureHost("cards", null, false, assets, pictures).picture!(pic), null);
+  const dm = svgPictureHost("cards", null, false, assets, pictures);
+  assert.equal(await dm.picture!(pic), null);
+  assert.deepEqual(await dm.sizes!([pic]), new Map());
   assert.deepEqual(calls, []);
   assert.deepEqual(svgPictureHost("cards", guild, true), {});
 });

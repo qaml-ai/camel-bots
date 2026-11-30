@@ -225,6 +225,13 @@ export class PagePictures {
     return result;
   }
 
+  async sizes(scope: PictureScope, ids: string[]) {
+    const { rows } = await this.db.query<Pick<PictureRow, "id" | "bytes" | "width" | "height">>(
+      `select id, bytes, width, height from page_pictures where id = any($1::text[])
+       and bot_id = $2 and guild_id = $3 and preview = $4 and removed_at is null`, [ids, scope.bot, scope.guild, scope.preview]);
+    return new Map(rows.map(({ id, ...size }) => [id, size]));
+  }
+
   /** Each post checks the row and reads storage. No picture bytes are cached on the node. */
   async read(scope: PictureScope, id: unknown): Promise<{ row: PictureRow; bytes: Uint8Array } | null> {
     const row = await findPicture(this.options.db, scope, id);

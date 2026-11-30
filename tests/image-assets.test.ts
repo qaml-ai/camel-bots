@@ -55,6 +55,16 @@ async function seed(bot: string, count: number, sizeBytes: number) {
     from unnest($1::text[]) with ordinality as seeds(id, n)`, [ids, bot, sizeBytes, OWNER]);
 }
 
+test("saved image sizes include only the requested names for this bot", async () => {
+  const bot = "sizes", { assets } = await fixture(bot);
+  await seed(bot, 3, 123);
+  await makeBot("other-sizes");
+  await seed("other-sizes", 4, 456);
+  assert.deepEqual(await assets.sizes(bot, ["seed-2", "seed-3", "seed-4"]), new Map([
+    ["seed-2", { bytes: 123, width: 2, height: 3 }], ["seed-3", { bytes: 123, width: 2, height: 3 }],
+  ]));
+});
+
 test("saved images keep the scanned redraw, replace by name, and record who saved and removed them", async () => {
   const bot = "cards", { assets, objects } = await fixture(bot);
   await makeBot("second");
