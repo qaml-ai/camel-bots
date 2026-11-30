@@ -120,6 +120,10 @@ test("About and shared availability share at most 500 releases, including concur
 });
 
 test("public links, installs, lifecycle, reports and the team kill switch", { skip, timeout: 120_000 }, async t => {
+  const realNow = Date.now;
+  let reportNow: number | undefined;
+  // The API captures Date.now when it starts. Pin only the reports' minute; the other lifecycle checks use real time.
+  t.mock.method(Date, "now", () => reportNow ?? realNow());
   const fake = await new FakeRest().start(), runtime = await fakeCamelRun(), v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
   after(async () => { await node?.crash(); v8.close(); await fake.stop(); await runtime.close(); });
@@ -484,12 +488,17 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     await host.leaveServer(GUILD);
     assert.equal(await count("bot_public_servers"), 0); assert.equal(await count("discord_bindings"), 0);
   });
-  await t.test("reports are CSRF protected, rate limited and never store the address", async () => {
+  await t.test("reports are CSRF protected, rate limited and never store the address", async t => {
+    reportNow = Math.floor(realNow() / 60_000) * 60_000 + 1_000;
+    t.after(() => { reportNow = undefined; });
     const route = `/api/public-bots/${code}/report`;
     assert.equal((await fetch(`${base}${route}`, { method: "POST", body: JSON.stringify({ reason: "spam" }) })).status, 403);
     for (let n = 0; n < 5; n++) assert.equal((await call("POST", route, { reason: "spam", detail: "review me" }, "")).status, 204);
     assert.equal((await call("POST", route, { reason: "spam" }, "")).status, 429);
+    reportNow += 60_000;
+    assert.equal((await call("POST", route, { reason: "spam" }, "")).status, 204, "the next minute restores the report allowance");
     const rows = (await db.query("select * from bot_public_reports where bot = $1", [bot.id])).rows;
+    assert.equal(rows.length, 6, "only accepted reports are stored");
     assert.match(rows[0].reporter, /^[a-f0-9]{64}$/); assert.ok(!JSON.stringify(rows).includes("127.0.0.1"));
     assert.equal((await publicReports(db))[0]!.key, `public_reports:${bot.id}`); assert.equal(CHECK_CLASS.public_reports, "product_signal");
     await db.query("update bot_public_reports set at = now() - interval '25 hours' where bot = $1", [bot.id]);

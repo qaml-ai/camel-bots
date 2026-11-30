@@ -7,7 +7,8 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_PLAN_BOTS, storeUrl, type CreditSkus, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
-import { MadeWithCreditsShort, MadeWithOff, MadeWithPriceChanged, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
+import { FOUNDER_IDS } from "../src/app/founders.ts";
+import { transferMadeWithReturns, MadeWithCreditsShort, MadeWithOff, MadeWithPriceChanged, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
 import { BUILDER_INSTRUCTIONS, MADE_WITH_FIXED, MADE_WITH_SWITCH, MADE_WITH_WORKER_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
 import { readGuide } from "../src/api/guides.ts";
@@ -132,6 +133,57 @@ async function world(options: { bioTest?: boolean } = {}) {
     "select m.bot from made_with_off m join app_bots b using (bot) where b.owner = $1 and m.off and m.plan_at is not null order by m.bot", [owner])).rows.map(row => row.bot);
   return { db, discord, fakes, directory, apps, profiles, credits, madeWith, lookBot, ownBot, release, run, bio, covered };
 }
+
+test("founders hide the line on both apps without a wallet, row or renewal charge", async t => {
+  const w = await world();
+  const founder = FOUNDER_IDS[0];
+  await w.db.query("insert into users(id, name) values ($1, 'Founder')", [founder]);
+  const shared = await w.lookBot("shared-founder", founder, "notes", G1, "Notes.");
+  const own = await w.ownBot("own-founder", founder, "dice", "Rolls dice.");
+  const ordinary = await w.lookBot("ordinary", ANA, "cards", G2, "Cards.");
+  const { rows } = await w.db.query(`select bot, ${LINE_OFF_SQL("b.bot", "b.owner")} as off
+    from app_bots b order by bot`);
+  assert.deepEqual(rows, [{ bot: ordinary, off: false }, { bot: own.id, off: true }, { bot: shared, off: true }]);
+  const wallet = t.mock.method(w.credits, "wallet");
+  const views = await w.madeWith.views(founder, [shared, own.id]);
+  for (const bot of [shared, own.id]) assert.deepEqual(views.get(bot), {
+    shown: false, why: "plan", until: null, plan: { used: 0, of: null }, price: 0, storeUrl: STORE,
+  });
+  own.app.description = aboutMeForDiscord("Rolls dice.", "ownApp");
+  await assert.rejects(w.madeWith.set(founder, own.id, true), { code: "made_with_founder" });
+  await w.madeWith.set(founder, own.id, false);
+  await w.madeWith.set(founder, shared, false, MADE_WITH_OFF_CREDITS);
+  assert.equal(wallet.mock.callCount(), 0);
+  assert.equal((await w.db.query("select bot from made_with_off")).rowCount, 0);
+  await w.run();
+  assert.equal(own.app.description, "Rolls dice.");
+  assert.equal(w.bio(G1), "Notes.");
+  assert.equal(w.bio(G2), aboutMeForDiscord("Cards.", "camelApp"));
+
+  // The existing profile still shows the old line after deploy, with paid credits turned off.
+  await w.directory.guildInstalled(G1, "Server one");
+  await w.db.query("update guild_bot_profiles set applied = jsonb_set(applied, '{bio}', to_jsonb($2::text)) where guild=$1",
+    [G1, aboutMeForDiscord("Notes.", "camelApp")]);
+  const profiles = new ServerProfiles({ db: w.db, rest: new DiscordRest({ token: "bot-token", baseUrl: w.discord.url }), appId: APP });
+  assert.equal(await profiles.backfill({ delayMs: 0 }), 1);
+  await profiles.runDue();
+  assert.equal(w.bio(G1), "Notes.");
+  assert.equal(await profiles.backfill({ delayMs: 0 }), 0);
+
+  const returns = (recipient: string) => w.db.query(`select ${transferMadeWithReturns("$1", "$2")} as returns`, [shared, recipient]);
+  assert.equal((await returns(ANA)).rows[0].returns, true);
+  assert.equal((await returns(FOUNDER_IDS[1])).rows[0].returns, false);
+
+  await w.db.query("insert into made_with_off(bot, off, paid_through) values ($1, false, now() + interval '1 day')", [shared]);
+  assert.equal((await returns(ANA)).rows[0].returns, true);
+  await w.db.query("update made_with_off set off=true, paid_through=now() where bot=$1", [shared]);
+  await w.db.query(`insert into made_with_off(bot, off, renewing_from, updated_at)
+    values ($1, true, date_trunc('milliseconds', now() - interval '1 hour'), now() - interval '1 hour')`, [own.id]);
+  assert.equal((await w.madeWith.preview(w.db)).wouldCharge, 0);
+  await w.madeWith.round();
+  assert.equal(w.credits.asked.length, 0);
+  assert.equal((await w.db.query("select renewing_from from made_with_off where bot=$1", [own.id])).rows[0].renewing_from, null);
+});
 
 test("switching off: 100 credits now takes the line off on both apps; too few changes nothing and says so; back on keeps what was paid", { timeout: 60_000 }, async () => {
   const w = await world();
@@ -555,7 +607,7 @@ test("stopped (a drain): no round starts; settled waits for a wallet read under 
   w.madeWith.stop();
 });
 
-test("a lost re-send is found at the next node start; paid credits off, every look keeps the line, whatever the tables hold", { timeout: 60_000 }, async () => {
+test("backfill finds a lost re-send, and a paid removal applies only while paid credits are on", { timeout: 60_000 }, async () => {
   const w = await world();
   const pebble = await w.lookBot("b0000000000000001", ANA, "pebble", G1, "Rolls dice.");
   await w.directory.guildInstalled(G1, "Server one");

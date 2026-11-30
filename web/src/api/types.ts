@@ -82,6 +82,11 @@ export const meSchema = z
     /** On the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs. */
     ops: z.boolean().optional(),
     /**
+     * One of the three founders' accounts (the server's src/app/founders.ts): no plan limits and no AI limit, so the
+     * app shows no free AI amounts, rings or plan limits for them. Absent for everyone else.
+     */
+    unlimited: z.boolean().optional(),
+    /**
      * Agreed to the Terms and Privacy Policy as they are now: while false, a dialog asks (TermsDialog). A node from
      * before it sends none: agreed, so a page newer than its server never asks what that server can't record.
      */

@@ -4673,5 +4673,9 @@
   "Comes with {plan}": "Vem com o {plan}",
   "Another app comes with {plan}": "Com o {plan}, você pode ter outro app",
   "No room for another app": "Não há espaço para outro app",
-  "Start free on Camel's app. You can switch later.": "Comece grátis com o app da Camel. Dá pra trocar depois."
+  "Start free on Camel's app. You can switch later.": "Comece grátis com o app da Camel. Dá pra trocar depois.",
+  "Unlimited AI and no plan limits.": "IA ilimitada e sem limites de plano.",
+  "Off on all your bots. Your account has no limits.": "Desligado em todos os seus bots. Sua conta não tem limites.",
+  "AI this month: {spent} credits": "IA este mês: {spent} créditos",
+  "No limits on bots, servers or AI.": "Sem limites de bots, servidores ou IA."
 }

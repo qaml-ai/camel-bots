@@ -6,6 +6,7 @@ import { tierOfProduct } from "../shared/paywall.ts";
 import { tierLimitCounts, tierLimitWords, type CountedResource } from "../shared/tier-limit-words.ts";
 import { tierLimits, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import type { PaidCredits, Wallet } from "./credit-skus.ts";
+import { isFounder } from "./founders.ts";
 import { activeDiscordPlan } from "./discord-plan.ts";
 import { lockPublicBot } from "../discord/public-consent.ts";
 
@@ -39,23 +40,29 @@ export async function resolveDbPlanTier(db: Db | Sql, owner: string): Promise<Pl
 interface Options {
   db: Db;
   mode: TierRolloutMode;
-  team?: readonly string[];
   paidCredits?: PaidCredits;
   resolveTier?: (owner: string) => Promise<PlanTier>;
 }
 
+/**
+ * Whether plan limits apply to `owner`: never to a founder (src/app/founders.ts); in `team` mode only to
+ * operator-made `pw_` test accounts; in `on` mode to everyone else. The bots' database caps have their own switch
+ * (TIER_CAPACITY, src/app/dispatcher.ts), which never caps a founder either.
+ */
+export function tierCovered(mode: TierRolloutMode, owner: string | null): boolean {
+  return !isFounder(owner) && (mode === "on" || (mode === "team" && owner?.startsWith("pw_") === true));
+}
+
 export class TierGates {
   private readonly options: Options;
-  private readonly team: Set<string>;
   constructor(options: Options) {
     this.options = options;
-    this.team = new Set(options.team);
   }
 
   get enabled() { return this.options.mode !== "off"; }
 
   covered(owner: string) {
-    return this.options.mode === "on" || (this.options.mode === "team" && (owner.startsWith("pw_") || this.team.has(owner)));
+    return tierCovered(this.options.mode, owner);
   }
 
   async tierOf(owner: string, context: { sql?: Db | Sql; wallet?: { plan: Wallet["plan"]; balance: number | null } | null } = {}): Promise<PlanTier> {

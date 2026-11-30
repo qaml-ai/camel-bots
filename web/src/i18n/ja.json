@@ -4673,5 +4673,9 @@
   "Comes with {plan}": "{plan}で使えます",
   "Another app comes with {plan}": "{plan}ならアプリをもう1つ使えます",
   "No room for another app": "これ以上アプリを追加できません",
-  "Start free on Camel's app. You can switch later.": "まずはCamelのアプリで無料で始められます。あとで切り替えられます。"
+  "Start free on Camel's app. You can switch later.": "まずはCamelのアプリで無料で始められます。あとで切り替えられます。",
+  "Unlimited AI and no plan limits.": "AIは無制限で、プランの制限もありません。",
+  "Off on all your bots. Your account has no limits.": "すべてのボットでオフです。このアカウントには制限がありません。",
+  "AI this month: {spent} credits": "今月のAI：{spent}クレジット",
+  "No limits on bots, servers or AI.": "ボット、サーバー、AIに制限はありません。"
 }

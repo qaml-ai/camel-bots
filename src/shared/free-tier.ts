@@ -1,7 +1,7 @@
 /**
  * In the monthly rollout, builder and bot AI share 100 free credits per UTC calendar month with no rollover.
  * A user-specific budget replaces the base. Active creators get at least 500 credits. Paid plans replace the free
- * pool. Team allowances retain their floor.
+ * pool. The three founders get the maximum allowance on every plan.
  * A new Free account gets 125 welcome credits once, expiring 14 days after grant. It must have been created
  * on or after the configured cutoff, or within the preceding 14 days if no cutoff is set. Bot subjects are excluded.
  * Outside the rollout the daily allowances apply. USD allowances measure raw model cost.

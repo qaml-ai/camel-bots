@@ -1,3 +1,4 @@
+import { isFounder } from "../app/founders.ts";
 import type { TierGates } from "../app/tier-gates.ts";
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, createPageGuardState, pageKit, pageScope, publicPageScope, refusePublicPreview, type PageGuardState } from "./page-routes.ts";
@@ -1250,7 +1251,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       delete account.creator;
       account.announcements = account.announcements.filter(id => id !== CREATOR_ANNOUNCEMENT);
     }
-    return ok(S.Me, { ...user, ...account, tier, tierLimits: limits, ...(usage ? { ownApps: { ...usage, limit: config.tierGates?.covered(user.id) ? limits.maxByobApps : null } } : {}),
+    return ok(S.Me, { ...user, ...account, tier, tierLimits: limits, ...(isFounder(user.id) ? { unlimited: true } : {}),
+      ...(usage ? { ownApps: { ...usage, limit: config.tierGates?.covered(user.id) ? limits.maxByobApps : null } } : {}),
       sharedActivity, ops: team.has(user.id), ...(config.rewards?.covered(user.id) ? { rewards: true } : {}), ...(config.referrals?.covered(user.id) ? { referrals: true } : {}), ...(credits ? { credits } : {}) });
   };
 

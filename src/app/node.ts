@@ -622,7 +622,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const paidOn = config.paid !== undefined;
   if (config.apps && !config.web) throw new Error("Bring-your-own Discord apps need the web API (its public URL)");
   const tierGates = new TierGates({
-    db, mode: config.tierGates ?? "off", team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
+    db, mode: config.tierGates ?? "off",
     get paidCredits() { return paidCredits; },
   });
   const apps = config.apps && config.web

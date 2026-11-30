@@ -992,3 +992,128 @@ test("handleCallback('turn') ignores stale sessions so late turns are never attr
   );
   assert.deepEqual(liveRows, [{ id: liveTurnId, bot: "parity-turn-bot-b", session: currentSession }]);
 });
+
+test("plain voice.join reconciles occupants after its call row and container session exist", async () => {
+  const bot = "parity-manual-occupants";
+  const guild = "810000000000000021";
+  const channel = "820000000000000021";
+  const alice = "830000000000000021";
+  const bob = "830000000000000022";
+  await seedBot({ id: bot, name: "Manual Occupants", guild, manifest: { listen: true, speak: true } });
+
+  const states = new VoiceStates();
+  states.observe("GUILD_CREATE", {
+    id: guild,
+    members: [{ user: { id: alice, username: "Alice", bot: false } }],
+    voice_states: [{ user_id: alice, channel_id: channel }],
+  });
+  let sessionStarted = false;
+  let snapshotReads = 0;
+  const { controller, voiceOps, camelRunCreates } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+    onVoiceStart: async (body) => {
+      const { rows: [call] } = await db.query<{ state: string; session: string }>(
+        "select state, session from voice_calls where app = $1 and guild = $2",
+        [SHARED_APP, guild],
+      );
+      assert.deepEqual(call, { state: "joining", session: body.session });
+      // A second person joins while the container is starting. A snapshot taken before the call claim loses them.
+      states.observe("VOICE_STATE_UPDATE", {
+        guild_id: guild,
+        channel_id: channel,
+        user_id: bob,
+        member: { user: { id: bob, username: "Bob", bot: false } },
+      });
+      sessionStarted = true;
+      return Response.json({ ok: true, activeCalls: 1 });
+    },
+    onGatewayOccupants: (request) => {
+      assert.equal(sessionStarted, true, "the container must receive intervening gateway updates before snapshot reconciliation");
+      assert.deepEqual(request, { guild, channel });
+      snapshotReads++;
+      return { complete: true, occupants: states.channelOccupants(guild, channel)! };
+    },
+  });
+
+  await controller.join(bot, channel, { speak: true });
+
+  assert.equal(snapshotReads, 1, "plain joins need the same authoritative snapshot as auto-joins");
+  assert.equal(voiceOps.find((op) => op.path === "/voice/v2/sessions")?.body.occupantsComplete, false);
+  const sync = voiceOps.find((op) => op.path === "/voice/v2/rpc" && op.body?.command?.op === "sync_occupants");
+  assert.ok(sync, "complete occupancy must reach the container so the empty-channel timer can run");
+  assert.equal(sync.body.command.occupantsComplete, true);
+  assert.deepEqual(sync.body.command.occupants, states.channelOccupants(guild, channel));
+  assert.deepEqual(camelRunCreates[0]?.speakers, { [alice]: "Alice", [bob]: "Bob" });
+});
+
+test("plain voice.join distinguishes a complete empty channel from an unknown occupant list", async (t) => {
+  for (const complete of [true, false]) {
+    await t.test(complete ? "empty snapshot enables the empty timer" : "unknown snapshot stays incomplete", async () => {
+      const suffix = complete ? "023" : "024";
+      const bot = `parity-manual-empty-${suffix}`;
+      const guild = `810000000000000${suffix}`;
+      const channel = `820000000000000${suffix}`;
+      await seedBot({ id: bot, name: `Manual Empty ${suffix}`, guild, manifest: { listen: true } });
+      let snapshotReads = 0;
+      const { controller, voiceOps } = makeHarness({
+        guildChannelMap: { [channel]: { guild_id: guild } },
+        onGatewayOccupants: () => {
+          snapshotReads++;
+          return { complete, occupants: [] };
+        },
+      });
+
+      await controller.join(bot, channel, {});
+
+      assert.equal(snapshotReads, 1);
+      assert.equal(voiceOps.find((op) => op.path === "/voice/v2/sessions")?.body.occupantsComplete, false);
+      const sync = voiceOps.find((op) => op.path === "/voice/v2/rpc" && op.body?.command?.op === "sync_occupants");
+      if (complete) {
+        assert.ok(sync, "an empty authoritative snapshot is sufficient to enable empty-channel detection");
+        assert.deepEqual(sync.body.command, { op: "sync_occupants", occupants: [], occupantsComplete: true });
+      } else {
+        assert.equal(sync, undefined, "an unknown channel must not be treated as empty");
+      }
+    });
+  }
+});
+
+test("empty and idle callbacks preserve their end reason through CamelRun, gateway leave and rejoin holds", async (t) => {
+  for (const reason of ["empty", "idle"]) {
+    await t.test(reason, async () => {
+      const suffix = reason === "empty" ? "025" : "026";
+      const bot = `parity-end-${reason}`;
+      const guild = `810000000000000${suffix}`;
+      const channel = `820000000000000${suffix}`;
+      await seedBot({ id: bot, name: `End ${reason}`, guild, manifest: { listen: true } });
+      const { controller, camelRunEnds, gatewayCommands } = makeHarness({
+        guildChannelMap: { [channel]: { guild_id: guild } },
+      });
+      await controller.join(bot, channel, {});
+      const { rows: [call] } = await db.query<{ session: string }>(
+        "select session from voice_calls where app = $1 and guild = $2",
+        [SHARED_APP, guild],
+      );
+      const commandsBefore = gatewayCommands.length;
+
+      assert.deepEqual(await controller.handleCallback({
+        type: "lost", session: call!.session, app: SHARED_APP, guild, payload: { reason },
+      }), { ok: true });
+
+      assert.deepEqual(camelRunEnds, [{ session: call!.session, reason }]);
+      assert.equal(gatewayCommands.length, commandsBefore + 1);
+      assert.deepEqual(gatewayCommands.at(-1)?.body.d, {
+        guild_id: guild, channel_id: null, self_mute: false, self_deaf: false,
+      });
+      assert.equal((await db.query("select 1 from voice_calls where session = $1", [call!.session])).rowCount, 0);
+      const { rows: idleHolds } = await db.query<{ channel: string; reason: string }>(
+        "select channel, reason from voice_idle_holds where bot = $1 and guild = $2", [bot, guild],
+      );
+      assert.deepEqual(idleHolds, [{ channel, reason }]);
+      const { rows: autoHolds } = await db.query<{ reason: string }>(
+        "select reason from voice_auto_join_holds where bot = $1 and guild = $2 and until > now()", [bot, guild],
+      );
+      assert.deepEqual(autoHolds, [{ reason }]);
+    });
+  }
+});

@@ -524,9 +524,10 @@ test("banning an account includes bots transferred away within 30 days", async (
 
 test("a transfer checks the receiver's live bots and apps, and shares only problem codes with the sender", async () => {
   const { db } = await world();
-  const tierGates = new TierGates({ db, mode: "team", team: ["b"], resolveTier: async owner => {
-    assert.equal(owner, "b");
-    return "free";
+  // Only the receiver's plan is read, never the sender's: b is on Free, c on Plus.
+  const tierGates = new TierGates({ db, mode: "on", resolveTier: async owner => {
+    assert.notEqual(owner, "a");
+    return owner === "b" ? "free" : "plus";
   } });
   const { transfers } = new Sharing({ db, publicUrl: "https://bots.example", tierGates, apps: { onTransferTeam: async () => true } });
   const preview = () => transfers.check("a", "bot", "b");
@@ -536,7 +537,7 @@ test("a transfer checks the receiver's live bots and apps, and shares only probl
   assert.deepEqual((await preview()).problems, []);
   await versions.release("bot", 1);
   assert.deepEqual((await preview()).problems, [{ code: "plan_live_bots" }]);
-  assert.deepEqual((await transfers.check("a", "bot", "c")).problems, []); // Outside rollout.
+  assert.deepEqual((await transfers.check("a", "bot", "c")).problems, []); // Room on Plus.
   await db.query("update app_bots set paused = true where bot = 'bot'");
   assert.deepEqual((await preview()).problems, []);
   await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)

@@ -1166,11 +1166,9 @@ export class DiscordApps {
    * `madeWithOff`: src/discord/made-with-off.ts), else with the line #madeWithLine says.
    */
   async #madeWithFor(applicationId: Snowflake): Promise<MadeWithOptions> {
-    if (this.#options.madeWithOff) {
-      const { rows } = await this.#options.db.query<{ off: boolean }>(
-        `select ${LINE_OFF_SQL("d.bot", "b.owner")} as off from discord_bots d join app_bots b using (bot) where d.app = $1`, [applicationId]);
-      if (rows.some(row => row.off)) return { line: false };
-    }
+    const { rows } = await this.#options.db.query<{ off: boolean }>(
+      `select ${LINE_OFF_SQL("d.bot", "b.owner", this.#options.madeWithOff === true)} as off from discord_bots d join app_bots b using (bot) where d.app = $1`, [applicationId]);
+    if (rows.some(row => row.off)) return { line: false };
     return { madeWith: await this.#madeWithLine(applicationId) };
   }
 

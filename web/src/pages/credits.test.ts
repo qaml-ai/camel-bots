@@ -214,3 +214,12 @@ test("Upgrade to Pro opens the Stripe subscriber's customer portal", () => {
   button!.click();
   expect(openBillingPortal).toHaveBeenCalledExactlyOnceWith({ returnPath: "/settings/credits" });
 });
+
+test("a founder's account (unlimited) says so: no plan limits, nothing to upgrade, and no free AI amount", () => {
+  const huge = { ...ledger, today: { ...ledger.today!, pools: [{ pool: "builder", freeCredits: 175_000_000, usedCredits: 188, leftCredits: 174_999_812, paidCredits: 0, decide: { freeCredits: 175_000_000, usedCredits: 3, leftCredits: 174_999_997 } }] } };
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
+    createElement(CreditsView, { ledger: huge, today: null, tier: "plus", unlimited: true, older: [], onOlder: () => {}, now: NOW })))
+    .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
+  for (const text of ["Your plan", "Unlimited", "No limits on bots, servers or AI.", "188 used"]) expect(html).toContain(text);
+  for (const text of ["camelBot Plus</span>", "See all limits", "Upgrade to Pro", "Upgrade plan", "175,000,000", "174,999,812", "Up to 3 live bots"]) expect(html).not.toContain(text);
+});

@@ -42,6 +42,13 @@ it("takes the files a message attached off its end, as the server names them to 
   expect(splitPreviewNews(`<preview-news>\nnews\n</preview-news>\n\nmake it look like this\n\n${block}`)).toEqual({
     team: [], news: "news", text: "make it look like this", files: [{ path: "/workspace/uploads/web/0a1b2c3d-shot.png", name: "shot.png", contentType: "image/png" }],
   });
+  // camelRun's engine adds a line for each file it verified after the message, as the chat's history shows it.
+  const workspace = 'Workspace attachment "uploads/web/0a1b2c3d-shot.png" at commit d6d1d61a0f613e9d (image/png, 14499 bytes).';
+  expect(splitPreviewNews(`make it look like this\n\n${block}\n${workspace}\n${workspace.replace("shot", "sh\\\"ot")}`)).toEqual({
+    team: [], news: null, text: "make it look like this", files: [{ path: "/workspace/uploads/web/0a1b2c3d-shot.png", name: "shot.png", contentType: "image/png" }],
+  });
+  // The person's own words after the block keep it all as words.
+  expect(splitPreviewNews(`${block}\n${workspace}\nand one more thing`).files).toEqual([]);
   // The person's own words that look like a block, but aren't one, stay.
   expect(splitPreviewNews("<attached>\nnot json\n</attached>")).toMatchObject({ text: "<attached>\nnot json\n</attached>", files: [] });
 });

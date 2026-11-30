@@ -16,7 +16,12 @@ export interface AttachedFile {
   shows?: string;
 }
 
-const BLOCK = /\n*<attached>\n[^\n]*\n((?:[^\n]*\n)*?)<\/attached>\s*$/;
+/**
+ * The block, and after it the line camelRun's engine adds for each file it verified
+ * (`Workspace attachment "<path>" at commit <hash> (<type>, <size> bytes).`, its pi agent-engine), which the chat's
+ * history carries too.
+ */
+const BLOCK = /\n*<attached>\n[^\n]*\n((?:[^\n]*\n)*?)<\/attached>(?:\nWorkspace attachment "(?:[^"\\\n]|\\.)*" at commit [0-9a-f]+ \([^\n]*, \d+ bytes\)\.)*\s*$/;
 
 /** The block for `files`; `sees`: whether camel-builder's model sees pictures (it opens them with read). */
 export function attachedBlock(files: readonly AttachedFile[], sees: boolean): string {

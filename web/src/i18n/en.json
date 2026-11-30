@@ -4673,5 +4673,9 @@
   "Comes with {plan}": "Comes with {plan}",
   "Another app comes with {plan}": "Another app comes with {plan}",
   "No room for another app": "No room for another app",
-  "Start free on Camel's app. You can switch later.": "Start free on Camel's app. You can switch later."
+  "Start free on Camel's app. You can switch later.": "Start free on Camel's app. You can switch later.",
+  "Unlimited AI and no plan limits.": "Unlimited AI and no plan limits.",
+  "Off on all your bots. Your account has no limits.": "Off on all your bots. Your account has no limits.",
+  "AI this month: {spent} credits": "AI this month: {spent} credits",
+  "No limits on bots, servers or AI.": "No limits on bots, servers or AI."
 }
