@@ -201,6 +201,7 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
   }, [preview.entries, dash.side]);
   // What previews' AI costs comes out of the person's camel-builder budget: read again as runs here spend.
   const budget = useBuilderBudget();
+  const period = me.credits?.freePeriod;
   const client = useQueryClient();
   const spentHere = preview.entries.reduce((sum, entry) => sum + (entry.costUsd ?? 0), 0);
   useEffect(() => {
@@ -333,11 +334,16 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span tabIndex={0} className="ml-2 min-w-0 truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-[900px]:ml-1 @max-[48px]/room:hidden">
-                      {aiTodayLine(budget.data, locale)}
+                      {aiTodayLine(budget.data, locale, period)}
                     </span>
                   </TooltipTrigger>
                   <TooltipContent className="max-w-[260px]">
-                     <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /></TooltipContent>
+                    <T source={period === "month"
+                      ? "AI in tests here (answers, images, voice) is real, and comes out of your free AI for the month, with camel-builder's own work. Tests have used"
+                      : "AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} />
+                    {" "}{costInCredits(budget.data.previewsUsd, locale)}{" "}
+                    <T source={period === "month" ? "of it today." : "of it today. It resets at midnight UTC."} />
+                  </TooltipContent>
                 </Tooltip>
               ) : null}
             </span>

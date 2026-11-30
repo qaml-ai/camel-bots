@@ -11,7 +11,7 @@ import { keys, refreshCreditsToday, useBots, useCredits, useCreditsToday, useMe,
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { UsageRing } from "@/components/discord/usage-ring";
-import { useBotsCopy } from "@/components/discord/usage-card";
+import { BotsPoolSubtitle, useBotsCopy } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { translate, useI18n } from "@/i18n";
 import {
@@ -50,7 +50,7 @@ export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
       .then((outcome) => {
         if (!active || !outcome) return;
         if (outcome.state === "canceled") {
-          setCheckoutBanner({ tone: "info", text: "Checkout canceled. Nothing was charged." });
+          setCheckoutBanner({ tone: "info", text: translate("Checkout canceled. Nothing was charged.") });
           return;
         }
         setCheckoutBanner({
@@ -134,7 +134,7 @@ export function CreditsView({
         >
           <span>{checkoutBanner.text}</span>
           {onDismissBanner ? (
-            <button type="button" onClick={onDismissBanner} aria-label="Dismiss" className="rounded p-0.5 opacity-75 hover:opacity-100">
+            <button type="button" onClick={onDismissBanner} aria-label={t("Dismiss")} className="rounded p-0.5 opacity-75 hover:opacity-100">
               <X aria-hidden className="size-4" />
             </button>
           ) : null}
@@ -142,9 +142,10 @@ export function CreditsView({
       ) : null}
       <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">
         {monthly ? (
-          t("Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.", {
+          t("Free accounts include {monthly} AI credits a month, shared by camel-builder and your bots. After that, they use your credits. New accounts also get {welcome} welcome credits that last {days} days.", {
             monthly: number(FREE_TIER.monthlyCredits),
             welcome: number(FREE_TIER.welcomeCredits),
+            days: number(FREE_TIER.welcomeDays),
           })
         ) : (
           <>
@@ -249,7 +250,7 @@ function Balance({ ledger, tier, monthly, offerFree }: { ledger: CreditLedger; t
 
 /** Compact current-plan summary with progressive disclosure for limits; keeps AI usage front and center above the fold. */
 function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits }) {
-  const { locale } = useI18n();
+  const { t, locale, number } = useI18n();
   const id = useId();
   const limitsId = useId();
   const upgradeRef = useRef<HTMLButtonElement>(null);
@@ -260,11 +261,11 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
   const plan = credits?.plan ?? null;
   const canManageStripe = plan?.provider === "stripe" || (billing.hasPortal && billing.subscriptionProvider === "stripe");
   const planStatus = plan?.renewsAt
-    ? `Renews ${shortDate(plan.renewsAt, locale)}`
+    ? t("Renews {date}", { date: shortDate(plan.renewsAt, locale) })
     : plan?.endsAt
-      ? `Ends ${shortDate(plan.endsAt, locale)}`
+      ? t("Ends {date}", { date: shortDate(plan.endsAt, locale) })
       : tier === "free"
-        ? "Free forever"
+        ? t("Free forever")
         : null;
 
   const handlePortal = async () => {
@@ -278,18 +279,20 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
     }
   };
 
-  const botsText = limits.maxLiveBots === 1 ? "1 live bot" : `Up to ${limits.maxLiveBots} live bots`;
-  const serversText = limits.maxServersPerBot === null ? "Unlimited servers" : `Up to ${limits.maxServersPerBot} servers per bot`;
-  const capacityText = tier === "pro" ? "Scale (25×)" : tier === "plus" ? "High (5×)" : "Standard";
-  const summaryLine = `${botsText} · ${serversText} · ${limits.capacityLabel} bot capacity`;
+  const upTo = (n: number) => t("Up to {n}", { n: number(n) });
+  const botsText = limits.maxLiveBots === 1 ? t("1 live bot") : t("Up to {n} live bots", { n: number(limits.maxLiveBots) });
+  const serversText = limits.maxServersPerBot === null ? t("Unlimited servers") : t("Up to {n} servers per bot", { n: number(limits.maxServersPerBot) });
+  const capacity = limits.capacityLabel === "Scale" ? t("Scale bot capacity") : limits.capacityLabel === "High" ? t("High bot capacity") : t("Standard bot capacity");
+  const capacityText = tier === "pro" ? t("Scale (25×)") : tier === "plus" ? t("High (5×)") : t("Standard");
+  const summaryLine = `${botsText} · ${serversText} · ${capacity}`;
 
   const specs = [
-    { label: "Live bots", value: limits.maxLiveBots === 1 ? "1" : `Up to ${limits.maxLiveBots}` },
-    { label: "Custom Discord bot", value: limits.maxByobApps === 0 ? "Shared camelBot" : limits.maxByobApps === 1 ? "1 bot" : `Up to ${limits.maxByobApps} bots` },
-    { label: "Servers per bot", value: limits.maxServersPerBot === null ? "Unlimited" : `Up to ${limits.maxServersPerBot}` },
-    { label: "Remove branding", value: limits.madeWithFreeBots === null ? "All bots" : limits.madeWithFreeBots === 0 ? "100 cr / mo" : `Up to ${limits.madeWithFreeBots} bots` },
-    { label: "Collaborators", value: limits.maxCollaboratorsPerBot === 0 ? "—" : `${limits.maxCollaboratorsPerBot} / bot` },
-    { label: "Bot data & traffic", value: capacityText },
+    { label: t("Live bots"), value: limits.maxLiveBots === 1 ? number(1) : upTo(limits.maxLiveBots) },
+    { label: t("Custom Discord bot"), value: limits.maxByobApps === 0 ? t("Shared camelBot") : limits.maxByobApps === 1 ? t("1 bot") : t("Up to {n} bots", { n: number(limits.maxByobApps) }) },
+    { label: t("Servers per bot"), value: limits.maxServersPerBot === null ? t("Unlimited") : upTo(limits.maxServersPerBot) },
+    { label: t("Remove branding"), value: limits.madeWithFreeBots === null ? t("All bots") : limits.madeWithFreeBots === 0 ? t("{credits} credits every 30 days", { credits: number(100) }) : t("Up to {n} bots", { n: number(limits.madeWithFreeBots) }) },
+    { label: t("Collaborators"), value: limits.maxCollaboratorsPerBot === 0 ? "—" : t("{n} per bot", { n: number(limits.maxCollaboratorsPerBot) }) },
+    { label: t("Bot data & traffic"), value: capacityText },
   ];
 
   // Consistent icons across the entire app: Zap for Plus, Sparkles for Pro, Gauge for Free.
@@ -300,7 +303,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="grid min-w-0 flex-1 gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Label id={id}>Your plan</Label>
+            <Label id={id}>{t("Your plan")}</Label>
             <span
               className={cn(
                 "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold",
@@ -312,7 +315,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               )}
             >
               <TierIcon aria-hidden className="size-3.5" />
-              {limits.name}
+              {tier === "free" ? t("Free") : limits.name}
             </span>
             {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
           </div>
@@ -325,7 +328,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               onClick={() => setShowLimits((was) => !was)}
               className="inline-flex items-center gap-0.5 rounded-sm text-xs font-medium text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
-              {showLimits ? "Hide limits" : "See all limits"}
+              {showLimits ? t("Hide limits") : t("See all limits")}
               <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", showLimits && "rotate-180")} />
             </button>
           </div>
@@ -341,7 +344,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               onClick={() => void handlePortal()}
               className="max-sm:flex-1"
             >
-              {portalBusy ? "Opening…" : "Manage subscription"}
+              {portalBusy ? t("Opening…") : t("Manage subscription")}
             </Button>
           ) : null}
           {tier === "free" ? (
@@ -353,7 +356,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               className="px-4 font-semibold max-sm:flex-1"
               onClick={() => openPaywall("menu", upgradeRef.current)}
             >
-              Upgrade plan
+              {t("Upgrade plan")}
             </Button>
           ) : tier === "plus" ? (
             <Button
@@ -364,7 +367,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               className="max-sm:flex-1"
               onClick={() => openPaywall("menu", upgradeRef.current)}
             >
-              Upgrade to Pro
+              {t("Upgrade to Pro")}
             </Button>
           ) : null}
         </div>
@@ -416,7 +419,7 @@ function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; t
   const day = ledger.today;
   // Who used the most comes first. A deleted bot only when it used something today.
   const rows = (day?.pools ?? [])
-    .map(row => ({ row, name: poolName(ledger, row.pool), usage: day ? usageOf(row, { balance: ledger.balance, forecast: today?.forecast ?? null, resetsAt: day.resetsAt }, now, locale) : null, used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits) }))
+    .map(row => ({ row, name: poolName(ledger, row.pool), usage: day ? usageOf(row, { balance: ledger.balance, forecast: today?.forecast ?? null, resetsAt: day.resetsAt, period: day.period }, now, locale) : null, used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits) }))
     .filter(entry => entry.row.pool === "builder")
     .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
   const [opened, setOpened] = useState<string | null | undefined>(undefined);
@@ -432,7 +435,7 @@ function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; t
           </span>
         ) : null}
       </div>
-      {!day ? <p className="px-1.5 pb-3 text-[13px] text-muted-foreground">{t("Today's free AI couldn't be read just now.")}</p> : (
+      {!day ? <p className="px-1.5 pb-3 text-[13px] text-muted-foreground">{t(monthly ? "This month's free AI couldn't be read just now." : "Today's free AI couldn't be read just now.")}</p> : (
         <ul className="grid grid-cols-[16px_34px_140px_minmax(0,1fr)_max-content] gap-x-3 max-md:grid-cols-[16px_34px_minmax(0,1fr)_max-content]">
           {rows.map(entry => (
             <PoolRow key={entry.row.pool} ledger={ledger} entry={entry} faces={faces} open={open === entry.row.pool} onToggle={() => setOpened(open === entry.row.pool ? null : entry.row.pool)} />
@@ -461,7 +464,7 @@ function BotsPoolRow({ today, bots, ledger, now, open, onToggle }: { today: Cred
       {open ? <ChevronDown className="size-4 text-muted-foreground max-md:row-span-2" /> : <ChevronRight className="size-4 text-muted-foreground max-md:row-span-2" />}
       <span className="max-md:row-span-2"><UsageRing usage={usage} avatar={26} gap={1.5} thickness={2.5} reserve><span className="grid size-[26px] place-items-center rounded-full bg-secondary"><Zap className={cn("size-3.5", usage.state === "credits" ? "text-gold" : usage.state === "out" ? "text-dc-red-soft" : "text-dc-blurple-text")} /></span></UsageRing></span>
       <span className="min-w-0 truncate text-sm font-medium text-dc-strong">{t("Your bots")}</span>
-      <span data-slot="usage-middle" className="text-[13px] text-dc-subtle max-md:col-start-3 max-md:row-start-2">{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}. {usage.state === "free" ? names.length === 1 ? t("Used by your bot") : t("Shared by all {n} bots", { n: n(names.length) }) : <span className={usage.state === "credits" ? "text-gold" : "text-dc-red-soft"}>{usage.state === "credits" ? t("On your credits") : t("Out of credits")}</span>}</span>
+      <span data-slot="usage-middle" className="text-[13px] text-dc-subtle max-md:col-start-3 max-md:row-start-2">{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}. {usage.state === "free" ? <BotsPoolSubtitle period={usage.period} count={names.length} /> : <span className={usage.state === "credits" ? "text-gold" : "text-dc-red-soft"}>{usage.state === "credits" ? t("On your credits") : t("Out of credits")}</span>}</span>
       <span className="text-right text-[13px] whitespace-nowrap text-dc-subtle tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used.reduce((sum, entry) => sum + entry.used, 0)) })}</span>
     </button>
     {open ? <div id={id} className="col-span-full grid grid-cols-subgrid gap-y-2 px-1.5">
@@ -471,7 +474,7 @@ function BotsPoolRow({ today, bots, ledger, now, open, onToggle }: { today: Cred
         <span data-slot="usage-middle" className="text-dc-subtle max-md:col-start-3 max-md:row-start-2">{row.paidCredits > 0 ? t("{free} free, then {paid} from your credits.", { free: n(row.freeCredits), paid: n(row.paidCredits) }) : t("All free")}</span>
         <b className="text-right font-semibold whitespace-nowrap text-dc-strong tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used) })}</b>
       </div>)}
-      {used.filter(entry => entry.used === 0).length ? <p className="col-start-2 -col-end-1 text-xs text-muted-foreground">{t("{names} used none today.", { names: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(used.filter(entry => entry.used === 0).map(entry => entry.bot.name)) })}</p> : null}
+      {used.filter(entry => entry.used === 0).length ? <p className="col-start-2 -col-end-1 text-xs text-muted-foreground">{t(usage.period === "month" ? "{names} used none this month." : "{names} used none today.", { names: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(used.filter(entry => entry.used === 0).map(entry => entry.bot.name)) })}</p> : null}
       {willStop || usage.state !== "free" ? <div className="col-start-2 -col-end-1 flex flex-wrap items-center gap-2">
         <div className="min-w-40 flex-1 text-xs leading-[17px]">
           {willStop ? <p className="text-gold">{t("AI replies stop in about {time}.", { time: usage.runsOutIn! })}</p> : null}
@@ -519,17 +522,21 @@ function PoolRow({ ledger, entry, faces, open, onToggle }: { ledger: CreditLedge
 }
 
 /** An open row: what its pool used today by kind, how much was free and how much came from the credits, and the pace. */
-function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledger: CreditLedger; row: TodayRow; usage: Usage | null; used: number }) {
+export function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledger: CreditLedger; row: TodayRow; usage: Usage | null; used: number }) {
   const { t, locale } = useI18n();
   const n = (value: number) => whole(value, locale);
   const kinds = todaysKinds(ledger, row.pool);
   const most = Math.max(1, ...kinds.map(kind => kind.credits));
+  const monthly = ledger.today?.period === "month";
   const sum = row.paidCredits > 0
-    ? t("{total} in all. The first {free} were free. Then {paid} came from your credits.", { total: n(used), free: n(row.freeCredits), paid: n(row.paidCredits) })
-    : t("{total} in all.", { total: n(used) });
+    ? t(monthly
+      ? "{total} in all this month. The first {free} were free. Then {paid} came from your credits."
+      : "{total} in all. The first {free} were free. Then {paid} came from your credits.",
+      { total: n(used), free: n(row.usedCredits), paid: n(row.paidCredits) })
+    : t(monthly ? "{total} in all this month." : "{total} in all.", { total: n(used) });
   const pace = usage?.state !== "credits" || usage.lasts === null ? null
-    : usage.lasts || !usage.runsOutIn ? t("At today's pace, your credits should last until the reset.")
-    : t("At today's pace, your credits run out in about {time}.", { time: usage.runsOutIn });
+    : usage.lasts || !usage.runsOutIn ? t("At this pace, your credits should last until the reset.")
+    : t("At this pace, your credits run out in about {time}.", { time: usage.runsOutIn });
   return (
     <div id={id} className="col-span-full flex flex-col gap-[9px] pr-5 pl-[66px] max-md:pr-3 max-md:pl-9">
       {kinds.length ? (

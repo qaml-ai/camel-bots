@@ -45,7 +45,7 @@ describe("usageLevel", () => {
     expect(usageLevel({ ...input, budget: undefined }, NOW)).toBeNull();
     expect(usageLevel({ ...input, budget: { ...input.budget, dailyUsd: 0, spentUsd: 1 } }, NOW)).toBeNull();
   });
-  it("remembers refusals and low dismissals for only their UTC day; out cannot be dismissed", () => {
+  it("remembers refusals and daily low dismissals for their UTC day; out cannot be dismissed", () => {
     const low = { ...input, budget: { ...input.budget, spentUsd: 0.85 }, lowClosedOn: today };
     expect(usageLevel(low, NOW)).toBeNull();
     expect(usageLevel(low, NOW + 86_400_000)).toBe("low");
@@ -53,6 +53,12 @@ describe("usageLevel", () => {
     expect(usageLevel({ ...input, outOn: today }, NOW + 86_400_000)).toBeNull();
     expect(usageLevel({ ...low, budget: { ...input.budget, spentUsd: 1 } }, NOW)).toBe("out");
     expect(usageLevel({ ...input, credits: { ...credits, balance: -5 }, outOn: today }, NOW)).toBe("out");
+  });
+  it("keeps a monthly low dismissal through the last UTC day of the month", () => {
+    const low = { ...input, credits: { ...credits, freePeriod: "month" as const }, budget: { ...input.budget, spentUsd: 0.85 } };
+    expect(usageLevel(low, NOW)).toBe("low");
+    expect(usageLevel({ ...low, lowClosedOn: today }, Date.parse("2026-10-31T23:59:59Z"))).toBeNull();
+    expect(usageLevel({ ...low, lowClosedOn: today }, Date.parse("2026-11-01T00:00:00Z"))).toBe("low");
   });
 });
 

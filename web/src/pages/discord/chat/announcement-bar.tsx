@@ -40,7 +40,7 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   const budget = useBuilderBudget(!!me?.credits);
   const { outOn, lowClosedOn } = usePaywall();
   const usage = usageLevel({ budget: budget.data, budgetDay: budget.dataUpdatedAt ? utcDay(budget.dataUpdatedAt) : null, credits: me?.credits ?? null, outOn, lowClosedOn });
-  // With credits held: whether they'll last, and camel-builder's free AI nearly used (closed for the day by ×).
+  // With credits held, show whether they'll last or camel-builder is close to using them.
   const today = useCreditsToday(!!me?.credits).data;
   const credits = creditsBar(today, useClosedBars(me?.id));
   const announcement = useAnnouncementWindow();

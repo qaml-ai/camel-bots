@@ -125,7 +125,7 @@ export function AccountMenu({ me }: { me: Me }) {
 }
 
 /**
- * Free AI today: two fixed tiles and the credits card, with Buy credits always in the menu below.
+ * Free AI for the current day or month, shown in two tiles above the credits card.
  */
 function UsageBlock({ today, bots }: { today: CreditsToday; bots: readonly Bot[] }) {
   const { t, locale } = useI18n();
@@ -133,14 +133,15 @@ function UsageBlock({ today, bots }: { today: CreditsToday; bots: readonly Bot[]
   const builder = poolUsage(today, "builder", now, locale);
   const pool = botsUsage(today, now, locale);
   const balance = today.balance ?? 0;
+  const heading = t(today.period === "month" ? "Free AI this month" : "Free AI today");
   const n = (value: number) => whole(value, locale);
   const line = balance < 0
     ? t("You owe {count} credits from a refund. Your next purchase pays them first.", { count: n(-balance) })
     : balance === 0 ? t("No credits left.") : t("Shared by camel-builder and your bots. Used only after their free AI runs out.");
   return (
-    <DropdownMenuGroup aria-label={t("Free AI today")} className="flex flex-col gap-2 px-0.5 pt-1.5 pb-1">
+    <DropdownMenuGroup aria-label={heading} className="flex flex-col gap-2 px-0.5 pt-1.5 pb-1">
       <div className="flex items-center justify-between gap-2 px-1.5">
-        <span className="text-xs font-semibold tracking-[0.02em] text-muted-foreground uppercase">{t("Free AI today")}</span>
+        <span className="text-xs font-semibold tracking-[0.02em] text-muted-foreground uppercase">{heading}</span>
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
           <Clock aria-hidden className="size-3" />
           {t("Resets in {time}", { time: resetsIn(today.resetsAt, now, locale) })}

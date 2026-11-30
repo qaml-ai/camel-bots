@@ -37,21 +37,26 @@ export function useUsageLines() {
   const { t, locale } = useI18n();
   return (usage: Usage): string[] => {
     const n = (value: number) => whole(value, locale);
+    const monthly = usage.period === "month";
     if (usage.state === "free") {
-      const first = t("{left} of today's free AI left.", { left: n(usage.row.leftCredits) });
+      const first = t(monthly ? "{left} of this month's free AI left." : "{left} of today's free AI left.", { left: n(usage.row.leftCredits) });
       if (usage.balance > 0) return [first, t("After that, it keeps going on your credits.")];
       return [first, t("After that, camel-builder stops until the reset.")];
     }
     if (usage.state === "credits") {
-      const pace = usage.lasts === null ? [] : usage.lasts || !usage.runsOutIn ? [t("At today's pace, your credits should last until the reset.")] : [t("At today's pace, your credits run out in about {time}.", { time: usage.runsOutIn })];
-      return [t("Used up its free AI for today."), t("{paid} from your credits so far today.", { paid: n(usage.row.paidCredits) }), ...pace];
+      const pace = usage.lasts === null ? [] : usage.lasts || !usage.runsOutIn ? [t("At this pace, your credits should last until the reset.")] : [t("At this pace, your credits run out in about {time}.", { time: usage.runsOutIn })];
+      return [
+        ...(usage.row.freeCredits > 0 ? [t(monthly ? "Used up this month's free AI." : "Used up its free AI for today.")] : []),
+        t(monthly ? "{paid} from your credits so far this month." : "{paid} from your credits so far today.", { paid: n(usage.row.paidCredits) }),
+        ...pace,
+      ];
     }
     return [t("camel-builder's free AI and your credits are used up."), t("It can't reply until the reset.")];
   };
 }
 
 /**
- * A rail icon's hover card (D2's): its name and status line, the state's chip, a bar of today's free AI beside the
+ * A rail icon's hover card (D2's): its name and status line, the state's chip, a bar of free AI beside the
  * credits held, what that means in a few lines, and when free AI resets, with Buy credits when it's out or the
  * credits won't last. `onBuy`: the paywall.
  */
@@ -81,7 +86,7 @@ export function UsageCard({ name, sub, usage, onBuy }: { name: string; sub?: str
         </div>
         <div className="flex gap-[3px] text-xs leading-4 tabular-nums">
           <span className="flex flex-[4] flex-col">
-            <span className="text-muted-foreground">{t("Free AI today")}</span>
+            <span className="text-muted-foreground">{t(usage.period === "month" ? "Free AI this month" : "Free AI today")}</span>
             <span className="font-semibold text-dc-strong">{t("{left} of {free}", { left: n(usage.row.leftCredits), free: n(usage.row.freeCredits) })}</span>
           </span>
           <span className="flex flex-[6] flex-col">
@@ -118,7 +123,9 @@ export function useBotsCopy() {
     const stopAt = today.botsForecast?.repliesStopAt;
     const freeTime = freeAt ? timeLeft(Date.parse(freeAt) - now, locale) : null;
     const gap = stopAt ? timeLeft(Date.parse(today.resetsAt) - Date.parse(stopAt), locale) : null;
-    const poolFact = most ? t("{left} of {total} free AI left. {name} used most of it.", { left, total, name: most }) : t("{left} of {total} free AI left today.", { left, total });
+    const freeLeft = t(usage.period === "month" ? "{left} of {total} free AI left this month." : "{left} of {total} free AI left today.", { left, total });
+    // In monthly mode camel-builder spends the same pool, so the top bot may not have used most of it.
+    if (usage.period === "month") most = undefined;
     const willStop = showTimeWarning(usage);
     if (usage.state === "out") return {
       head: t("Out of credits. No AI replies."),
@@ -127,7 +134,7 @@ export function useBotsCopy() {
     if (usage.state === "credits") return {
       head: willStop ? t("AI replies stop in about {time}.", { time: usage.runsOutIn! }) : t("Free AI is used up. Your bots are on your credits now."),
       lines: gap ? [t("Your bots would go about {gap} without AI replies before free AI is back. More credits keep them going.", { gap })]
-        : usage.lasts ? [t("At today's pace, your credits should last until the reset.")] : [],
+        : usage.lasts ? [t("At this pace, your credits should last until the reset.")] : [],
     };
     if (willStop) return {
       head: t("AI replies stop in about {time}.", { time: usage.runsOutIn! }),
@@ -137,14 +144,20 @@ export function useBotsCopy() {
         : [t("After that, no AI replies until free AI is back.")])],
     };
     if (usage.free <= 0.25) return {
-      head: poolFact,
-      lines: [usage.balance > 0 ? (usage.lasts ? t("At today's pace, your credits should last until the reset.") : t("When free AI runs out, your bots use your credits.")) : t("When it runs out, your bots get no AI replies until free AI is back.")],
+      head: most ? t("{left} of {total} free AI left. {name} used most of it.", { left, total, name: most }) : freeLeft,
+      lines: [usage.balance > 0 ? (usage.lasts ? t("At this pace, your credits should last until the reset.") : t("When free AI runs out, your bots use your credits.")) : t("When it runs out, your bots get no AI replies until free AI is back.")],
     };
     return {
-      head: t("{left} of {total} free AI left today.", { left, total }),
+      head: freeLeft,
       lines: [usage.balance > 0 ? t("When it runs out, your {n} credits keep your bots going.", { n: balance }) : t("When it runs out, your bots get no AI replies until free AI is back.")],
     };
   };
+}
+
+export function BotsPoolSubtitle({ period, count }: { period: Usage["period"]; count: number }) {
+  const { t, locale } = useI18n();
+  if (period === "month") return t("Shared with camel-builder");
+  return count === 1 ? t("Used by your bot") : t("Shared by all {n} bots", { n: whole(count, locale) });
 }
 
 export function BotsUsageCard({ today, bots, usage, onBuy, onSeeAll, sheet = false }: {
@@ -161,7 +174,7 @@ export function BotsUsageCard({ today, bots, usage, onBuy, onSeeAll, sheet = fal
     <div className="flex items-start justify-between gap-2">
       <span className="flex items-center gap-[9px]">
         <span className="grid size-[26px] flex-none place-items-center rounded-full bg-secondary"><Zap className="size-[15px]" /></span>
-        <span className="grid"><span className="text-sm font-semibold text-dc-strong">{t("Your bots' AI")}</span><span className="text-xs text-muted-foreground">{bots.length === 1 ? t("Used by your bot") : t("Shared by all {n} bots", { n: n(bots.length) })}</span></span>
+        <span className="grid"><span className="text-sm font-semibold text-dc-strong">{t("Your bots' AI")}</span><span className="text-xs text-muted-foreground"><BotsPoolSubtitle period={usage.period} count={bots.length} /></span></span>
       </span>
       <UsageChip state={usage.state} />
     </div>
@@ -169,12 +182,12 @@ export function BotsUsageCard({ today, bots, usage, onBuy, onSeeAll, sheet = fal
     <div>
       <div aria-hidden className="flex h-2 gap-[3px]"><span className="flex-[4] overflow-hidden rounded bg-input"><span className="block h-full rounded bg-brand" style={{ width: `${usage.free * 100}%` }} /></span><span className={cn("flex-[6] rounded", usage.balance <= 0 ? "bg-input" : usage.state === "credits" ? "bg-gold" : "bg-gold/32")} /></div>
       <div className="mt-1.5 flex gap-[3px] text-xs leading-4 tabular-nums">
-        <span className="flex flex-[4] flex-col"><span className="text-muted-foreground">{t("Free AI today")}</span><b className="font-semibold text-dc-strong">{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}</b></span>
+        <span className="flex flex-[4] flex-col"><span className="text-muted-foreground">{t(usage.period === "month" ? "Free AI this month" : "Free AI today")}</span><b className="font-semibold text-dc-strong">{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}</b></span>
         <span className="flex flex-[6] flex-col"><span className="text-muted-foreground">{t("Your credits")}</span><b className={cn("font-semibold", usage.balance > 0 ? "text-gold" : "text-dc-red-soft")}>{n(usage.balance)}</b></span>
       </div>
     </div>
     <div className="grid gap-[5px]">
-      <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{t("Used most today")}</span><Link {...settingsLink("credits")} onClick={onSeeAll} className={cn("text-dc-subtle hover:underline", sheet && "-my-3.5 inline-flex min-h-11 items-center")}>{t("See every bot ›")}</Link></div>
+      <div className="flex justify-between gap-2 text-xs text-muted-foreground"><span>{t(usage.period === "month" ? "Used most this month" : "Used most today")}</span><Link {...settingsLink("credits")} onClick={onSeeAll} className={cn("text-dc-subtle hover:underline", sheet && "-my-3.5 inline-flex min-h-11 items-center")}>{t("See every bot ›")}</Link></div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-dc-subtle">
         {used.slice(0, 2).map(({ bot, used }) => <span key={bot.id} className="inline-flex items-center gap-[5px]"><BotPicture {...faceOf(bot)} className="size-4 text-[16px]" />{bot.name}<b className="font-semibold text-dc-strong">{t("{n} used", { n: n(used) })}</b></span>)}
         {used.length > 2 ? <span className="text-muted-foreground">{t("+{n} more", { n: n(used.length - 2) })}</span> : null}
@@ -197,9 +210,11 @@ export function BotUsageCard({ bot, sub, note, today }: { bot: Bot; sub: string;
   const total = row.freeCredits + row.paidCredits;
   const usage = botsUsage(today, Date.now(), locale);
   const out = usage?.state === "out" && bot.status !== "draft";
+  const monthly = today.period === "month";
   const line = out ? row.usesAi ? t("No AI replies until free AI is back in {time}.", { time: usage.resetsIn }) : t("Doesn’t use AI, so it keeps working.")
-    : row.paidCredits > 0 ? t("Used {n} today, {paid} from your credits.", { n: whole(total, locale), paid: whole(row.paidCredits, locale) })
-    : total > 0 ? t("Used {n} of your bots’ free AI today.", { n: whole(total, locale) }) : t("Hasn’t used any AI today.");
+    : row.paidCredits > 0 ? t(monthly ? "Used {n} this month, {paid} from your credits." : "Used {n} today, {paid} from your credits.", { n: whole(total, locale), paid: whole(row.paidCredits, locale) })
+    : total > 0 ? t(monthly ? "Used {n} of your free AI this month." : "Used {n} of your bots’ free AI today.", { n: whole(total, locale) })
+    : t(monthly ? "Hasn’t used any AI this month." : "Hasn’t used any AI today.");
   return <div className="grid gap-1 text-left font-normal">
     <b className="text-sm text-dc-strong">{bot.name}</b><span className="text-xs text-muted-foreground">{sub}</span>
     {note ? <span className="text-xs text-dc-text">{note}</span> : null}
@@ -215,7 +230,13 @@ export function BotUsageTile({ bot, today }: { bot: Bot; today: CreditsToday }) 
   const row = today.bots.find(row => row.bot === bot.id), pool = today.botsPool;
   if (!row || !pool) return null;
   const n = (value: number) => whole(value, locale);
-  const others = Math.max(0, pool.usedCredits - row.freeCredits);
+  const monthly = today.period === "month";
+  const others = monthly
+    ? today.bots.reduce((sum, other) => other.bot === bot.id ? sum : sum + other.freeCredits, 0)
+    : Math.max(0, pool.usedCredits - row.freeCredits);
+  const builder = monthly
+    ? Math.max(0, pool.usedCredits - today.bots.reduce((sum, bot) => sum + bot.freeCredits, 0))
+    : 0;
   const now = Date.now();
   const usage = botsUsage(today, now, locale);
   const willStop = showTimeWarning(usage);
@@ -223,18 +244,19 @@ export function BotUsageTile({ bot, today }: { bot: Bot; today: CreditsToday }) 
   const copy = usage?.state === "free" && usage.balance > 0 && willStop ? botsCopy(usage, today, undefined, now) : null;
   const most = [...today.bots].sort((a, b) => b.freeCredits + b.paidCredits - a.freeCredits - a.paidCredits)[0]?.bot === bot.id;
   return <div className="grid content-start gap-0.5 rounded-xl border bg-card px-4 py-3">
-    <Link {...settingsLink("credits")} className="flex items-center justify-between text-xs text-muted-foreground">{t("AI today")}<ChevronRight className="size-3.5" /></Link>
+    <Link {...settingsLink("credits")} className="flex items-center justify-between text-xs text-muted-foreground">{t(monthly ? "AI this month" : "AI today")}<ChevronRight className="size-3.5" /></Link>
     <b className="text-lg text-dc-strong">{t("{n} used", { n: n(row.freeCredits + row.paidCredits) })}</b>
     {out ? <span className="text-xs text-dc-red-soft">{t("Out of credits. No AI replies.")}</span> : willStop ? <span className="text-xs text-gold">{t("AI replies stop in about {time}.", { time: usage!.runsOutIn! })}</span> : null}
     <span className="text-xs text-dc-subtle">{row.paidCredits > 0 ? t("{free} free, then {paid} from your credits.", { free: n(row.freeCredits), paid: n(row.paidCredits) }) : t("All free")}</span>
-    <div className="mt-2 flex justify-between gap-2 text-xs text-muted-foreground"><span>{t("Your bots' free AI")}</span><span>{pool.leftCredits > 0 ? t("{left} of {total} left", { left: n(pool.leftCredits), total: n(pool.freeCredits) }) : t("Used up")}</span></div>
-    <div aria-hidden className="mt-[5px] flex h-2 gap-0.5">{[{ value: pool.leftCredits, color: "bg-brand" }, { value: row.freeCredits, color: "bg-[#b5bac1]" }, { value: others, color: "bg-[#555762]" }].filter(part => part.value > 0).map(part => <span key={part.color} className={cn("min-w-[3px] rounded", part.color)} style={{ flex: part.value }} />)}</div>
+    <div className="mt-2 flex justify-between gap-2 text-xs text-muted-foreground"><span>{t(monthly ? "Your free AI" : "Your bots' free AI")}</span><span>{pool.leftCredits > 0 ? t("{left} of {total} left", { left: n(pool.leftCredits), total: n(pool.freeCredits) }) : t("Used up")}</span></div>
+    <div aria-hidden className="mt-[5px] flex h-2 gap-0.5">{[{ value: pool.leftCredits, color: "bg-brand" }, { value: row.freeCredits, color: "bg-[#b5bac1]" }, { value: others, color: "bg-[#555762]" }, { value: builder, color: "bg-[#80848e]" }].filter(part => part.value > 0).map(part => <span key={part.color} className={cn("min-w-[3px] rounded", part.color)} style={{ flex: part.value }} />)}</div>
     <div className="mt-[7px] flex flex-wrap gap-x-3.5 gap-y-1 text-xs text-dc-subtle">
       {pool.leftCredits > 0 ? <span className="flex items-center gap-1"><i aria-hidden className="size-[7px] rounded-sm bg-brand" />{t("Left {n}", { n: n(pool.leftCredits) })}</span> : null}
       <span className="flex items-center gap-1"><i aria-hidden className="size-[7px] rounded-sm bg-[#b5bac1]" />{bot.name} {n(row.freeCredits)}</span>
       <span className="flex items-center gap-1"><i aria-hidden className="size-[7px] rounded-sm bg-[#555762]" />{t("Other bots {n}", { n: n(others) })}</span>
+      {builder > 0 ? <span className="flex items-center gap-1"><i aria-hidden className="size-[7px] rounded-sm bg-[#80848e]" />{t("camel-builder {n}", { n: n(builder) })}</span> : null}
     </div>
-    {usage?.state === "free" && showUsageRing(usage) && most ? <span className="mt-1.5 text-xs text-dc-subtle">{t("{name} used the most today.", { name: bot.name })}</span> : null}
+    {usage?.state === "free" && showUsageRing(usage) && most ? <span className="mt-1.5 text-xs text-dc-subtle">{t(monthly ? "{name} used the most this month." : "{name} used the most today.", { name: bot.name })}</span> : null}
     {copy ? <div className="mt-1.5 text-xs text-dc-subtle">{copy.lines.map(line => <p key={line}>{line}</p>)}</div> : null}
     {usage ? <span className="mt-1.5 text-xs text-muted-foreground">{usage.state === "free" ? t("Free AI refills in {time}", { time: usage.resetsIn }) : t("Free AI back in {time}", { time: usage.resetsIn })}</span> : null}
     {willStop || out ? <button type="button" onClick={() => openPaywall("menu")} className="mt-1.5 h-6 justify-self-start rounded bg-brand px-2.5 text-xs font-semibold text-white">{t("Buy credits")}</button> : null}

@@ -4,9 +4,9 @@ import type { Bot, CreditsToday, Me } from "@/api/types";
 import { mockCredits } from "@/api/mock/credits";
 import { mockBuilderBudget, mockCreditsToday, USAGE_SCENARIOS } from "@/api/mock/usage";
 import { aiTodayLine } from "@/lib/credits";
-import { botsUsage } from "@/lib/usage";
+import { botsUsage, poolUsage } from "@/lib/usage";
 import { UsageRing } from "./usage-ring";
-import { BotsUsageCard, BotUsageTile } from "./usage-card";
+import { BotsUsageCard, BotUsageCard, BotUsageTile, UsageCard } from "./usage-card";
 import { Rail } from "./rail";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -64,6 +64,61 @@ test("one ring: none with plenty, blue plus its track when low, full gold despit
   expect(render("moment3")).not.toContain("stroke-dasharray");
   expect(render("moment4")).toContain("lucide-clock");
   expect(text(render("moment4"))).toContain("5h");
+});
+
+const monthly = (): CreditsToday => ({
+  ...snapshot("moment2"), period: "month", resetsAt: "2026-12-01T00:00:00Z",
+  pools: [{ pool: "builder", freeCredits: 100, leftCredits: 20, usedCredits: 41, paidCredits: 0 }],
+  botsPool: { freeCredits: 100, usedCredits: 80, leftCredits: 20, heldCredits: 0 },
+  botsForecast: { poolRunsOutAt: null, repliesStopAt: null, lastsUntilReset: true },
+});
+
+test("the builder card describes monthly free AI and skips the exhausted allowance line when there was none", () => {
+  const today = monthly();
+  const render = (day: CreditsToday) => text(renderToStaticMarkup(<UsageCard name="camel-builder" usage={poolUsage(day, "builder", NOW)!} onBuy={() => {}} />));
+  expect(render(today)).toContain("20 of this month's free AI left.");
+  expect(render(today)).toContain("Free AI this month");
+
+  const paid = { ...today, pools: [{ ...today.pools[0]!, leftCredits: 0, paidCredits: 7 }],
+    forecast: { fraction: 1, lastsUntilReset: true, runsOutAt: null } };
+  const html = render(paid);
+  expect(html).toContain("Used up this month's free AI.");
+  expect(html).toContain("7 from your credits so far this month.");
+  expect(html).toContain("At this pace, your credits should last until the reset.");
+  const noAllowance = { ...paid, pools: [{ ...paid.pools[0]!, freeCredits: 0, usedCredits: 0 }] };
+  expect(render(noAllowance)).toContain("7 from your credits so far this month.");
+  expect(render(noAllowance)).not.toContain("Used up this month's free AI.");
+  expect(render({ ...noAllowance, period: "day" })).not.toContain("Used up its free AI for today.");
+});
+
+test("monthly cards describe the shared pool and each bot's own spend", () => {
+  const today = monthly();
+  const renderPool = (visibleBots: Bot[]) => text(renderToStaticMarkup(<BotsUsageCard today={today} bots={visibleBots} usage={botsUsage(today, NOW)!} onBuy={() => {}} />));
+  const html = renderPool(bots);
+  for (const line of ["Shared with camel-builder", "Free AI this month", "Used most this month", "At this pace, your credits should last until the reset."]) expect(html).toContain(line);
+  expect(renderPool([])).toContain("20 of 100 free AI left this month.");
+  // camel-builder spends the same pool, so the top bot isn't said to have used most of it.
+  expect(html).toContain("20 of 100 free AI left this month.");
+  expect(html).not.toContain("used most of it.");
+
+  const botCard = (bot: Bot, day: CreditsToday) => text(renderToStaticMarkup(<BotUsageCard bot={bot} sub="" today={day} />));
+  expect(botCard(bots[0]!, today)).toContain("Used 34 of your free AI this month.");
+  expect(botCard(bots[4]!, today)).toContain("Hasn’t used any AI this month.");
+  const paid = { ...today, botsPool: { ...today.botsPool!, usedCredits: 100, leftCredits: 0 }, bots: snapshot("moment3").bots };
+  expect(botCard(bots[0]!, paid)).toContain("Used 91 this month, 52 from your credits.");
+});
+
+test("the monthly tile gives camel-builder its own segment after the other bots", () => {
+  const today = monthly();
+  const tile = (day: CreditsToday) => renderToStaticMarkup(<BotUsageTile bot={bots[0]!} today={day} />);
+  const markup = tile(today);
+  for (const line of ["AI this month", "Your free AI", "mochi used the most this month.", "Left 20mochi 34Other bots 5camel-builder 41"]) expect(text(markup)).toContain(line);
+  expect(markup).toMatch(/bg-\[#555762\]" style="flex:5".*bg-\[#80848e\]" style="flex:41"/);
+  const fractional = today.bots.map((row, i) => ({ ...row, freeCredits: [0.1, 0.2, 0.3][i] ?? 0 }));
+  const used = fractional.reduce((sum, row) => sum + row.freeCredits, 0);
+  const botsOnly = tile({ ...today, bots: fractional, botsPool: { ...today.botsPool!, usedCredits: used, leftCredits: 100 - used } });
+  expect(botsOnly).not.toContain("bg-[#80848e]");
+  expect(text(botsOnly)).not.toContain("camel-builder");
 });
 
 test("the rail has one bolt, no bot rings, keeps four green dots and badges only three AI bots when out", () => {

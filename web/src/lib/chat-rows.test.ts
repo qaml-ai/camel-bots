@@ -263,6 +263,14 @@ describe("a turn the model provider refused", () => {
     expect(blocks(chatRows([message], bots)).map((block) => block.kind === "text" && block.text)).toEqual(["Half of it", DAILY_LIMIT_MESSAGE]);
   });
 
+  it("says when monthly free AI returns after a credit-stopped turn", () => {
+    const stopped = refused("This end user is out of credit");
+    const rows = chatRows([stopped], bots, { balance: 0, freePeriod: "month" });
+    expect(blocks(rows)).toContainEqual(expect.objectContaining({
+      kind: "text", text: "camel-builder's AI for this month is used up. It comes back on the 1st of next month.", paywall: true,
+    }));
+  });
+
   it("keeps credit-stopped history plain and offers the paywall only on its last message with no credits", () => {
     const stopped = (id: string) => ({ ...refused("This end user has used today's allowance for builder, and their balance is $0.00"), id, parts: [text(`${id}-t`, "Half of it")] });
     const limits = (balance: number | null) => blocks(chatRows([stopped("a1"), stopped("a2")], bots, { balance })).filter(block => block.kind === "text" && block.key.endsWith("-limit"));
