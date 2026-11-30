@@ -34,8 +34,9 @@ import type { ReplayRun } from "./heal-verdict.ts";
  * - ctx.ai and ctx.decide are real (an AI timeout reproduces only so), paid by the attempt (`ai`, `decide`); without
  *   them, they fail.
  * - ctx.fetch: GET and HEAD go out through the outbound policy (`fetch`); any other method gets an empty 200 and does
- *   nothing. Game-server status, schedules, agent turns, voice, images and transcription do nothing (each says so,
+ *   nothing. Game-server status, schedules, agent turns, voice, image generation and transcription do nothing (each says so,
  *   the same on both versions, so a difference between them is the fix's).
+ * - renderSvg draws a gray placeholder for saved images and server pictures.
  */
 export interface ReplayInput {
   bot: string;
@@ -275,6 +276,11 @@ export async function replayEvents(input: ReplayInput): Promise<ReplayRun[]> {
 
 const off = (what: string) => async () => { throw new HostError(`${what} does nothing in a self-healing replay`); };
 
+const REPLAY_PICTURE = {
+  bytes: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaOkDAAMaAZMGJ77KAAAAAElFTkSuQmCC", "base64"),
+  contentType: "image/png",
+} as const;
+
 /** `shared`: the bot-wide copy, when the event runs in a server's (per-server storage). */
 function replayHost(input: ReplayInput, event: BotEvent, db: WorkerdBotDatabase, shared?: WorkerdBotDatabase): BotHost {
   const discord = new RecordingDiscordHost(event, { manifest: input.manifest, live: async () => true });
@@ -290,7 +296,10 @@ function replayHost(input: ReplayInput, event: BotEvent, db: WorkerdBotDatabase,
     games: { status: off("ctx.games.status") },
     ai: input.ai ?? off("ctx.ai"),
     transcribe: off("ctx.transcribe"),
-    images: { generate: off("ctx.images.generate") },
+    images: {
+      generate: off("ctx.images.generate"),
+      asset: async () => REPLAY_PICTURE, assetNames: async () => [], picture: async () => REPLAY_PICTURE,
+    },
     decide: input.decide ?? off("ctx.decide"),
     schedule: { every: async () => {}, at: async () => {}, cancel: async () => {} },
     agent: { send: async () => ({ turn: "replay" }), stop: async () => {}, reset: async () => {} },

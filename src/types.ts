@@ -639,7 +639,16 @@ export type LayoutContainer = { type: "container"; components: Array<Exclude<Lay
 export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | MessageRow;
 
 /** A file on a bot's message, as the bridge resolved it (the bot's bytes, or an image it made): src/discord/files.ts checks it. */
-export interface OutgoingFile { name: string; data: Uint8Array; contentType?: string }
+export interface OutgoingFile {
+  name: string;
+  data: Uint8Array;
+  contentType?: string;
+  /**
+   * Set by the bridge on a file ctx.images.renderSvg drew with one of a server's pictures (a pic_ id): like the picture
+   * itself, it posts only in that server (attachPictures), or in a DM sent from that server's events.
+   */
+  guild?: string;
+}
 
 /** `ctx.images.generate`'s request, as the bridge checked it: images to edit are an attachment's URL or bytes. */
 export interface ImageRequest {

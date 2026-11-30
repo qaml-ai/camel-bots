@@ -5,7 +5,7 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
-import { attachPictures, pictureIds, PictureReads } from "./pictures.ts";
+import { attachPictures, hasPictures, PictureReads } from "./pictures.ts";
 import type { PagePictures } from "../api/page-pictures.ts";
 import { camelRuleMessage, choseForDm, hasDmInvite, type CamelRule } from "./camel-app-rules.ts";
 import { AppDmsStopped } from "./dm-stops.ts";
@@ -1091,7 +1091,7 @@ export class DiscordBotHost implements DiscordHost {
   async #postMessage(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null,
     edit: boolean, channel: Snowflake) {
     // Preserve ordinary messages' validation and error order. Only pictures need storage after taking room.
-    const plain = pictureIds(message).size ? null : await this.#message(message, allowEphemeral, line, edit);
+    const plain = hasPictures(message) ? null : await this.#message(message, allowEphemeral, line, edit);
     await this.#actionRoom(); this.#take();
     const nonce = this.#nonce();
     return { built: plain ?? await this.#pictureMessage(message, allowEphemeral, line, edit, channel), nonce };
@@ -1634,7 +1634,7 @@ export class DiscordBotHost implements DiscordHost {
     const user = "user" in e && e.user ? e.user.id : null;
     // A message the bot got wrong fails as it always did: that is its code's to fix, not this.
     const line = await this.#line();
-    const plain = pictureIds(message).size ? null : await this.#message(message, false, line);
+    const plain = hasPictures(message) ? null : await this.#message(message, false, line);
     try {
       if (!user || !e.guild) throw new HostError("the event has no person to send it to");
       await this.#rest.checkDm();
@@ -1844,7 +1844,7 @@ export class DiscordBotHost implements DiscordHost {
     if (forum && opts.message) throw new HostError("a forum post starts with its own first message (`post`), not from a message");
     if (forum && (options as { private?: unknown }).private === true) throw new HostError("a forum post is public: leave private out");
     if (!forum && opts.post !== undefined) throw new HostError("`post` is for a forum or media channel's post: in a text channel, send to the thread once it is made");
-    const plain = forum && !pictureIds(opts.post ?? opts.name).size ? await this.#message(opts.post ?? opts.name, false) : null;
+    const plain = forum && !hasPictures(opts.post ?? opts.name) ? await this.#message(opts.post ?? opts.name, false) : null;
     if (opts.private && !forum && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
     await this.#actionRoom(); this.#take();
     const post = plain ?? (forum ? await this.#pictureMessage(opts.post ?? opts.name, false, null, false, parent) : null);

@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachPictures, PictureReads, PICTURE_READ_WARNING } from "../src/discord/pictures.ts";
+import { attachPictures, hasPictures, PictureReads, PICTURE_READ_WARNING, PICTURE_SERVER_WARNING } from "../src/discord/pictures.ts";
 import { toDiscordMessage } from "../src/discord/validate.ts";
 import type { OutgoingMessage } from "../src/types.ts";
 
 const scope = { bot: "pictures", guild: "100000000000000001", preview: false };
 const noRead = { read: async () => { throw new Error("ordinary messages must not read pictures"); } };
+
+test("hasPictures finds raw picture slots and files with a string guild", () => {
+  for (const value of [null, undefined, 12, [], "pic_hello", { content: "pic_hello" }, { files: {} },
+    { embeds: [null], layout: 1, files: [null, "bad file", { guild: 5 }] }]) {
+    assert.equal(hasPictures(value as OutgoingMessage), false);
+  }
+  assert.equal(hasPictures({ embeds: [{ thumbnail: { url: "pic_hello" } }] }), true);
+  assert.equal(hasPictures({ files: [null, { guild: "" }] } as unknown as OutgoingMessage), true);
+});
 
 test("messages without picture ids keep their identity, payload and validation warnings", async () => {
   const message = { content: "Hello", embeds: [{ title: "Title", author: { name: "Author" },
@@ -19,10 +28,39 @@ test("messages without picture ids keep their identity, payload and validation w
   assert.deepEqual(warnings, baselineWarnings);
 
   // Empty or malformed media/files belong to validation too; the hook cannot change their error order.
-  for (const value of ["Hello", { content: "Text mentions pic_a" }, { embeds: [{ image: { url: "" } }] },
+  for (const value of ["Hello", { content: "Text mentions pic_a" }, { files: [{ name: "card.png", data: new Uint8Array([1]) }] }, { embeds: [{ image: { url: "" } }] },
     { layout: [{ type: "gallery", items: [{ url: null }] }] }, { files: "bad files" }]) {
-    assert.equal(await attachPictures(value as OutgoingMessage | string, noRead, scope, () => assert.fail("must not warn")), value);
+    assert.equal(await attachPictures(value as OutgoingMessage | string, noRead, scope, () => assert.fail("must not warn"),
+      { targetGuild: () => assert.fail("must not look up the target") }), value);
   }
+});
+
+test("removing bound files clears their media slots and reads only raw pictures", async () => {
+  const card = { name: "card.png", data: new Uint8Array([1]), guild: "another-server" };
+  const url = "attachment://card.png", id = "pic_" + "a".repeat(26), warnings: string[] = [];
+  const reads = new PictureReads();
+  let targets = 0, storageReads = 0;
+  const options = { targetGuild: async () => { targets++; return scope.guild; }, reads };
+  const keep = { name: "keep.png", data: new Uint8Array([2]), contentType: "image/png" };
+  const files = [card, { ...card, name: "second.png" }, keep];
+  const embed = { image: { url }, thumbnail: { url: id }, author: { name: "A", icon_url: url }, footer: { text: "F", iconUrl: url } };
+  const result = await attachPictures({ files, embeds: [embed] }, { read: async () => { storageReads++; return null; } },
+    scope, line => warnings.push(line), options);
+  assert.deepEqual(result, { files: [keep], embeds: [{ author: { name: "A" }, footer: { text: "F" } }] });
+  assert.deepEqual(warnings, [PICTURE_SERVER_WARNING, "A picture was removed."]);
+  assert.equal(targets, 1);
+  assert.equal(storageReads, 1);
+
+  const layout = await attachPictures({ files, layout: [{ type: "container", components: [
+    { type: "file", url }, { type: "gallery", items: [{ url }, { url: "attachment://keep.png" }] },
+    { type: "section", text: "Caption", accessory: { type: "thumbnail", url } },
+  ] }] }, noRead, scope, line => warnings.push(line), options);
+  assert.deepEqual(layout, { files: [keep], layout: [{ type: "container", components: [
+    { type: "gallery", items: [{ url: "attachment://keep.png" }] }, { type: "text", content: "Caption" },
+  ] }] });
+  assert.equal(targets, 2);
+  assert.deepEqual(warnings.slice(2), [PICTURE_SERVER_WARNING]);
+  for (let i = 1; i < 10; i++) assert.equal(reads.take(scope.bot), true);
 });
 
 test("the picture hook resolves icons and media without depending on embed validation", async () => {
@@ -41,6 +79,15 @@ test("the picture hook resolves icons and media without depending on embed valid
   assert.deepEqual(reads, [id, gone]);
   assert.deepEqual(warnings, ["A picture was removed."]);
   assert.equal(message.embeds[0].author!.icon_url, id);
+});
+
+test("an unknown target gets one warning and a text layout when all its pictures drop out", async () => {
+  const warnings: string[] = [], file = { name: "card.png", data: new Uint8Array([1]), guild: scope.guild };
+  const result = await attachPictures({ files: [file], layout: [{ type: "container", components: [
+    { type: "file", url: "attachment://card.png" }, { type: "gallery", items: [{ url: "pic_" + "a".repeat(26) }] },
+  ] }] }, noRead, scope, line => warnings.push(line), { targetGuild: null });
+  assert.deepEqual(result, { files: [], layout: [{ type: "text", content: PICTURE_SERVER_WARNING }] });
+  assert.deepEqual(warnings, [PICTURE_SERVER_WARNING]);
 });
 
 test("missing ids consume the event budget too; repeated slots within a message read once", async () => {
