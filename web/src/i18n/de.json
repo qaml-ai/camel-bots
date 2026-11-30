@@ -4375,5 +4375,18 @@
   "Free AI this month": "Kostenlose KI diesen Monat",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Kostenlose Konten enthalten {monthly} KI-Credits pro Monat für camel-builder und alle deine Bots zusammen (neue Konten starten mit {welcome} Willkommens-Credits). Danach werden deine Credits verwendet.",
   "Monthly plan credits. Ends {date}.": "Monatliche Abo-Credits. Enden am {date}.",
-  "Monthly plan credits.": "Monatliche Abo-Credits."
+  "Monthly plan credits.": "Monatliche Abo-Credits.",
+  "Your existing bots keep running": "Deine bestehenden Bots laufen weiter",
+  "Updated camelBot plans": "Aktualisierte camelBot-Pläne",
+  "Everything you already built — live bots, custom apps, and server installs — is grandfathered in and keeps running as usual.": "Alles, was du bereits gebaut hast — aktive Bots, eigene Apps und Server-Installationen — genießt Bestandsschutz und läuft wie gewohnt weiter.",
+  "$0": "0 $",
+  "100 free AI credits/mo (replaces daily resets) · 1 new live bot · 2 servers": "100 kostenlose KI-Credits/Monat (ersetzt Tageslimits) · 1 neuer aktiver Bot · 2 Server",
+  "$9.99/mo": "9,99 $/Monat",
+  "1,000 credits/mo · 3 live bots · 1 custom app · 10 servers/bot · High (5×) capacity": "1.000 Credits/Monat · 3 aktive Bots · 1 eigene App · 10 Server/Bot · Hohe Kapazität (5×)",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "19,99 $/Monat",
+  "2,200 credits/mo · 10 live bots · 5 custom apps · unlimited servers · Scale (25×) capacity": "2.200 Credits/Monat · 10 aktive Bots · 5 eigene Apps · unbegrenzte Server · Scale-Kapazität (25×)",
+  "Top-up credit packs still never expire, and web checkout (card or USDC) is live.": "Zusätzliche Credit-Pakete verfallen weiterhin nicht, und der Web-Checkout (Karte oder USDC) ist jetzt live.",
+  "See plans": "Pläne ansehen",
+  "Got it": "Verstanden"
 }

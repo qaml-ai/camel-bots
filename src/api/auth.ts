@@ -41,7 +41,7 @@ export const lastSeenDue = (lastSeen: string, now: string) =>
 export interface AuthConfig {
   /** Keep database work started after a response inside the caller's resource lifetime (Workers request scope). */
   background?: (task: Promise<unknown>, label?: string) => void;
-  credits?: Pick<import("../app/credits.ts").EndUserCredits, "accountCreated">;
+  credits?: Pick<import("../app/credits.ts").EndUserCredits, "accountCreated"> & Partial<Pick<import("../app/credits.ts").EndUserCredits, "isMonthlyCovered">>;
   journey?: BotJourney;
   /** Attribution errors never fail a sign-in. */
   creators?: { covered: (user: string) => boolean };
@@ -636,7 +636,7 @@ export class Auth {
   /** What happened with an announcement above `user`'s chat (POST /api/me/announcement): kept the first time only. */
   async announcement(user: string, announcement: Announcement, action: AnnouncementAction): Promise<boolean> {
     if (announcement === CREATOR_ANNOUNCEMENT && !this.config.creators?.covered(user)) return false;
-    return recordAnnouncement(this.config.db, user, announcement, action);
+    return recordAnnouncement(this.config.db, user, announcement, action, { plansLive: this.config.credits?.isMonthlyCovered?.(user) === true });
   }
 
   /** What happened in the signed-in person's paywall, with the kind of browser. */
@@ -727,7 +727,7 @@ export class Auth {
       email: email?.address ?? null, emailSource: email?.source ?? null, notifyOffline: rows[0]?.notify_offline ?? true, notifyTips: rows[0]?.notify_tips ?? true, notifyReferrals: rows[0]?.notify_referrals ?? true, notifyCreditsLow: rows[0]?.notify_credits_low ?? false, preferredLocale: rows[0]?.preferred_locale ?? null, termsAgreed: rows[0]?.terms_agreed ?? false,
       termsChanged: !rows[0]?.terms_agreed && !!rows[0]?.terms_earlier,
       communityCard: rows[0] ? communityCardOf(user, rows[0].first_live, rows[0].community_closed) : null,
-      announcements: announcementsOf(rows[0]).filter(id => id !== CREATOR_ANNOUNCEMENT || this.config.creators?.covered(user)),
+      announcements: announcementsOf(rows[0], Date.now(), { plansLive: this.config.credits?.isMonthlyCovered?.(user) === true }).filter(id => id !== CREATOR_ANNOUNCEMENT || this.config.creators?.covered(user)),
       ...(this.config.creators?.covered(user) && rows[0]?.creator ? { creator: rows[0].creator } : {}),
     };
   }

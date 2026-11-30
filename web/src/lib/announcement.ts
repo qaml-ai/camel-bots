@@ -1,7 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Me } from "@/api/types";
-import { announcementRunning, isWindowAnnouncement, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement, type WindowAnnouncement } from "@shared/announcements";
+import { announcementRunning, isWindowAnnouncement, WINDOW_ANNOUNCEMENTS, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement, type WindowAnnouncement } from "@shared/announcements";
 import type { ChatDraft } from "./chat-draft";
 import type { BotRef } from "./current-bot";
 import type { LiveBarState } from "./live-bar";
@@ -90,6 +90,11 @@ export function withPrompt(draft: ChatDraft, prompt: string, bots: readonly BotR
   const untouched = !!draft.generated && current === draft.generated.trim();
   if (!current || untouched || bots.some((bot) => current === `@${bot.name}`)) return { ...draft, text: prompt, generated: prompt };
   return { ...draft, text: `${draft.text.trimEnd()}\n${prompt}`, generated: null };
+}
+
+/** First eligible, running, unclosed window announcement in `WINDOW_ANNOUNCEMENTS` priority order. */
+export function activeWindowAnnouncement(announcements: readonly Announcement[], closed: ReadonlySet<string>, now: number): WindowAnnouncement | null {
+  return WINDOW_ANNOUNCEMENTS.find(id => announcements.includes(id) && announcementRunning(id, now) && !closed.has(id)) ?? null;
 }
 
 /** The one moment a chat open considers a window. Everything is read again after the short wait. */

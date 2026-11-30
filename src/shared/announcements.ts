@@ -21,14 +21,25 @@ export const CREATOR_ANNOUNCEMENT_ENDS = Date.parse("2027-03-01T00:00:00Z");
 export const DASHBOARDS_ANNOUNCEMENT = "dashboards-2026-11";
 export const DASHBOARDS_ANNOUNCEMENT_ENDS = Date.parse("2026-12-03T00:00:00Z");
 
-export const ANNOUNCEMENTS = [DASHBOARDS_ANNOUNCEMENT, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
+/** Updated camelBot plans (December 2026): shown once to pre-rollout builders who already published a bot. */
+export const PLANS_ANNOUNCEMENT = "plans-2026-12";
+export const PLANS_ANNOUNCEMENT_ENDS = Date.parse("2027-01-15T00:00:00Z");
+export const PLANS_ANNOUNCEMENT_BEFORE = "2026-12-01T00:00:00Z";
+
+export const ANNOUNCEMENTS = [PLANS_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
 export type Announcement = (typeof ANNOUNCEMENTS)[number];
 /** A window shows at most once per account, even if it wasn't closed before the page left. */
-export const WINDOW_ANNOUNCEMENTS = [DASHBOARDS_ANNOUNCEMENT] as const;
+export const WINDOW_ANNOUNCEMENTS = [PLANS_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT] as const;
 export type WindowAnnouncement = (typeof WINDOW_ANNOUNCEMENTS)[number];
 export const isWindowAnnouncement = (id: string): id is WindowAnnouncement => WINDOW_ANNOUNCEMENTS.some(announcement => announcement === id);
 /** When each stops showing, in epoch ms. */
-export const ANNOUNCEMENT_ENDS: Record<Announcement, number> = { [DASHBOARDS_ANNOUNCEMENT]: DASHBOARDS_ANNOUNCEMENT_ENDS, [CREATOR_ANNOUNCEMENT]: CREATOR_ANNOUNCEMENT_ENDS, [INVITE_ANNOUNCEMENT]: INVITE_ANNOUNCEMENT_ENDS, [VOICE_ANNOUNCEMENT]: VOICE_ANNOUNCEMENT_ENDS };
+export const ANNOUNCEMENT_ENDS: Record<Announcement, number> = {
+  [PLANS_ANNOUNCEMENT]: PLANS_ANNOUNCEMENT_ENDS,
+  [DASHBOARDS_ANNOUNCEMENT]: DASHBOARDS_ANNOUNCEMENT_ENDS,
+  [CREATOR_ANNOUNCEMENT]: CREATOR_ANNOUNCEMENT_ENDS,
+  [INVITE_ANNOUNCEMENT]: INVITE_ANNOUNCEMENT_ENDS,
+  [VOICE_ANNOUNCEMENT]: VOICE_ANNOUNCEMENT_ENDS,
+};
 
 /** What the page tells the server: it showed, its button, its dismissal. Windows show once; bars stay until closed. */
 export const ANNOUNCEMENT_ACTIONS = ["shown", "tried", "dismissed"] as const;
@@ -41,6 +52,10 @@ export const announcementRunning = (announcement: Announcement, now: number): bo
 export interface AnnouncementFacts {
   /** A bot of theirs went live (it has a first version). */
   liveBot: boolean;
+  /** The account was created before the plans rollout (`PLANS_ANNOUNCEMENT_BEFORE`). */
+  existingAccount?: boolean;
+  /** The monthly free tier / new plans rollout covers this account. */
+  plansLive?: boolean;
   creatorOffer?: boolean;
   /** A bot of theirs joins voice calls already (its live version's manifest has `listen: true`). */
   voiceBot: boolean;
@@ -56,6 +71,7 @@ export interface AnnouncementFacts {
 }
 /** Each announcement's audience, before shown/closed and the end date are checked. */
 const AUDIENCE: Record<Announcement, (facts: AnnouncementFacts) => boolean> = {
+  [PLANS_ANNOUNCEMENT]: (facts) => facts.plansLive === true && facts.liveBot && facts.existingAccount === true,
   [DASHBOARDS_ANNOUNCEMENT]: (facts) => facts.pagesKnown === true && facts.liveBot && !facts.ownPage && facts.webBefore,
   [CREATOR_ANNOUNCEMENT]: (facts) => facts.creatorOffer === true,
   [INVITE_ANNOUNCEMENT]: (facts) => facts.liveBot,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { meSchema } from "@/api/types";
-import { DASHBOARDS_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "@shared/announcements";
-import { ANNOUNCEMENT_COPY, boxBar, windowMoment, withPrompt } from "./announcement";
+import { DASHBOARDS_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, PLANS_ANNOUNCEMENT, PLANS_ANNOUNCEMENT_ENDS, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "@shared/announcements";
+import { activeWindowAnnouncement, ANNOUNCEMENT_COPY, boxBar, windowMoment, withPrompt } from "./announcement";
 
 const me = (announcements: unknown) => meSchema.parse({ id: "u1", name: "Rowan", announcements });
 const NOW = Date.parse("2026-10-20T12:00:00Z");
@@ -81,12 +81,22 @@ describe("window announcements", () => {
   it("never picks a window as a bar", () => {
     expect(boxBar(input)).toEqual({ kind: "announcement", announcement: VOICE_ANNOUNCEMENT });
     expect(boxBar({ ...input, me: me([DASHBOARDS_ANNOUNCEMENT]) })).toBeNull();
+    expect(boxBar({ ...input, me: me([PLANS_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]) })).toEqual({ kind: "announcement", announcement: VOICE_ANNOUNCEMENT });
+    expect(boxBar({ ...input, me: me([PLANS_ANNOUNCEMENT]) })).toBeNull();
   });
   it("suppresses announcement bars while a window can show and after it showed on this load", () => {
     expect(boxBar({ ...input, windowLoad: true })).toBeNull();
     expect(boxBar({ ...input, windowLoad: true, live: { bar: publish, settled: true } })).toEqual({ kind: "live", bar: publish });
     expect(boxBar({ ...input, windowLoad: true, usage: "out" })).toEqual({ kind: "usage", level: "out" });
     expect(boxBar({ ...input, windowLoad: true, credits: "credits_low" })).toEqual({ kind: "credits", level: "credits_low" });
+  });
+  it("prioritizes plans-2026-12 ahead of dashboards-2026-11 and respects closed/end times", () => {
+    const dec = Date.parse("2026-12-02T12:00:00Z");
+    expect(activeWindowAnnouncement([DASHBOARDS_ANNOUNCEMENT, PLANS_ANNOUNCEMENT], none, dec)).toBe(PLANS_ANNOUNCEMENT);
+    expect(activeWindowAnnouncement([DASHBOARDS_ANNOUNCEMENT, PLANS_ANNOUNCEMENT], new Set([PLANS_ANNOUNCEMENT]), dec)).toBe(DASHBOARDS_ANNOUNCEMENT);
+    expect(activeWindowAnnouncement([PLANS_ANNOUNCEMENT], none, PLANS_ANNOUNCEMENT_ENDS - 1)).toBe(PLANS_ANNOUNCEMENT);
+    expect(activeWindowAnnouncement([PLANS_ANNOUNCEMENT], none, PLANS_ANNOUNCEMENT_ENDS)).toBeNull();
+    expect(activeWindowAnnouncement([VOICE_ANNOUNCEMENT, INVITE_ANNOUNCEMENT], none, dec)).toBeNull();
   });
 });
 

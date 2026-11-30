@@ -4375,5 +4375,18 @@
   "Free AI this month": "Free AI this month",
   "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.": "Free accounts include {monthly} AI credits a month shared across camel-builder and your bots (new accounts start with {welcome} welcome credits). After that, they use your credits.",
   "Monthly plan credits. Ends {date}.": "Monthly plan credits. Ends {date}.",
-  "Monthly plan credits.": "Monthly plan credits."
+  "Monthly plan credits.": "Monthly plan credits.",
+  "Your existing bots keep running": "Your existing bots keep running",
+  "Updated camelBot plans": "Updated camelBot plans",
+  "Everything you already built — live bots, custom apps, and server installs — is grandfathered in and keeps running as usual.": "Everything you already built — live bots, custom apps, and server installs — is grandfathered in and keeps running as usual.",
+  "$0": "$0",
+  "100 free AI credits/mo (replaces daily resets) · 1 new live bot · 2 servers": "100 free AI credits/mo (replaces daily resets) · 1 new live bot · 2 servers",
+  "$9.99/mo": "$9.99/mo",
+  "1,000 credits/mo · 3 live bots · 1 custom app · 10 servers/bot · High (5×) capacity": "1,000 credits/mo · 3 live bots · 1 custom app · 10 servers/bot · High (5×) capacity",
+  "camelBot Pro": "camelBot Pro",
+  "$19.99/mo": "$19.99/mo",
+  "2,200 credits/mo · 10 live bots · 5 custom apps · unlimited servers · Scale (25×) capacity": "2,200 credits/mo · 10 live bots · 5 custom apps · unlimited servers · Scale (25×) capacity",
+  "Top-up credit packs still never expire, and web checkout (card or USDC) is live.": "Top-up credit packs still never expire, and web checkout (card or USDC) is live.",
+  "See plans": "See plans",
+  "Got it": "Got it"
 }

@@ -4,14 +4,15 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { announcementsFor, DASHBOARDS_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT_ENDS, INVITE_ANNOUNCEMENT, INVITE_ANNOUNCEMENT_ENDS, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
+import { announcementsFor, DASHBOARDS_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT_ENDS, INVITE_ANNOUNCEMENT, INVITE_ANNOUNCEMENT_ENDS, PLANS_ANNOUNCEMENT, PLANS_ANNOUNCEMENT_BEFORE, PLANS_ANNOUNCEMENT_ENDS, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
+import { Auth } from "../src/api/auth.ts";
+import { announcements as loadAnnouncements, PAGES_BACKFILL_DONE_KEY, recordAnnouncement } from "../src/api/announcements.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
-import { PAGES_BACKFILL_DONE_KEY } from "../src/api/announcements.ts";
 const PAGES_BACKFILL_KEY = "bot_pages_backfill";
 
 const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
@@ -274,4 +275,114 @@ test("a window outside the audience cannot invent a showing; dismissal after sho
     { kind: "announcement_shown", detail: { announcement: DASHBOARDS_ANNOUNCEMENT } },
     { kind: "announcement_dismissed", detail: { announcement: DASHBOARDS_ANNOUNCEMENT } },
   ]);
+});
+
+test("plans: pre-rollout builders with a live bot covered by monthly rollout, prioritized before dashboards", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const facts = {
+    liveBot: true,
+    existingAccount: true,
+    plansLive: true,
+    voiceBot: false,
+    ownPage: false,
+    pagesKnown: true,
+    webBefore: true,
+    shown: [],
+    closed: [],
+  };
+  const active = announcementsFor(facts, now);
+  assert.equal(active[0], PLANS_ANNOUNCEMENT);
+  assert.equal(active[1], DASHBOARDS_ANNOUNCEMENT);
+  for (const change of [
+    { plansLive: false },
+    { plansLive: undefined },
+    { liveBot: false },
+    { existingAccount: false },
+    { existingAccount: undefined },
+    { shown: [PLANS_ANNOUNCEMENT] },
+    { closed: [PLANS_ANNOUNCEMENT] },
+  ]) {
+    assert.equal(announcementsFor({ ...facts, ...change }, now).includes(PLANS_ANNOUNCEMENT), false);
+  }
+  assert.equal(announcementsFor(facts, PLANS_ANNOUNCEMENT_ENDS - 1).includes(PLANS_ANNOUNCEMENT), true);
+  assert.equal(announcementsFor(facts, PLANS_ANNOUNCEMENT_ENDS).includes(PLANS_ANNOUNCEMENT), false);
+});
+
+test("plans window: enforces created_at cutoff, live bot, rollout coverage, and once-only shown/tried/dismissed", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-12-02T12:00:00Z"));
+  const covered = new Set<string>();
+  const auth = new Auth({
+    db,
+    publicUrl,
+    clientId: APP,
+    clientSecret: "client-secret",
+    sessionSecret: "a-session-secret-of-at-least-32-characters",
+    credits: {
+      accountCreated: () => {},
+      isMonthlyCovered: (owner) => covered.has(owner),
+    },
+  });
+  const seedUser = async (id: string, createdAt: string) => {
+    await db.query("insert into users (id, name, created_at) values ($1, $1, $2::timestamptz)", [id, createdAt]);
+  };
+  const seedLiveBot = async (owner: string, botId: string) => {
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [botId, owner]);
+    await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [botId]);
+    await db.query("insert into bot_releases (bot, version) values ($1, 1)", [botId]);
+  };
+
+  // Pre-rollout user with no live bot (draft only) -> never gets plans announcement.
+  const draftUser = "300000000000000071";
+  await seedUser(draftUser, "2026-11-30T23:59:59Z");
+  await db.query("insert into app_bots (bot, owner) values ('bot_plans_draft', $1)", [draftUser]);
+  covered.add(draftUser);
+  assert.equal((await auth.account(draftUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
+  assert.equal(await auth.announcement(draftUser, PLANS_ANNOUNCEMENT, "shown"), false);
+
+  // Brand-new account created at/after cutoff with a live bot -> never gets plans announcement.
+  const newUser = "300000000000000072";
+  await seedUser(newUser, PLANS_ANNOUNCEMENT_BEFORE);
+  await seedLiveBot(newUser, "bot_plans_new");
+  covered.add(newUser);
+  assert.equal((await auth.account(newUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
+  assert.equal(await auth.announcement(newUser, PLANS_ANNOUNCEMENT, "shown"), false);
+
+  // Pre-rollout user with a live bot, NOT covered by rollout -> hidden until covered.
+  const existingUser = "300000000000000073";
+  await seedUser(existingUser, "2026-11-25T10:00:00Z");
+  await seedLiveBot(existingUser, "bot_plans_existing");
+  assert.equal((await auth.account(existingUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
+  assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "shown"), false);
+
+  // Covered by rollout -> eligible, first in list, shown once, then tried closes existing row once.
+  covered.add(existingUser);
+  assert.equal((await auth.account(existingUser)).announcements[0], PLANS_ANNOUNCEMENT);
+  assert.equal((await loadAnnouncements(db, existingUser, { plansLive: true }))[0], PLANS_ANNOUNCEMENT);
+  assert.equal((await loadAnnouncements(db, existingUser, { plansLive: false })).includes(PLANS_ANNOUNCEMENT), false);
+
+  assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "shown"), true);
+  assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "shown"), false);
+  assert.equal((await auth.account(existingUser)).announcements.includes(PLANS_ANNOUNCEMENT), false);
+
+  assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "tried"), true);
+  assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "tried"), false);
+  assert.equal(await auth.announcement(existingUser, PLANS_ANNOUNCEMENT, "dismissed"), false);
+  const { rows: triedRows } = await db.query(
+    "select announcement, shown_at is not null as shown, closed, closed_at is not null as closed_at from user_announcements where user_id = $1",
+    [existingUser],
+  );
+  assert.deepEqual(triedRows, [{ announcement: PLANS_ANNOUNCEMENT, shown: true, closed: "tried", closed_at: true }]);
+
+  // Another eligible pre-rollout builder dismissing directly after shown.
+  const dismissUser = "300000000000000074";
+  await seedUser(dismissUser, "2026-11-15T08:00:00Z");
+  await seedLiveBot(dismissUser, "bot_plans_dismiss");
+  assert.equal(await recordAnnouncement(db, dismissUser, PLANS_ANNOUNCEMENT, "shown", { plansLive: true }), true);
+  assert.equal(await recordAnnouncement(db, dismissUser, PLANS_ANNOUNCEMENT, "dismissed", { plansLive: true }), true);
+  assert.equal(await recordAnnouncement(db, dismissUser, PLANS_ANNOUNCEMENT, "dismissed", { plansLive: true }), false);
+  const { rows: dismissedRows } = await db.query(
+    "select announcement, shown_at is not null as shown, closed from user_announcements where user_id = $1",
+    [dismissUser],
+  );
+  assert.deepEqual(dismissedRows, [{ announcement: PLANS_ANNOUNCEMENT, shown: true, closed: "dismissed" }]);
 });
