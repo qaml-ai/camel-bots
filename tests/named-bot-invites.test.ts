@@ -45,6 +45,8 @@ async function fixture(t: TestContext, legacy = false) {
   await pg.exec(readFileSync(new URL("../migrations/140_bot_secrets.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/122_bot_installs.sql", import.meta.url), "utf8"));
   await pg.exec(readFileSync(new URL("../migrations/202611282219_bot_transfers.sql", import.meta.url), "utf8"));
+  // A pending transfer's summary counts the credits charged in the last 7 days from the credit ledger.
+  await pg.exec(readFileSync(new URL("../migrations/202611211800_local_end_user_credits.sql", import.meta.url), "utf8"));
   let inTransaction = false;
   const query = async (sql: string, params?: unknown[]) => {
     const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;
