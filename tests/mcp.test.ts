@@ -8,7 +8,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { TURN_LIMIT_REPLY, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
 import { OPENAI_APPS_CHALLENGE } from "../src/api/apps-challenge.ts";
-import { STARTERS } from "../src/api/mcp.ts";
+import { STARTERS, createMcp } from "../src/api/mcp.ts";
 import { hashPassword } from "../src/api/passwords.ts";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -495,4 +495,182 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.ok(statuses.includes(429), `some refused as busy (${statuses.join(",")})`);
   assert.ok(statuses.every(status => status === 401 || status === 429));
   assert.ok(statuses.filter(status => status === 401).length >= 20);
+});
+
+test("MCP guards: body size cap, batch limit & sequential execution, create_bot admission/cleanup/cap, and publish_bot managerBusy", async t => {
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+
+  let admitBudget = 1;
+  let admitActive = 0;
+  let maxConcurrentAdmits = 0;
+  let promptFailure: Error | null = null;
+  let managerIsBusy = false;
+  let releasedCount = 0;
+  let botList: Array<any> = [];
+  const createdBots: string[] = [];
+  const removedBots: string[] = [];
+
+  const db = {
+    async query(sql: string) {
+      if (sql.includes("select id, name from users")) return { rows: [{ id: "u1", name: "Ada" }], rowCount: 1 };
+      if (sql.includes("from mcp_first_builds")) return { rows: [], rowCount: 0 };
+      if (sql.includes("ops_state")) return { rows: [{ claimed: false, updated_at: new Date() }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    },
+  };
+  const oauth = {
+    authenticate: async () => ({ owner: "u1", client: "test-client" }),
+    reached: () => publicUrl,
+    counts: { count: () => {} },
+  };
+  const bots = {
+    list: async () => botList,
+    create: async (_owner: string, input: { name: string; description: string }) => {
+      const id = `b_${createdBots.length + 1}`;
+      createdBots.push(id);
+      const bot = { id, name: input.name, description: input.description, bindings: [], publishedVersion: null, unpublishedChanges: true, app: null, dmChats: false, chatsInDms: false };
+      botList.push(bot);
+      return bot;
+    },
+    remove: async (_owner: string, id: string) => {
+      removedBots.push(id);
+      botList = botList.filter(b => b.id !== id);
+    },
+    release: async () => {
+      releasedCount++;
+      return { version: 1 };
+    },
+  };
+  const builder = {
+    limits: { dailyUsd: 5 },
+    ensureAgent: async () => "agt_builder",
+    admit: async (_owner: string, _agent: string, _source: string, count = true) => {
+      admitActive++;
+      if (admitActive > maxConcurrentAdmits) maxConcurrentAdmits = admitActive;
+      await new Promise(resolve => setTimeout(resolve, 15));
+      admitActive--;
+      if (admitBudget <= 0) return { text: "Rate limit reached", credit: false };
+      if (count) admitBudget--;
+      return null;
+    },
+    pendingInputs: async () => [],
+    lead: async () => ({ team: [], text: null }),
+    assertCurrentRuntime: async () => {},
+    v2ForAgent: async () => true,
+    managerBusy: async () => managerIsBusy,
+    managers: { sentBy: async () => [] },
+  };
+  const camelRun = {
+    prompt: async () => {
+      if (promptFailure) throw promptFailure;
+      return { ok: true };
+    },
+    request: async () => ({ state: "completed", outcome: { ok: true, result: { reply: "Done." } } }),
+    requestOrNull: async () => null,
+  };
+
+  const handler = createMcp({
+    db: db as any,
+    oauth: oauth as any,
+    bots: bots as any,
+    builder: builder as any,
+    camelRun: camelRun as any,
+    publicUrl,
+    installLink: async () => `${publicUrl}/install`,
+    turnWaitMs: 500,
+  });
+
+  const post = (body: string | ReadableStream<Uint8Array>, headers: Record<string, string> = {}) =>
+    handler(new Request(`${publicUrl}/mcp`, {
+      method: "POST",
+      headers: { authorization: "Bearer ok", "content-type": "application/json", ...headers },
+      body,
+      ...(typeof body === "string" ? {} : { duplex: "half" } as any),
+    }));
+
+  // 1) Oversized POST body (> 256 KiB) rejected with 413 (both declared and chunked).
+  const huge = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: { pad: "x".repeat(260 * 1024) } });
+  const tooBig = await post(huge);
+  assert.equal(tooBig.status, 413);
+  const chunkedHuge = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const encoded = new TextEncoder().encode(huge);
+      controller.enqueue(encoded.subarray(0, 140 * 1024));
+      controller.enqueue(encoded.subarray(140 * 1024));
+      controller.close();
+    },
+  });
+  const tooBigChunked = await post(chunkedHuge);
+  assert.equal(tooBigChunked.status, 413);
+
+  // 2) JSON-RPC batch > 5 items rejected with 400 / -32600.
+  const oversizeBatch = Array.from({ length: 6 }, (_, i) => ({ jsonrpc: "2.0", id: i + 1, method: "ping" }));
+  const badBatch = await post(JSON.stringify(oversizeBatch));
+  assert.equal(badBatch.status, 400);
+  assert.equal((await badBatch.json()).error.code, -32600);
+
+  // 3) JSON-RPC batch executes sequentially so batched message_builder calls cannot race past builder.admit.
+  admitBudget = 1;
+  maxConcurrentAdmits = 0;
+  const msgBatch = Array.from({ length: 3 }, (_, i) => ({
+    jsonrpc: "2.0", id: i + 1, method: "tools/call",
+    params: { name: "message_builder", arguments: { message: `hello ${i}` } },
+  }));
+  const batchRes = await post(JSON.stringify(msgBatch));
+  assert.equal(batchRes.status, 200);
+  const batchJson = await batchRes.json() as Array<{ result: { isError?: boolean; content: Array<{ text: string }> } }>;
+  assert.equal(batchJson.length, 3);
+  assert.equal(maxConcurrentAdmits, 1, "batch items must execute sequentially");
+  assert.equal(batchJson[0]!.result.isError, undefined, "first batched message admitted");
+  assert.equal(batchJson[1]!.result.isError, true, "second batched message refused by rate gate");
+  assert.equal(batchJson[2]!.result.isError, true, "third batched message refused by rate gate");
+
+  // 4) create_bot checks builder.admit BEFORE creating a draft bot (0 bots created when refused).
+  admitBudget = 0;
+  const refusedCreate = await post(JSON.stringify({
+    jsonrpc: "2.0", id: 10, method: "tools/call",
+    params: { name: "create_bot", arguments: { description: "A test dice bot" } },
+  }));
+  const refusedJson = await refusedCreate.json();
+  assert.equal(refusedJson.result.isError, true);
+  assert.match(refusedJson.result.content[0].text, /Rate limit reached/);
+  assert.equal(createdBots.length, 0, "must not create a permanent draft bot when builder.admit refuses");
+
+  // 5) create_bot cleans up newly created draft bot if send() fails before camel-builder accepts.
+  admitBudget = 1;
+  promptFailure = Object.assign(new Error("upstream 503"), { status: 503 });
+  const failedSendCreate = await post(JSON.stringify({
+    jsonrpc: "2.0", id: 11, method: "tools/call",
+    params: { name: "create_bot", arguments: { description: "A bot whose send fails" } },
+  }));
+  const failedSendJson = await failedSendCreate.json();
+  assert.equal(failedSendJson.result.isError, true);
+  assert.deepEqual(createdBots, ["b_1"]);
+  assert.deepEqual(removedBots, ["b_1"], "draft bot must be removed when send() fails before camelRun accepts");
+  promptFailure = null;
+
+  // 6) create_bot enforces per-owner cap of 100 bots.
+  admitBudget = 1;
+  botList = Array.from({ length: 100 }, (_, i) => ({ id: `existing_${i}`, name: `bot-${i}`, bindings: [] }));
+  const cappedCreate = await post(JSON.stringify({
+    jsonrpc: "2.0", id: 12, method: "tools/call",
+    params: { name: "create_bot", arguments: { description: "One bot too many" } },
+  }));
+  const cappedJson = await cappedCreate.json();
+  assert.equal(cappedJson.result.isError, true);
+  assert.match(cappedJson.result.content[0].text, /100 bots/);
+  assert.equal(createdBots.length, 1, "must not call bots.create once cap is reached");
+
+  // 7) publish_bot refuses while manager agent is busy without calling bots.release.
+  botList = [{ id: "b_busy", name: "busy-bot", bindings: [] }];
+  managerIsBusy = true;
+  const busyPublish = await post(JSON.stringify({
+    jsonrpc: "2.0", id: 13, method: "tools/call",
+    params: { name: "publish_bot", arguments: { bot: "b_busy" } },
+  }));
+  const busyPublishJson = await busyPublish.json();
+  assert.equal(busyPublishJson.result.isError, true);
+  assert.match(busyPublishJson.result.content[0].text, /manager agent is working/i);
+  assert.equal(releasedCount, 0, "must not release while manager agent is busy");
 });

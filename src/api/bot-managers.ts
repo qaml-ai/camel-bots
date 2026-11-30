@@ -618,6 +618,8 @@ export class BotManagers {
         await db.query("update manager_briefs set state = 'undelivered' where id = $1 and state = 'ended'", [id]);
         return true;
       }
+      // Bump resends on transient delivery failure so openBriefIds rotates failing ended notices behind newer ones.
+      await db.query("update manager_briefs set resends = resends + 1 where id = $1 and state = 'ended'", [id]);
       return false;
     }
     await db.query("update manager_briefs set state = 'delivered', delivered_at = now() where id = $1 and state = 'ended'", [id]);
@@ -628,14 +630,18 @@ export class BotManagers {
   async openBriefIds(limit = 60): Promise<string[]> {
     const { rows } = await this.config.db.query<{ id: string }>(
       `with ranked as (
-         select id, state, created_at,
-           row_number() over (partition by bot, state order by created_at asc, id asc) as rn
+         select id, state, created_at, resends,
+           row_number() over (
+             partition by bot, state
+             order by case when state = 'ended' then resends else 0 end asc, created_at asc, id asc
+           ) as rn
          from manager_briefs
          where state in ('pending', 'sent', 'ended')
        )
        select id from ranked
        where (state = 'pending' and rn = 1) or (state <> 'pending' and rn <= 5)
-       order by rn asc, case state when 'sent' then 0 when 'pending' then 1 else 2 end, created_at asc, id asc
+       order by rn asc, case state when 'sent' then 0 when 'pending' then 1 else 2 end,
+         case when state = 'ended' then resends else 0 end asc, created_at asc, id asc
        limit $1`,
       [Math.max(1, Math.min(200, limit))],
     );

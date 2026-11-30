@@ -114,17 +114,10 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
               [agentId, run.idempotencyKey],
             )).rows[0];
           }
-          return undefined;
         }
-        if (res.status === 404) return undefined;
       } catch {
-        // Transient v2 lookup error: only fall back when there is a single unambiguous running turn.
+        // Lookup failed: never fall back to another running turn or null origin when requestId is present.
       }
-      const running = (await db.query<T>(
-        `select ${columns} from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 2`,
-        [agentId],
-      )).rows;
-      return running.length === 1 ? running[0] : undefined;
     }
     return undefined;
   };
@@ -144,6 +137,9 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     if (!rows[0] || identity.subject !== rows[0].owner || !tools || !config.previewTool) return failure("This agent is not one of this bot's");
     if (!tools.some(tool => tool.name === name)) return failure(`This agent has no tool ${name}`);
     const turn = await resolveRunningTurn<{ id: string; preview: PreviewTurn | null }>("id, preview", identity.agent, identity.requestId);
+    if (identity.requestId && !turn) {
+      return failure("Could not verify this tool call's run; please retry.");
+    }
     let run: PreviewRun;
     try {
       run = await config.previewTool({
@@ -187,6 +183,9 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
         identity.agent,
         identity.requestId,
       );
+      if (identity.requestId && !origin) {
+        return failure("Could not verify this tool call's run; please retry.");
+      }
       // A running turn, including a DM or bot-wide turn, owns its origin. Only a voice call's recorded agent
       // may inherit that call's guild when there is no turn; bot-chosen keys carry no authority.
       const voice = origin ? undefined : (await db.query("select guild from voice_calls where bot = $1 and agent_id = $2 and state = 'live'", [bot, identity.agent])).rows[0];

@@ -865,14 +865,45 @@ export class BotAgents {
       order by last_used_at limit $2`, [idleDays, limit]);
     for (const row of rows) {
       try {
-        await this.deleteRemoteAgent(row.agent_id);
-        const res = await db.query(`
+        // Atomically claim the idle row in Postgres BEFORE deleting remotely so a concurrent send()
+        // that reactivates this agent cannot lose its live remote agent & running turn.
+        const claimed = await db.query<{
+          bot: string;
+          name: string;
+          key: string;
+          agent_id: string;
+          created_at: Date;
+          last_used_at: Date;
+          subject?: string | null;
+        }>(`
           delete from bot_agents
           where bot = $1 and name = $2 and key = $3 and agent_id = $4
             and last_used_at < now() - $5 * interval '1 day'
-            and not exists (select 1 from bot_agent_turns t where t.agent_id = bot_agents.agent_id and t.state <> 'delivered')`,
+            and not exists (select 1 from bot_agent_turns t where t.agent_id = bot_agents.agent_id and t.state <> 'delivered')
+          returning *`,
           [row.bot, row.name, row.key, row.agent_id, idleDays]);
-        if (res.rowCount !== 0 && res.rowCount !== null) deleted++;
+        const saved = claimed.rows[0];
+        if (!saved) continue;
+        try {
+          await this.deleteRemoteAgent(row.agent_id);
+          deleted++;
+        } catch (error) {
+          // Transient non-404 remote failure: restore the claimed row so the next sweep retries instead of leaking an orphan.
+          const hasSubject = Object.prototype.hasOwnProperty.call(saved, "subject");
+          await db.query(
+            hasSubject
+              ? `insert into bot_agents (bot, name, key, agent_id, created_at, last_used_at, subject)
+                 values ($1, $2, $3, $4, $5, $6, $7) on conflict (bot, name, key) do nothing`
+              : `insert into bot_agents (bot, name, key, agent_id, created_at, last_used_at)
+                 values ($1, $2, $3, $4, $5, $6) on conflict (bot, name, key) do nothing`,
+            hasSubject
+              ? [saved.bot, saved.name, saved.key, saved.agent_id, saved.created_at, saved.last_used_at, saved.subject ?? null]
+              : [saved.bot, saved.name, saved.key, saved.agent_id, saved.created_at, saved.last_used_at],
+          ).catch(restoreErr => {
+            console.error(JSON.stringify({ type: "agent_idle_restore_failed", bot: row.bot, agent: row.agent_id, error: (restoreErr as Error).message }));
+          });
+          throw error;
+        }
       } catch (error) {
         console.error(JSON.stringify({ type: "agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
       }
@@ -884,14 +915,39 @@ export class BotAgents {
       order by last_used_at limit $1`, [limit]);
     for (const row of idle) {
       try {
-        await this.deleteRemoteAgent(row.agent_id);
-        const res = await db.query(`
+        const claimed = await db.query<{
+          bot: string;
+          generation: number;
+          code: string;
+          name: string;
+          key: string;
+          agent_id: string;
+          tools: unknown;
+          created_at: Date;
+          last_used_at: Date;
+        }>(`
           delete from preview_agents
           where agent_id = $1
             and last_used_at < now() - interval '7 days'
-            and not exists (select 1 from bot_agent_turns t where t.agent_id = preview_agents.agent_id and t.state <> 'delivered')`,
+            and not exists (select 1 from bot_agent_turns t where t.agent_id = preview_agents.agent_id and t.state <> 'delivered')
+          returning *`,
           [row.agent_id]);
-        if (res.rowCount !== 0 && res.rowCount !== null) deleted++;
+        const saved = claimed.rows[0];
+        if (!saved) continue;
+        try {
+          await this.deleteRemoteAgent(row.agent_id);
+          deleted++;
+        } catch (error) {
+          await db.query(
+            `insert into preview_agents (bot, generation, code, name, key, agent_id, tools, created_at, last_used_at)
+             values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+             on conflict (bot, generation, code, name, key) do nothing`,
+            [saved.bot, saved.generation, saved.code, saved.name, saved.key, saved.agent_id, JSON.stringify(saved.tools ?? []), saved.created_at, saved.last_used_at],
+          ).catch(restoreErr => {
+            console.error(JSON.stringify({ type: "preview_agent_idle_restore_failed", bot: row.bot, agent: row.agent_id, error: (restoreErr as Error).message }));
+          });
+          throw error;
+        }
       } catch (error) {
         console.error(JSON.stringify({ type: "preview_agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
       }
