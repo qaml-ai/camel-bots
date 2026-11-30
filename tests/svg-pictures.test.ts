@@ -4,8 +4,9 @@ import sharp from "sharp";
 import { BotImageAssets } from "../src/api/image-assets.ts";
 import { PagePictures, type PictureScope } from "../src/api/page-pictures.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
-import { IMAGE_RENDER_LIMITS, sanitizeSvg } from "../src/runtime/image-render.ts";
-import { discordPictureUrl, resolveSvgPictures, SVG_PICTURE_LIMITS, svgPictureHost } from "../src/runtime/svg-pictures.ts";
+import { DEFAULT_AVATARS } from "../src/runtime/default-avatars.ts";
+import { IMAGE_RENDER_LIMITS, RenderPlatformError, sanitizeSvg } from "../src/runtime/image-render.ts";
+import { discordPictureUrl, resolveSvgPictures, SVG_PICTURE_LIMITS, SvgPictureCache, svgPictureHost } from "../src/runtime/svg-pictures.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import type { SvgPicture } from "../src/types.ts";
 import { pictureModeration } from "./fixtures/picture-moderation.ts";
@@ -14,7 +15,6 @@ import { testDatabase } from "./storage-helpers.ts";
 const cdn = "https://cdn.discordapp.com", user = "123456789016539982", guild = "234567890123456789";
 const hash = "abcdef0123456789abcdef0123456789";
 const path = `/avatars/${user}/${hash}`, avatar = cdn + path + ".png?size=256";
-const fallback = cdn + "/embed/avatars/1.png";
 const pic = "pic_" + "a".repeat(26);
 const image = (ref: string) => `<image href="${ref}"/>`;
 const card = (...refs: string[]) => `<svg>${refs.map(image).join("")}</svg>`;
@@ -29,7 +29,7 @@ test("picture hrefs keep the surrounding SVG and read each normalized reference 
   const defaultAvatar = cdn + "/embed/avatars/5.png";
   const refs = [" asset&#x3a;card ", pic, cdn + path + ".webp?size=64&amp;x=1", cdn + guildPath + ".gif",
     cdn + iconPath + ".jpg", defaultAvatar + "?x=y", "asset:card", pic, avatar];
-  const pictures = [png, jpeg, png, png, jpeg, png, png, jpeg, png];
+
   const namespaces = 'xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:other="http://www.w3.org/1999/xlink"';
   const ignored = `<!-- <image href="asset:ignored"/> --><![CDATA[<image href="${pic}"/>]]>`;
   const document = (values: string[]) => `<?xml version="1.0"?>\n<svg ${namespaces}>${ignored}` + values.map((v, i) => i % 2
@@ -44,20 +44,26 @@ test("picture hrefs keep the surrounding SVG and read each normalized reference 
     requests.push(init!);
     return new Response(new Uint8Array(String(url).includes("/icons/") ? jpeg.bytes : png.bytes));
   } });
-  assert.equal(result.svg, document(pictures.map(uri)));
-  assert.equal(result.addedBytes, Buffer.byteLength(document(pictures.map(uri))) - Buffer.byteLength(document(refs)));
+  const keys = [...(result.svg as string).matchAll(/(?:other:href="|xlink:href = ')(ref_[0-9a-f]{8}_\d+)/g)].map(match => match[1]);
+  assert.deepEqual(keys, [...keys.slice(0, 6), keys[0], keys[1], keys[2]]);
+  assert.equal(new Set(keys).size, 6);
+  assert.equal(result.pictures.size, 6);
+  assert.equal(result.svg, document(keys));
+  assert.deepEqual(keys.slice(0, 6).map(key => result.pictures.get(key)), [png, jpeg, png, png, jpeg, DEFAULT_AVATARS[5]]);
+  assert.equal(result.server, true);
+  assert.equal(result.addedBytes, Math.max(0, Buffer.byteLength(document(keys)) - Buffer.byteLength(document(refs))));
   assert.deepEqual(reads, ["card", pic]);
-  assert.deepEqual(urls, [avatar, cdn + guildPath + ".png?size=256", cdn + iconPath + ".png?size=256", defaultAvatar]);
+  assert.deepEqual(urls, [avatar, cdn + guildPath + ".png?size=256", cdn + iconPath + ".png?size=256"]);
   for (const init of requests) {
     assert.equal(init.redirect, "manual");
     assert.equal(new Headers(init.headers).get("accept"), "image/png");
     assert.ok(init.signal instanceof AbortSignal);
   }
   for (const ext of ["png", "jpeg", "jpg", "webp", "gif"]) {
-    assert.deepEqual(discordPictureUrl(cdn + path + "." + ext), { url: avatar, fallback });
+    assert.deepEqual(discordPictureUrl(cdn + path + "." + ext), { url: avatar, fallback: 1 });
   }
-  assert.equal(discordPictureUrl(cdn + guildPath + ".gif")?.fallback, fallback);
-  assert.equal(discordPictureUrl(cdn + iconPath + ".jpg")?.fallback, cdn + "/embed/avatars/0.png");
+  assert.equal(discordPictureUrl(cdn + guildPath + ".gif")?.fallback, 1);
+  assert.equal(discordPictureUrl(cdn + iconPath + ".jpg")?.fallback, 0);
 });
 
 test("renderSvg refuses other links before reading a picture or fetching a URL", async () => {
@@ -90,10 +96,10 @@ test("only image elements can load pictures; other hrefs and skipped markup go t
     }
   }
   const svg = `<?pi <image href="asset:pi"/>?><!DOCTYPE svg [<!ENTITY x '<image href="asset:dtd"/>'>]>`
-    + `<svg><!-- ${image("asset:comment")} --><![CDATA[${image("asset:cdata")}]]><image href=asset:unquoted />`
+    + `<svg><!-- ${image("asset:comment")} --><![CDATA[${image("asset:cdata")}]]><image href=unquoted />`
     + `<use href='#x'/><image href='${uri(png)}'/><a href='other'/></svg>`;
-  assert.deepEqual(await resolveSvgPictures(svg, {}), { svg, addedBytes: 0 });
-  assert.deepEqual(await resolveSvgPictures(null, {}), { svg: null, addedBytes: 0 });
+  assert.deepEqual(await resolveSvgPictures(svg, {}), { svg, addedBytes: 0, pictures: new Map(), server: false });
+  assert.deepEqual(await resolveSvgPictures(null, {}), { svg: null, addedBytes: 0, pictures: new Map(), server: false });
   await assert.rejects(resolveSvgPictures(card("asset:../card"), {}), {
     name: "TypeError", message: "asset:../card isn't a saved image name: lowercase letters, digits, - and _.",
   });
@@ -116,7 +122,9 @@ test("renderSvg accepts 16 distinct pictures and refuses 17 before reading", asy
   const source = { asset: async (name: string) => { reads.push(name); return png; } };
   const many = [...refs, ...refs];
   const ok = await resolveSvgPictures(card(...many), source);
-  assert.equal(ok.svg, card(...many.map(() => uri(png))));
+  const keys = [...ok.pictures.keys()];
+  assert.equal(keys.length, 16);
+  assert.equal(ok.svg, card(...keys, ...keys));
   assert.equal(reads.length, 16);
   await assert.rejects(resolveSvgPictures(card(...many, "asset:extra"), source, { bot: "b" }), {
     name: "RangeError", message: "renderSvg takes at most 16 pictures (asset:, pic_ and Discord links) in one SVG; this one has 17.",
@@ -125,7 +133,7 @@ test("renderSvg accepts 16 distinct pictures and refuses 17 before reading", asy
   assert.ok(takeLimitHits().some(hit => hit.limit === "svg_picture_refs" && hit.bot === "b" && hit.value === 16));
 });
 
-test("renderSvg checks the bot's UTF-8 bytes before reads and grants room only for the inlined data", async () => {
+test("renderSvg checks the bot's UTF-8 bytes before reads and grants room only for its keys", async () => {
   let reads = 0;
   const source = { asset: async () => { reads++; return { ...png, bytes: Buffer.alloc(3 * 1024 * 1024) }; } };
   const svg = card("asset:card");
@@ -137,24 +145,27 @@ test("renderSvg checks the bot's UTF-8 bytes before reads and grants room only f
   assert.equal(reads, 1);
   assert.ok(typeof result.svg === "string");
   assert.equal(result.addedBytes, Buffer.byteLength(result.svg) - Buffer.byteLength(small));
-  assert.ok(result.addedBytes > 3 * 1024 * 1024);
-  assert.equal(sanitizeSvg(result.svg, { maxBytes: IMAGE_RENDER_LIMITS.svgBytes + result.addedBytes }).length, Buffer.byteLength(result.svg));
+  assert.ok(result.addedBytes > 0 && result.addedBytes < 16);
+  assert.equal(sanitizeSvg(result.svg, { maxBytes: IMAGE_RENDER_LIMITS.svgBytes + result.addedBytes, imageKeys: new Set(result.pictures.keys()) }).length, Buffer.byteLength(result.svg));
 });
 
-test("the 8 MB budget counts each placement and stops before later store reads or CDN requests", async () => {
-  const large = { ...png, bytes: Buffer.alloc(4 * 1024 * 1024) }, calls: string[] = [];
-  const source = { asset: async (name: string) => { calls.push(name); return large; }, picture: async (id: string) => { calls.push(id); return jpeg; } };
+test("the 4 MB budget counts a picture once and stops before the next read or fetch", async () => {
+  const calls: string[] = [];
+  const source = { asset: async (name: string) => {
+    calls.push(name);
+    return { ...png, bytes: Buffer.alloc((name === "large" ? 3 : 2.5) * 1024 * 1024) };
+  } };
   const options = { bot: "b", fetch: async () => { calls.push("fetch"); return new Response(); } };
-  await assert.rejects(resolveSvgPictures(card(avatar, "asset:card", "asset:card", pic, "asset:last"), source, options),
-    { name: "RangeError", message: "renderSvg's pictures add up to more than 8 MB in one SVG. Use smaller saved images." });
-  assert.deepEqual(calls, ["card", pic]);
+  const repeated = await resolveSvgPictures(card("asset:large", "asset:large"), source, options);
+  assert.equal(repeated.pictures.size, 1);
+  assert.deepEqual(calls.splice(0), ["large"]);
+  await assert.rejects(resolveSvgPictures(card(avatar, "asset:a", "asset:b", "asset:c"), source, options),
+    { name: "RangeError", message: "renderSvg's pictures add up to more than 4 MB in one SVG (each different picture counts once). Use smaller saved images." });
+  assert.deepEqual(calls, ["a", "b"]);
   assert.ok(takeLimitHits().some(hit => hit.limit === "svg_picture_bytes" && hit.bot === "b" && hit.value === SVG_PICTURE_LIMITS.bytes));
-  calls.length = 0;
-  await assert.rejects(resolveSvgPictures(card("asset:a", "asset:b", "asset:c", "asset:d"), source, options), RangeError);
-  assert.deepEqual(calls, ["a", "b", "c"]);
 });
 
-test("failed avatars use the user's default, including redirects, bad bytes and oversized streams", async () => {
+test("failed avatars draw the bundled default, including redirects, bad bytes and oversized streams", async () => {
   let cancelled = false;
   const responses = [
     () => new Response(null, { status: 404 }),
@@ -165,45 +176,137 @@ test("failed avatars use the user's default, including redirects, bad bytes and 
       cancel() { cancelled = true; },
     })),
   ];
-  for (const first of responses) {
-    const calls: Array<[string, RequestRedirect | undefined]> = [];
-    const { svg } = await resolveSvgPictures(card(avatar), {}, { fetch: async (url, init) => {
-      calls.push([String(url), init?.redirect]);
-      return calls.length === 1 ? first() : new Response(new Uint8Array(jpeg.bytes));
+  for (const response of responses) {
+    const urls: string[] = [];
+    const result = await resolveSvgPictures(card(avatar), {}, { bot: "cards", fetch: async url => {
+      urls.push(String(url));
+      return response();
     } });
-    assert.equal(svg, card(uri(jpeg)));
-    assert.deepEqual(calls, [[avatar, "manual"], [fallback, "manual"]]);
+    assert.deepEqual([...result.pictures.values()], [DEFAULT_AVATARS[1]]);
+    assert.deepEqual(urls, [avatar]);
   }
   assert.ok(cancelled);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "svg_avatar_bytes" && hit.bot === "cards"));
 });
 
-test("an expired avatar request uses a fresh timeout for the default avatar", async t => {
-  const timeouts: number[] = [], urls: string[] = [];
+test("an avatar's own timeout draws the default", async t => {
+  const timeouts: number[] = [];
+  const avatarDeadline = new AbortController();
   t.mock.method(AbortSignal, "timeout", (ms: number) => {
     timeouts.push(ms);
-    return timeouts.length === 1 ? AbortSignal.abort(new DOMException("timed out", "TimeoutError")) : new AbortController().signal;
+    return ms === SVG_PICTURE_LIMITS.avatarMs ? avatarDeadline.signal : new AbortController().signal;
   });
-  const { svg } = await resolveSvgPictures(card(avatar), {}, { fetch: async (url, init) => {
-    urls.push(String(url));
-    init?.signal?.throwIfAborted();
-    return new Response(new Uint8Array(png.bytes));
+  let called = 0;
+  const result = await resolveSvgPictures(card(avatar), {}, { fetch: async () => {
+    called++;
+    avatarDeadline.abort();
+    return new Promise<Response>(() => {});
   } });
-  assert.deepEqual(timeouts, [3_000, 3_000]);
-  assert.deepEqual(urls, [avatar, fallback]);
-  assert.equal(svg, card(uri(png)));
+  assert.equal(called, 1);
+  assert.deepEqual(timeouts, [5_000, 3_000]);
+  assert.deepEqual([...result.pictures.values()], [DEFAULT_AVATARS[1]]);
 });
 
-test("the last-resort avatar decodes as an opaque gray pixel", async () => {
+test("sixteen 404s draw the correct defaults and the seventeenth new link is refused before fetch", async () => {
+  const links = Array.from({ length: 17 }, (_, i) => avatar.replace(user, String(BigInt(user) + (BigInt(i) << 22n))));
+  const urls: string[] = [];
+  const cache = new SvgPictureCache();
+  let release!: () => void;
+  const batch = new Promise<void>(resolve => { release = resolve; });
+  const options = { bot: "cards", cache, fetch: async (url: Parameters<typeof fetch>[0]) => {
+    urls.push(String(url));
+    await batch;
+    return new Response(null, { status: 404 });
+  } };
+  const first = links.slice(0, 16);
+  const loading = resolveSvgPictures(card(...first), {}, options);
+  // All new links start before any of their responses arrives.
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(urls, first);
+  } finally { release(); }
+  const result = await loading;
+  assert.equal(result.pictures.size, 6);
+  const keys = [...(result.svg as string).matchAll(/href="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(keys.map(key => result.pictures.get(key)), first.map((_, i) => DEFAULT_AVATARS[(1 + i) % 6]));
+  assert.equal(result.server, false);
+  assert.equal(cache.fetches, 16);
+  await resolveSvgPictures(card(...first), {}, options);
+  await assert.rejects(resolveSvgPictures(card(links[0], links[16]), {}, options), { name: "RangeError",
+    message: "renderSvg fetches at most 16 different Discord avatars and icons in one event; this event has fetched 16 and this SVG needs 1 more. Draw fewer avatars in one event." });
+  assert.deepEqual(urls, first);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "svg_avatar_fetches" && hit.bot === "cards" && hit.value === 16));
+});
+
+test("one event reuses stored pictures and links across renders, with fresh file keys", async () => {
   const calls: string[] = [];
-  const { svg } = await resolveSvgPictures(card(avatar), {}, { fetch: async url => {
-    calls.push(String(url)); return new Response(null, { status: 503 });
-  } });
-  assert.deepEqual(calls, [avatar, fallback]);
-  assert.ok(typeof svg === "string");
-  const b64 = /href="data:image\/png;base64,([^"]+)"/.exec(svg)?.[1];
-  assert.ok(b64);
-  const { data, info } = await sharp(Buffer.from(b64, "base64")).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  assert.deepEqual([info.width, info.height, ...data], [1, 1, 128, 132, 142, 255]);
+  const source = { asset: async (name: string) => { calls.push(name); return png; }, picture: async (id: string) => { calls.push(id); return jpeg; } };
+  const options = { cache: new SvgPictureCache(), fetch: async () => { calls.push(avatar); return new Response(new Uint8Array(png.bytes)); } };
+  const svg = card("asset:card", pic, avatar, avatar);
+  const first = await resolveSvgPictures(svg, source, options);
+  const second = await resolveSvgPictures(svg, source, options);
+  assert.notEqual(first.svg, second.svg);
+  assert.deepEqual([...first.pictures.values()], [...second.pictures.values()]);
+  assert.deepEqual(calls, ["card", pic, avatar]);
+});
+
+test("the stored-picture cache evicts the least recently used and retries missing pictures", async () => {
+  const calls: string[] = [];
+  const options = { cache: new SvgPictureCache() };
+  const source = { asset: async (name: string) => {
+    calls.push(name);
+    return name === "missing" ? null : { ...png, bytes: Buffer.alloc(2 * 1024 * 1024) };
+  } };
+  for (const name of ["a", "b", "a", "c", "a", "b"]) await resolveSvgPictures(card("asset:" + name), source, options);
+  for (let i = 0; i < 2; i++) await assert.rejects(resolveSvgPictures(card("asset:missing"), source, options), /No saved image/);
+  assert.deepEqual(calls, ["a", "b", "c", "b", "missing", "missing"]);
+});
+
+test("refs and inline images share the 16-file limit, before any read", async () => {
+  const inlines = Array.from({ length: 17 }, (_, i) => "data:image/png;base64," + Buffer.from([i]).toString("base64"));
+  let calls = 0;
+  const source = { asset: async () => { calls++; return png; } };
+  const options = { bot: "b", fetch: async () => { calls++; return new Response(); } };
+  const extra = " data&#58;image/jpeg;base64, AA == ";
+  await resolveSvgPictures(card(...inlines.slice(0, 16), extra), source, options);
+  for (const refs of [inlines, [...inlines.slice(0, 15), "asset:card", avatar]]) {
+    await assert.rejects(resolveSvgPictures(card(...refs), source, options), { name: "RangeError",
+      message: "renderSvg draws at most 16 different pictures in one SVG, counting asset:, pic_ and Discord links and its own data: images together; this one has 17." });
+  }
+  assert.equal(calls, 0);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "svg_picture_files" && hit.bot === "b" && hit.value === 16));
+});
+
+test("picture hrefs need quotes and a preceding space", async () => {
+  for (const attr of ['href=asset:card', 'x="0"href="asset:card"', 'href=//cdn.discordapp.com']) {
+    await assert.rejects(resolveSvgPictures(`<svg><image ${attr}/></svg>`, {}), { name: "TypeError",
+      message: 'SVG is XML: write each attribute value in quotes, with a space before each attribute, like <image x="0" href="asset:card"/>.' });
+  }
+});
+
+test("a render stops waiting for storage on abort or deadline", async () => {
+  const controller = new AbortController();
+  const reason = new Error("event ended");
+  const pending = resolveSvgPictures(card("asset:x"), { asset: async () => {
+    controller.abort(reason);
+    return new Promise(() => {});
+  } }, { signal: controller.signal });
+  await assert.rejects(pending, error => error === reason);
+  await assert.rejects(resolveSvgPictures("<svg/>", {}, { signal: controller.signal }), error => error === reason);
+  await assert.rejects(resolveSvgPictures(card("asset:x"), { asset: () => new Promise(resolve => setTimeout(() => resolve(png), 30)) }, { resolveMs: 5 }),
+    { name: "RenderPlatformError", message: "renderSvg couldn't load its pictures in time. Try again." });
+});
+
+test("storage failures log the cause and expose only the reference", async t => {
+  const log = t.mock.method(console, "error", () => {});
+  const fail = async () => { throw new Error("internal storage key"); };
+  for (const [ref, source] of [["asset:x", { asset: fail }], ["asset:x", { asset: async () => null, assetNames: fail }], [pic, { picture: fail }]] as const) {
+    await assert.rejects(resolveSvgPictures(card(ref), source, { bot: "b" }), error =>
+      error instanceof RenderPlatformError && error.message === `renderSvg couldn't read ${ref} just now; the problem is on our side. Try again.`);
+    assert.deepEqual(JSON.parse(String(log.mock.calls.at(-1)!.arguments[0])), {
+      type: "svg_picture_read_failed", bot: "b", ref, error: "Error: internal storage key",
+    });
+  }
 });
 
 test("svgPictureHost passes the bot and event scope and skips page picture reads without a guild", async () => {
@@ -242,8 +345,8 @@ test("stored images are isolated by bot and page pictures by bot, server and liv
   const preview = await pictures.upload({ ...scope, preview: true }, "owner", jpeg.bytes, async () => {});
   const host = (bot: string, server: string, preview: boolean) => svgPictureHost(bot, server, preview, assets, pictures);
   const liveHost = host("cards", guild, false), previewHost = host("cards", guild, true), otherBot = host("other", guild, false);
-  assert.equal((await resolveSvgPictures(card("asset:card", live.id), liveHost)).svg, card(uri(png), uri(jpeg)));
-  assert.equal((await resolveSvgPictures(card("asset:card", preview.id), previewHost)).svg, card(uri(png), uri(jpeg)));
+  assert.deepEqual([...(await resolveSvgPictures(card("asset:card", live.id), liveHost)).pictures.values()].map(uri), [uri(png), uri(jpeg)]);
+  assert.deepEqual([...(await resolveSvgPictures(card("asset:card", preview.id), previewHost)).pictures.values()].map(uri), [uri(png), uri(jpeg)]);
   await assert.rejects(resolveSvgPictures(card("asset:card"), otherBot), /No saved image named card: this bot has no saved images yet/);
   const wrongScope = /isn't a picture of this server for this bot/;
   await assert.rejects(resolveSvgPictures(card(live.id), otherBot), wrongScope);
@@ -258,7 +361,7 @@ test("the pictures' pixels, each placement counted, stay within the renderer's 4
   }).png().toBuffer() };
   const source = { asset: async () => big };
   const one = await resolveSvgPictures(card("asset:card"), source, { bot: "b" });
-  assert.match(one.svg as string, /data:image\/png;base64,/);
+  assert.deepEqual([...one.pictures.values()], [big]);
   await assert.rejects(resolveSvgPictures(card("asset:card", "asset:card"), source, { bot: "b" }), {
     name: "RangeError",
     message: "renderSvg's pictures add up to more than 4,194,304 pixels in one SVG (each placement counts). Use smaller saved images or fewer pictures.",

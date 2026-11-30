@@ -43,6 +43,19 @@ test("sanitizeSvg measures its byte limit in UTF-8 and accepts a host allowance"
   assert.throws(() => sanitizeSvg("<svg/>", { maxBytes: 0 }), RangeError);
 });
 
+test("sanitizeSvg answers the security review's quadratic <style> inputs at once", () => {
+  // Each tag nested in a <style> used to re-check all the style text before it: the first input took 110 s, the
+  // second 53 s and the third 3 s of the control plane's CPU. Now the first nested tag is refused.
+  const head = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>`, tail = "</style></svg>";
+  for (const unit of ["<a>\\\\\\", "<a>&#1;", "<a>xxx", "<a/>x"]) {
+    const svg = head + unit.repeat(Math.floor((IMAGE_RENDER_LIMITS.svgBytes - head.length - tail.length) / unit.length)) + tail;
+    assert.ok(Buffer.byteLength(svg) > IMAGE_RENDER_LIMITS.svgBytes - unit.length);
+    const start = performance.now();
+    assert.throws(() => sanitizeSvg(svg), { name: "TypeError", message: "svg <style> must hold only CSS text: no elements inside it" });
+    assert.ok(performance.now() - start < 1_000, `${unit}: ${Math.round(performance.now() - start)} ms`);
+  }
+});
+
 test("sanitizeSvg refuses elements inside style and checks the CSS across comments and CDATA", () => {
   const error = { name: "TypeError", message: "svg <style> must hold only CSS text: no elements inside it" };
   for (const markup of ["<a>\\\\\\", "<a>&#1;", "<a>xxx", "<a/>x", "</g>", "<script/>", "<svg:style/>"]) {

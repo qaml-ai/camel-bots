@@ -1,7 +1,8 @@
 import type sharp from "sharp";
+import type { SvgPicture } from "../types.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { decodeXmlEntities, scanSvg, type SvgAttribute } from "./svg-scan.ts";
+import { decodeXmlEntities, inlineSvgPictures, scanSvg, type SvgAttribute } from "./svg-scan.ts";
 
 export { decodeXmlEntities } from "./svg-scan.ts";
 
@@ -36,13 +37,46 @@ export interface RenderedPng {
   height: number;
 }
 
+export interface RenderInternal {
+  maxSvgBytes?: number;
+  pictures?: ReadonlyMap<string, SvgPicture>;
+  signal?: AbortSignal;
+}
+
+/** A renderSvg failure on our side (storage or renderer). The event marks it as a platform fault. */
+export class RenderPlatformError extends Error {
+  override name = "RenderPlatformError";
+}
+
+/** Stop waiting even for storage and service bindings that ignore the signal. */
+export async function waitForRender<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      start().then(resolve, reject);
+    });
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+export function checkSvgPictureFiles(count: number, bot: string | null = null): void {
+  if (count > 16) {
+    limitHit("svg_picture_files", bot, null, 16);
+    throw new RangeError(`renderSvg draws at most 16 different pictures in one SVG, counting asset:, pic_ and Discord links and its own data: images together; this one has ${count}.`);
+  }
+}
+
 /**
  * Optional pure-Workers / custom backend override for `renderSvgToPng` and `encodeRgbaToPng`.
  * When registered (e.g. via `cf-image-render.ts` in Cloudflare Workers), native `sharp` is never loaded.
  */
 export interface ImageRenderOverride {
-  /** Gets the SVG unsanitized: it must run sanitizeSvg itself (with `internal.maxSvgBytes`), as createCfSvgRenderer does. */
-  renderSvgToPng?: (svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }) => Promise<RenderedPng>;
+  /** Gets the SVG unsanitized: it must sanitize with the byte allowance and picture keys, as createCfSvgRenderer does. */
+  renderSvgToPng?: (svg: string, options?: RenderSvgOptions, internal?: RenderInternal) => Promise<RenderedPng>;
   encodeRgbaToPng?: (rgba: Uint8Array, width: number, height: number) => Promise<RenderedPng>;
 }
 
@@ -206,8 +240,8 @@ function checkAttribute(attr: SvgAttribute, imageKeys?: ReadonlySet<string>): vo
   }
 }
 
-export function checkSvgBytes(svg: string, maxBytes: number = IMAGE_RENDER_LIMITS.svgBytes): number {
-  const bytes = Buffer.byteLength(svg, "utf8");
+export function checkSvgBytes(svg: string | number, maxBytes: number = IMAGE_RENDER_LIMITS.svgBytes): number {
+  const bytes = typeof svg === "number" ? svg : Buffer.byteLength(svg, "utf8");
   if (bytes > maxBytes) {
     const size = maxBytes === IMAGE_RENDER_LIMITS.svgBytes ? " (256 KiB)" : "";
     throw new RangeError(`svg is ${bytes} bytes; at most ${maxBytes} bytes${size}`);
@@ -317,9 +351,10 @@ export function checkRenderOptions(options: { width?: unknown; height?: unknown;
 }
 
 /** Render a sanitized SVG string to a PNG buffer with strict size, pixel, and security bounds. */
-export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}, internal: { maxSvgBytes?: number } = {}): Promise<RenderedPng> {
+export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}, internal: RenderInternal = {}): Promise<RenderedPng> {
   const checked = checkRenderOptions(options);
-  // The override sanitizes the SVG itself (createCfSvgRenderer does): once is enough for an SVG of inlined pictures.
+  internal.signal?.throwIfAborted();
+  // The override sanitizes the SVG itself (createCfSvgRenderer does).
   if (imageRenderOverride?.renderSvgToPng) {
     return imageRenderOverride.renderSvgToPng(svg, {
       ...checked,
@@ -327,7 +362,8 @@ export async function renderSvgToPng(svg: string, options: RenderSvgOptions = {}
     }, internal);
   }
   const { width, height, background } = checked;
-  const sanitized = sanitizeSvg(svg, { maxBytes: internal.maxSvgBytes });
+  const clean = sanitizeSvg(svg, { maxBytes: internal.maxSvgBytes, imageKeys: new Set(internal.pictures?.keys()) });
+  const sanitized = internal.pictures?.size ? Buffer.from(inlineSvgPictures(clean.toString("utf8"), internal.pictures)) : clean;
   const s = await getSharp();
 
   let meta: sharp.Metadata;

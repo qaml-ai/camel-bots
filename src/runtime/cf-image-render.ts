@@ -10,9 +10,13 @@
  */
 
 import { imageInfo } from "./image-info.ts";
-import { decodeXmlEntities, svgHrefs } from "./svg-scan.ts";
+import { decodeXmlEntities, inlineImageData, inlineSvgPictures, svgHrefs } from "./svg-scan.ts";
 import {
   checkRenderOptions,
+  checkSvgPictureFiles,
+  RenderPlatformError,
+  waitForRender,
+  type RenderInternal,
   IMAGE_RENDER_LIMITS,
   normalizePngName,
   sanitizeSvg,
@@ -248,6 +252,8 @@ export interface CfSvgRendererOptions {
   serviceBinding?: SvgRendererServiceBinding;
   /** Optional URL sent to `serviceBinding.fetch` (defaults to `https://svg-renderer.internal/render`). */
   serviceUrl?: string;
+  /** Service binding deadline, including reading the PNG. Defaults to 15 seconds. */
+  timeoutMs?: number;
   /**
    * Optional initializer for `@resvg/resvg-wasm` (called lazily once).
    * May return `void` (after calling `initWasm`), a `{ Resvg }` module object, or a `Resvg` constructor.
@@ -260,26 +266,26 @@ export interface CfSvgRendererOptions {
 export interface PureRenderSvgOptions extends RenderSvgOptions, CfSvgRendererOptions {}
 
 export interface CfSvgRenderer {
-  (svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }): Promise<RenderedPng>;
-  renderSvg(svg: string, options?: RenderSvgOptions, internal?: { maxSvgBytes?: number }): Promise<RenderedPng>;
+  (svg: string, options?: RenderSvgOptions, internal?: RenderInternal): Promise<RenderedPng>;
+  renderSvg(svg: string, options?: RenderSvgOptions, internal?: RenderInternal): Promise<RenderedPng>;
 }
 
-interface PreparedSvg {
+interface PreparedSvg extends Pick<RenderInternal, "pictures" | "signal"> {
   sanitizedSvg: string;
   width?: number;
   height?: number;
   background?: string;
 }
 
-function prepareSvgRender(svg: string, options: RenderSvgOptions, maxBytes?: number): PreparedSvg {
+function prepareSvgRender(svg: string, options: RenderSvgOptions, internal?: RenderInternal): PreparedSvg {
   const checked = checkRenderOptions(options);
   if (options.name !== undefined) {
     normalizePngName(options.name, "render.png");
   }
 
-  const sanitizedBytes = sanitizeSvg(svg, { maxBytes });
+  const sanitizedBytes = sanitizeSvg(svg, { maxBytes: internal?.maxSvgBytes, imageKeys: new Set(internal?.pictures?.keys()) });
   const sanitizedSvg = new TextDecoder().decode(sanitizedBytes);
-  return { sanitizedSvg, ...checked };
+  return { sanitizedSvg, ...checked, pictures: internal?.pictures, signal: internal?.signal };
 }
 
 function validateRenderedPng(pngBytes: Uint8Array): RenderedPng {
@@ -320,7 +326,7 @@ function parseSvgLength(value: string | undefined): number {
 
 function adaptSvgForServiceBinding(prepared: PreparedSvg): {
   svg: string;
-  files?: Record<string, { data: string }>;
+  files: Map<string, string | Uint8Array>;
 } {
   // 1. Strip XML processing instructions (e.g. `<?xml version="1.0"?>`) which strict SVG services reject.
   let svg = prepared.sanitizedSvg.replace(/^\s*<\?xml\b[\s\S]*?\?>\s*/i, "");
@@ -383,58 +389,106 @@ function adaptSvgForServiceBinding(prepared: PreparedSvg): {
   // 3. Extract inline raster `data:image/(png|jpeg|jpg);base64,...` inside `<image>` elements into `files`
   //    so `camelrun-v2-svg-renderer`'s strict `<image href="name">` file map works seamlessly.
   //    The same picture placed twice is one file (the renderer takes 16 files).
-  const files: Record<string, { data: string }> = {};
+  const files = new Map<string, string | Uint8Array>();
   const keys = new Map<string, string>();
   const parts: string[] = [];
   let pos = 0;
-  for (const { tag, value, start, end, quoted } of svgHrefs(svg)) {
-    if (!quoted || tag.split(":").pop() !== "image") continue;
+  for (const { local, value, start, end, quoted } of svgHrefs(svg)) {
+    if (!quoted || local !== "image") continue;
     // As sanitizeSvg read it: entities decoded, trimmed.
-    const raw = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i.exec(decodeXmlEntities(value).trim())?.[1];
-    if (!raw) continue;
-    const data = /\s/.test(raw) ? raw.replace(/\s+/g, "") : raw;
+    const data = inlineImageData(decodeXmlEntities(value).trim());
+    if (!data) continue;
     let key = keys.get(data);
     if (!key) {
       key = `img_${keys.size}`;
       keys.set(data, key);
-      files[key] = { data };
+      files.set(key, data);
     }
     parts.push(svg.slice(pos, start), key);
     pos = end;
   }
-  if (!keys.size) return { svg };
-  parts.push(svg.slice(pos));
-  return { svg: parts.join(""), files };
+  if (keys.size) {
+    parts.push(svg.slice(pos));
+    svg = parts.join("");
+  }
+  for (const [key, picture] of prepared.pictures ?? []) files.set(key, picture.bytes);
+  checkSvgPictureFiles(files.size);
+  return { svg, files };
+}
+
+/**
+ * The request's JSON, written once into one buffer of its exact length: each resolved picture is base64-encoded straight
+ * into it, 48 KiB at a time, so no whole-picture base64 string or whole-body string is ever made.
+ */
+function renderRequestBody(prepared: PreparedSvg): ReadableStream<Uint8Array> {
+  const { svg, files } = adaptSvgForServiceBinding(prepared);
+  const parts: (string | Uint8Array)[] = ['{"svg":', JSON.stringify(svg)];
+  if (files.size) {
+    parts.push(',"files":{');
+    let comma = "";
+    for (const [key, data] of files) {
+      parts.push(comma, JSON.stringify(key), ':{"data":"', data, '"}');
+      comma = ",";
+    }
+    parts.push("}");
+  }
+  for (const field of ["width", "height", "background"] as const) {
+    if (prepared[field] !== undefined) parts.push(`,"${field}":`, JSON.stringify(prepared[field]));
+  }
+  parts.push("}");
+
+  let length = 0;
+  for (const part of parts) length += typeof part === "string" ? Buffer.byteLength(part) : 4 * Math.ceil(part.byteLength / 3);
+  const body = new Uint8Array(length);
+  const out = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  let offset = 0;
+  const chunkBytes = 48 * 1024; // A multiple of three: only the last chunk has padding.
+  for (const part of parts) {
+    if (typeof part === "string") {
+      offset += out.write(part, offset);
+    } else {
+      const bytes = Buffer.from(part.buffer, part.byteOffset, part.byteLength);
+      for (let start = 0; start < bytes.length; start += chunkBytes) {
+        offset += out.write(bytes.toString("base64", start, start + chunkBytes), offset, "ascii");
+      }
+    }
+  }
+  // As a stream, the request reads this buffer itself: given a typed array, Node's Request keeps a copy too. The
+  // voice worker streams request bodies the same way (duplex: "half").
+  return new ReadableStream({ start(controller) { controller.enqueue(body); controller.close(); } });
 }
 
 async function renderViaServiceBinding(
   binding: SvgRendererServiceBinding,
   serviceUrl: string,
   prepared: PreparedSvg,
+  timeoutMs: number,
 ): Promise<RenderedPng> {
-  const adapted = adaptSvgForServiceBinding(prepared);
-  const payload: Record<string, unknown> = { svg: adapted.svg };
-  if (adapted.files) payload.files = adapted.files;
-  if (prepared.width !== undefined) payload.width = prepared.width;
-  if (prepared.height !== undefined) payload.height = prepared.height;
-  if (prepared.background !== undefined) payload.background = prepared.background;
-
-  const request = new Request(serviceUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const response = await binding.fetch(request);
-  const scripts = response.headers.get("x-fallback-scripts");
-  if (scripts !== null) console.log(JSON.stringify({ type: "svg_fallback_scripts", scripts: scripts.slice(0, 200) }));
-  if (!response.ok) {
-    const detail = (await response.text().catch(() => "")).slice(0, 512).trim();
-    throw new Error(
-      `SVG renderer service returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
-    );
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = prepared.signal ? AbortSignal.any([prepared.signal, timeout]) : timeout;
+  try {
+    const init: RequestInit & { duplex: "half" } = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: renderRequestBody(prepared),
+      signal,
+      duplex: "half",
+    };
+    const response = await waitForRender(signal, () => binding.fetch(new Request(serviceUrl, init)));
+    const scripts = response.headers.get("x-fallback-scripts");
+    if (scripts) console.log(JSON.stringify({ type: "svg_fallback_scripts", scripts: scripts.slice(0, 200) }));
+    if (!response.ok) {
+      const detail = (await waitForRender(signal, () => response.text().catch(() => ""))).slice(0, 512).trim();
+      const message = `SVG renderer service returned HTTP ${response.status}${detail ? `: ${detail}` : ""}`;
+      throw response.status >= 500 ? new RenderPlatformError(message) : new Error(message);
+    }
+    const pngBytes = new Uint8Array(await waitForRender(signal, () => response.arrayBuffer()));
+    return validateRenderedPng(pngBytes);
+  } catch (error) {
+    prepared.signal?.throwIfAborted();
+    if (timeout.aborted) throw new RenderPlatformError("renderSvg's renderer didn't answer in 15 seconds. Try again.");
+    throw error;
   }
-  const pngBytes = new Uint8Array(await response.arrayBuffer());
-  return validateRenderedPng(pngBytes);
 }
 
 async function resolveResvgCtor(
@@ -470,7 +524,7 @@ function renderViaResvg(ResvgCtor: ResvgConstructorLike, prepared: PreparedSvg):
     renderOpts.background = prepared.background;
   }
 
-  const instance = new ResvgCtor(prepared.sanitizedSvg, renderOpts);
+  const instance = new ResvgCtor(inlineSvgPictures(prepared.sanitizedSvg, prepared.pictures), renderOpts);
   try {
     const w = instance.width;
     const h = instance.height;
@@ -500,7 +554,7 @@ function renderViaResvg(ResvgCtor: ResvgConstructorLike, prepared: PreparedSvg):
  * (`POST /render`) or pure WASM (`@resvg/resvg-wasm` via `resvgInit`).
  */
 export function createCfSvgRenderer(options: CfSvgRendererOptions = {}): CfSvgRenderer {
-  const { serviceBinding, serviceUrl = DEFAULT_SVG_SERVICE_URL, resvgInit, Resvg } = options;
+  const { serviceBinding, serviceUrl = DEFAULT_SVG_SERVICE_URL, timeoutMs = 15_000, resvgInit, Resvg } = options;
   let resvgReady: Promise<ResvgConstructorLike> | undefined;
 
   const getResvg = (): Promise<ResvgConstructorLike> => {
@@ -516,11 +570,12 @@ export function createCfSvgRenderer(options: CfSvgRendererOptions = {}): CfSvgRe
     return resvgReady;
   };
 
-  const renderSvg = async (svg: string, renderOptions: RenderSvgOptions = {}, internal?: { maxSvgBytes?: number }): Promise<RenderedPng> => {
-    const prepared = prepareSvgRender(svg, renderOptions, internal?.maxSvgBytes);
+  const renderSvg = async (svg: string, renderOptions: RenderSvgOptions = {}, internal?: RenderInternal): Promise<RenderedPng> => {
+    internal?.signal?.throwIfAborted();
+    const prepared = prepareSvgRender(svg, renderOptions, internal);
 
     if (serviceBinding) {
-      return renderViaServiceBinding(serviceBinding, serviceUrl, prepared);
+      return renderViaServiceBinding(serviceBinding, serviceUrl, prepared, timeoutMs);
     }
 
     if (resvgInit || Resvg) {
@@ -542,7 +597,7 @@ export function createCfSvgRenderer(options: CfSvgRendererOptions = {}): CfSvgRe
  * `options.serviceBinding` or `options.resvgInit` / `options.Resvg`.
  */
 export async function renderSvgToPngPure(svg: string, options: PureRenderSvgOptions = {}): Promise<RenderedPng> {
-  const { serviceBinding, serviceUrl, resvgInit, Resvg, ...renderOptions } = options;
-  const renderer = createCfSvgRenderer({ serviceBinding, serviceUrl, resvgInit, Resvg });
+  const { serviceBinding, serviceUrl, timeoutMs, resvgInit, Resvg, ...renderOptions } = options;
+  const renderer = createCfSvgRenderer({ serviceBinding, serviceUrl, timeoutMs, resvgInit, Resvg });
   return renderer.renderSvg(svg, renderOptions);
 }

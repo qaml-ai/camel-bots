@@ -15,6 +15,7 @@ import {
   createCloudflareImagesRedraw,
   type CloudflareImagesBinding,
 } from "../src/runtime/cf-pictures.ts";
+import { RenderPlatformError } from "../src/runtime/image-render.ts";
 import { imageInfo } from "../src/runtime/image-info.ts";
 import { resolveSvgPictures } from "../src/runtime/svg-pictures.ts";
 import { PICTURE_LIMITS, PictureError } from "../src/runtime/picture.ts";
@@ -528,8 +529,11 @@ test("the SVG binding receives resolved pictures as files and reports fallback s
   const png = await encodeRgbaToPng({ width: 1, height: 1, rgba: [255, 0, 0, 255] });
   const jpeg = makeMinimalJpeg(2, 3);
   const id = "pic_" + "a".repeat(26);
-  const original = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1" height="1"><image title="a > b" href="asset:card"/><image xlink:href='${id}'/></svg>`;
-  const resolved = await resolveSvgPictures(original.padEnd(IMAGE_RENDER_LIMITS.svgBytes), {
+  const savedImages = '<image title="a > b" href="asset:card"/>'.repeat(5);
+  const inline = "data:image/png;base64," + Buffer.from(png.data).toString("base64");
+  const original = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1" height="1">`
+    + `<text>雪</text>${savedImages}<image href="${inline}"/><image xlink:href='${id}'/></svg>`;
+  const resolved = await resolveSvgPictures(original + " ".repeat(IMAGE_RENDER_LIMITS.svgBytes - Buffer.byteLength(original)), {
     asset: async () => ({ bytes: png.data, contentType: "image/png" }),
     picture: async () => ({ bytes: jpeg, contentType: "image/jpeg" }),
   });
@@ -544,11 +548,15 @@ test("the SVG binding receives resolved pictures as files and reports fallback s
   const log = t.mock.method(console, "log", () => {});
   await assert.rejects(renderer.renderSvg(svg), /256 KiB/);
   assert.equal(requests.length, 0);
-  await renderer.renderSvg(svg, {}, { maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes });
+  await assert.rejects(renderer.renderSvg(svg, {}, { maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes }), /must only reference/);
+  assert.equal(requests.length, 0);
+  await renderer.renderSvg(svg, {}, { maxSvgBytes: IMAGE_RENDER_LIMITS.svgBytes + resolved.addedBytes, pictures: resolved.pictures });
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].svg.trimEnd(), original.replace("asset:card", "img_0").replace(id, "img_1"));
+  const [saved, server] = [...resolved.pictures.keys()];
+  assert.equal(requests[0].svg.trimEnd(), original.replaceAll("asset:card", saved).replace(id, server).replace(inline, "img_0"));
   assert.deepEqual(requests[0].files, {
-    img_0: { data: Buffer.from(png.data).toString("base64") }, img_1: { data: Buffer.from(jpeg).toString("base64") },
+    [saved]: { data: Buffer.from(png.data).toString("base64") }, [server]: { data: Buffer.from(jpeg).toString("base64") },
+    img_0: { data: Buffer.from(png.data).toString("base64") },
   });
   assert.deepEqual(log.mock.calls.map(call => call.arguments), [
     [JSON.stringify({ type: "svg_fallback_scripts", scripts: scripts.slice(0, 200) })],
@@ -561,11 +569,13 @@ test("createCfSvgRenderer supports pure WASM resvgInit and throws clearly when u
   let freedInstances = 0;
   let freedImages = 0;
   let lastFitTo: unknown;
+  let lastSvg: unknown;
 
   const MockResvg: ResvgConstructorLike = class {
     readonly width = 3;
     readonly height = 2;
     constructor(_svg: Uint8Array | string, opts?: { fitTo?: unknown }) {
+      lastSvg = _svg;
       lastFitTo = opts?.fitTo;
     }
     render() {
@@ -602,6 +612,10 @@ test("createCfSvgRenderer supports pure WASM resvgInit and throws clearly when u
   assert.equal(freedInstances, 2);
   assert.equal(freedImages, 2);
 
+  const keyed = '<svg width="3" height="2"><image href=" ref&#95;1 "/></svg>';
+  await renderer(keyed, {}, { pictures: new Map([["ref_1", { bytes: samplePng.data, contentType: "image/png" }]]) });
+  assert.equal(lastSvg, keyed.replace(" ref&#95;1 ", "data:image/png;base64," + Buffer.from(samplePng.data).toString("base64")));
+
   // Unconfigured renderer throws clear error.
   await assert.rejects(
     () => renderSvgToPngPure(svg),
@@ -637,4 +651,77 @@ test("the SVG binding gets one file per picture however often it is placed, and 
   assert.deepEqual(requests[0].files, { img_0: { data: b64 } });
   assert.equal(requests[0].svg.match(/href="img_0"/g)?.length, 18);
   assert.doesNotMatch(requests[0].svg, /data:|data&#58;/);
+});
+
+test("the binding gets complete base64 chunks for every byte length around 48 KiB", async t => {
+  const png = await encodeRgbaToPng({ width: 1, height: 1, rgba: [1, 2, 3, 255] });
+  const chunk = 48 * 1024;
+  const pictures = new Map([chunk - 1, chunk, chunk + 1, chunk * 2 + 2].map(size => {
+    const bytes = Uint8Array.from({ length: size + 11 }, (_, index) => index % 251).subarray(11);
+    return [`ref_0123abcd_${size}`, { bytes, contentType: "image/png" as const }] as const;
+  }));
+  const svg = '<svg><text>雪 " \u{1F600}</text>' + [...pictures.keys()].map(key => `<image href="${key}"/>`).join("") + "</svg>";
+  const log = t.mock.method(console, "log", () => {});
+  const renderer = createCfSvgRenderer({ serviceBinding: { async fetch(request) {
+    const payload = await request.json();
+    assert.deepEqual(payload, { svg, files: Object.fromEntries([...pictures].map(([key, pic]) => [key, { data: Buffer.from(pic.bytes).toString("base64") }])) });
+    return new Response(new Uint8Array(png.data), { headers: { "x-fallback-scripts": "" } });
+  } } });
+  await renderer(svg, {}, { pictures });
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("the binding refuses 17 files, counting resolved pictures and data URIs together", async () => {
+  const pictures = new Map(Array.from({ length: 16 }, (_, i) => [`ref_1234abcd_${i}`, { bytes: Uint8Array.of(i), contentType: "image/png" as const }] as const));
+  const renderer = createCfSvgRenderer({ serviceBinding: { async fetch() { assert.fail("unexpected request"); } } });
+  const svg = "<svg>" + [...pictures.keys()].map(key => `<image href="${key}"/>`).join("") + '<image href="data:image/png;base64,AA=="/></svg>';
+  await assert.rejects(renderer(svg, {}, { pictures }), { name: "RangeError", message: /at most 16 different pictures.*this one has 17/ });
+});
+
+test("the binding deadline covers a stalled fetch, PNG body, and HTTP error body", { timeout: 3_000 }, async t => {
+  // AbortSignal.timeout alone does not keep Node's event loop alive.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(keepAlive));
+  for (const status of [0, 200, 503]) {
+    let signal: AbortSignal | undefined;
+    const renderer = createCfSvgRenderer({ timeoutMs: 10, serviceBinding: { async fetch(req) {
+      signal = req.signal;
+      return status ? new Response(new ReadableStream(), { status }) : new Promise<Response>(() => {});
+    } } });
+    await assert.rejects(renderer("<svg/>"), error =>
+      error instanceof RenderPlatformError && error.message === "renderSvg's renderer didn't answer in 15 seconds. Try again.");
+    assert.ok(signal?.aborted);
+  }
+});
+
+test("the event abort reaches the binding and rejects a render with the event's reason", async () => {
+  const controller = new AbortController();
+  const reason = new Error("event ended");
+  const renderer = createCfSvgRenderer({ serviceBinding: { async fetch(req) {
+    controller.abort(reason);
+    assert.equal(req.signal.reason, reason);
+    return new Promise(() => {});
+  } } });
+  await assert.rejects(renderer("<svg/>", {}, { signal: controller.signal }), error => error === reason);
+});
+
+test("renderer 5xx responses mark a platform fault and 4xx responses are ordinary errors", async () => {
+  for (const status of [503, 400]) {
+    const renderer = createCfSvgRenderer({ serviceBinding: { async fetch() { return new Response("detail", { status }); } } });
+    await assert.rejects(renderer("<svg/>"), (error: Error) => error instanceof RenderPlatformError === (status === 503)
+      && error.message === `SVG renderer service returned HTTP ${status}: detail`);
+  }
+});
+
+test("the review's 120 KB <style> input stops at once on the Workers path, before the renderer", async () => {
+  // Under the bridge's 128 KB argument limit, through resolveSvgPictures and the service-binding renderer: 22.7 s before.
+  const head = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><style>`, tail = "</style></svg>";
+  const unit = "<a>\\\\\\";
+  const svg = head + unit.repeat(Math.floor((120 * 1024 - head.length - tail.length) / unit.length)) + tail;
+  const renderer = createCfSvgRenderer({ serviceBinding: { async fetch() { assert.fail("the renderer was called"); } } });
+  const start = performance.now();
+  const resolved = await resolveSvgPictures(svg, {});
+  await assert.rejects(renderer.renderSvg(resolved.svg as string, {}, { pictures: resolved.pictures }),
+    { name: "TypeError", message: "svg <style> must hold only CSS text: no elements inside it" });
+  assert.ok(performance.now() - start < 1_000, `${Math.round(performance.now() - start)} ms`);
 });

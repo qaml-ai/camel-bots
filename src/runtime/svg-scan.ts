@@ -1,3 +1,5 @@
+import type { SvgPicture } from "../types.ts";
+
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
   colon: ":", tab: "\t", newline: "\n", nbsp: " ",
@@ -204,4 +206,34 @@ export function* svgHrefs(svg: string): Generator<SvgAttribute> {
   for (const attr of svgAttributes(svg)) {
     if (attr.name === "href" || attr.name.endsWith(":href")) yield attr;
   }
+}
+
+/** The service binding identifies an inline PNG or JPEG by its base64 data. */
+export function inlineImageData(value: string): string | undefined {
+  const data = /^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i.exec(value)?.[1];
+  return data?.replace(/\s+/g, "");
+}
+
+/** Local renderers read data URIs. Only expand keys in quoted image hrefs of the sanitized SVG. */
+export function inlineSvgPictures(svg: string, pictures?: ReadonlyMap<string, SvgPicture>): string {
+  if (!pictures?.size) return svg;
+  const uris = new Map<string, string>();
+  const parts: string[] = [];
+  let pos = 0;
+  for (const { local, value, start, end, quoted } of svgHrefs(svg)) {
+    if (!quoted || local !== "image") continue;
+    const key = decodeXmlEntities(value).trim();
+    const picture = pictures.get(key);
+    if (!picture) continue;
+    let uri = uris.get(key);
+    if (!uri) {
+      const { buffer, byteOffset, byteLength } = picture.bytes;
+      uri = `data:${picture.contentType};base64,${Buffer.from(buffer, byteOffset, byteLength).toString("base64")}`;
+      uris.set(key, uri);
+    }
+    parts.push(svg.slice(pos, start), uri);
+    pos = end;
+  }
+  parts.push(svg.slice(pos));
+  return parts.join("");
 }

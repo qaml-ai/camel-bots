@@ -9,6 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import sharp from "sharp";
 import { BundleError, EventClock, bundleBot, loadScript, runEvent, LocalWorkerdExec, workerdAvailable, type CodeExecutor } from "../src/runtime/index.ts";
+import { DEFAULT_AVATARS } from "../src/runtime/default-avatars.ts";
+import { registerImageRenderer } from "../src/runtime/image-render.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { WorkerdBotDatabase } from "../src/storage/index.ts";
@@ -247,7 +249,8 @@ test("renderSvg paints a saved image and reports refused picture references to t
   const render = (content: string) => run(bot, { ...events.message, message: { ...events.message.message, content } }, host);
   const ok = await render("asset:card");
   assert.ok(ok.ok, ok.error);
-  const reply = calls.find(call => call[0] === "reply")?.[2] as { files: { data: Uint8Array }[] };
+  const reply = calls.find(call => call[0] === "reply")?.[2] as { files: { data: Uint8Array; guild?: string }[] };
+  assert.equal(reply.files[0].guild, undefined);
   const pixels = await sharp(reply.files[0].data).ensureAlpha().raw().toBuffer();
   assert.deepEqual([...pixels], Array(4).fill([255, 0, 0, 255]).flat());
 
@@ -258,6 +261,106 @@ test("renderSvg paints a saved image and reports refused picture references to t
   const refused = await render("https://example.test/card.png");
   assert.equal(refused.ok, false);
   assert.match(refused.error ?? "", /renderSvg can't load pictures from example\.test\./);
+});
+
+test("one event serializes SVG renders and PNG encodes and shares its saved pictures", { skip, timeout: 30_000 }, async t => {
+  const bot = await version(`export default { async message(_event, ctx) {
+    const svg = '<svg><image href="asset:card"/></svg>';
+    await Promise.all([ctx.images.renderSvg(svg), ctx.images.renderSvg(svg), ctx.images.renderSvg(svg), ctx.images.renderSvg(svg),
+      ctx.images.encodePng({ width: 1, height: 1, rgba: new Uint8Array(4) })]);
+  } };`);
+  let active = 0, peak = 0, completed = 0, reads = 0;
+  const draw = async () => {
+    peak = Math.max(peak, ++active);
+    await sleep(15);
+    active--;
+    completed++;
+    return { data: Uint8Array.of(1), width: 1, height: 1 };
+  };
+  registerImageRenderer({ renderSvgToPng: draw, encodeRgbaToPng: draw });
+  t.after(() => registerImageRenderer(null));
+  const { host } = fakeHost();
+  host.images.asset = async () => { reads++; return { bytes: Uint8Array.of(1), contentType: "image/png" }; };
+  const outcome = await run(bot, events.message, host);
+  assert.ok(outcome.ok, outcome.error);
+  assert.deepEqual({ peak, completed, reads }, { peak: 1, completed: 5, reads: 1 });
+});
+
+test("renderSvg checks options and uploaded byte counts before reading pictures and marks storage failures", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    let svg = '<svg><image href="asset:card"/></svg>';
+    if (event.message.content === "upload") svg = svg.padEnd(262145, " ");
+    await ctx.images.renderSvg(svg, event.message.content === "width" ? { width: 0 } : {});
+  } };`);
+  let reads = 0;
+  const { host } = fakeHost();
+  host.images.asset = async () => { reads++; throw new Error("internal storage detail"); };
+  const render = (content: string) => run(bot, { ...events.message, message: { ...events.message.message, content } }, host);
+  const badWidth = await render("width");
+  assert.match(badWidth.error ?? "", /width must be an integer from 1 to 2048/);
+  const tooBig = await render("upload");
+  assert.match(tooBig.error ?? "", /svg is 262145 bytes; at most 262144 bytes \(256 KiB\)/);
+  assert.equal(reads, 0);
+  const unavailable = await render("storage");
+  assert.match(unavailable.error ?? "", /couldn't read asset:card just now/);
+  assert.doesNotMatch(unavailable.error ?? "", /internal storage detail/);
+  assert.equal(unavailable.platform, true);
+  assert.equal(reads, 1);
+});
+
+test("an event timeout aborts the render in progress and skips queued renders", { skip, timeout: 30_000 }, async t => {
+  const bot = await version(`export default { async message(_event, ctx) {
+    await Promise.all([ctx.images.renderSvg("<svg/>"), ctx.images.renderSvg("<svg/>")]);
+  } };`);
+  const signals: AbortSignal[] = [];
+  registerImageRenderer({ renderSvgToPng: async (_svg, _options, internal) => {
+    const signal = internal!.signal!;
+    signals.push(signal);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  } });
+  t.after(() => registerImageRenderer(null));
+  const outcome = await run(bot, events.message, fakeHost().host, { wallMs: 500, waitingWallMs: 500 });
+  assert.equal(outcome.reason, "wall");
+  assert.equal(signals.length, 1);
+  assert.ok(signals[0].aborted);
+});
+
+test("cards made with server pictures keep their guild, while saved images and avatars can be read", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export const manifest = { manageExpressions: true }; export default { async message(event, ctx) {
+    const bound = event.message.content === "server";
+    const ref = bound ? "pic_" + "a".repeat(26) : "asset:card";
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><image width="2" height="2" href="' + ref
+      + '"/><image width="1" height="1" href="https://cdn.discordapp.com/embed/avatars/3.png"/></svg>';
+    const card = await ctx.images.renderSvg(svg);
+    await ctx.reply({ files: [card] });
+    const info = await ctx.files.info(card);
+    if (!bound) { ctx.log((await ctx.files.read(card)).byteLength === info.size); return; }
+    await ctx.ai({ prompt: "Describe the card", images: [card] });
+    for (const use of [
+      () => ctx.files.read(card),
+      () => ctx.images.generate({ prompt: "Make it blue", images: [card] }),
+      () => ctx.discord.createEmoji({ name: "card", image: card }),
+      () => tools.images_render_svg({ handle: card.handle }),
+      () => tools.images_encode_png({ handle: card.handle, width: 1, height: 1 }),
+    ]) {
+      try { await use(); ctx.log("unexpected success"); }
+      catch (error) { ctx.log(error.message); }
+    }
+  } };`);
+  const { host, calls } = fakeHost();
+  host.images.asset = host.images.picture = async () => DEFAULT_AVATARS[0];
+  const render = (content: string) => run(bot, { ...events.message, message: { ...events.message.message, content } }, host);
+  const server = await render("server");
+  assert.ok(server.ok, server.error);
+  assert.deepEqual(server.logs.map(log => log.message), [
+    ["the file", "ctx.files.read"], ["images[0]", "ctx.images.generate"], ["image", "an emoji or sticker"],
+    ["svg", "ctx.images.renderSvg"], ["rgba", "ctx.images.encodePng"],
+  ].map(([name, use]) => `${name} was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed from its events: ${use} can't take it.`));
+  const other = await render("asset");
+  assert.ok(other.ok, other.error);
+  assert.equal(other.logs[0].message, "true");
+  const replies = calls.filter(call => call[0] === "reply").map(call => call[2] as { files: { guild?: string }[] });
+  assert.deepEqual(replies.map(reply => reply.files[0].guild), [events.message.guild, undefined]);
 });
 
 test("the prelude has no less-than sign, so v8-exec never runs it through its TypeScript stripper", () => {
@@ -918,9 +1021,12 @@ test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs,
           try { await bad(); throw new Error("not refused"); } catch (error) { if (error.message === "not refused") throw error; await ctx.reply(error.message.slice(0, 60)); }
         }
         await ctx.reply("volume " + state.volume);
+        const card = await ctx.images.renderSvg('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><image width="2" height="2" href="pic_aaaaaaaaaaaaaaaaaaaaaaaaaa"/></svg>');
+        try { await ctx.voice.play(card); } catch (error) { await ctx.reply(error.message); }
       },
     };`);
   const { host, calls } = fakeHost();
+  host.images.picture = async () => DEFAULT_AVATARS[0];
   const voice: NonNullable<BotHost["voice"]> = {
     join: async () => ({ channel: "v1", guild: "g1" }), channelOf: async () => null, leave: async () => ({ left: true }), stop: async () => ({ stopped: true }), list: async () => [],
     say: async (text, options) => (calls.push(["voice_say", text, options]), { queued: 0 }),
@@ -948,6 +1054,7 @@ test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs,
   assert.match(String(replies[3]), /ctx\.voice\.say takes 4000 at most/);
   assert.match(String(replies[4]), /volume must be a number from 0 to 1/);
   assert.equal(replies[5], "volume 0.8");
+  assert.equal(replies[6], "source was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed from its events: ctx.voice.play can't take it.");
 });
 
 test("pins, emojis, stickers and scheduled events reach the host, an image's bytes fetched from Discord's CDN", { skip, timeout: 30_000 }, async () => {
