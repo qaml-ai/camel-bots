@@ -20,30 +20,37 @@ await sql.exec(`
   create table owner_notices(user_id text, result text, at timestamptz);
   create table placement_notices(user_id text, result text, at timestamptz);
   create table moderation_breakers(bot text, notified_at timestamptz, notice text);
+  -- The DM's buy row reads the owner's plan (activeDiscordPlan): a Stripe plan leaves out Discord's plan buttons.
+  create table credit_purchases(entitlement text primary key, owner text, product text, provider text default 'discord', subscription text,
+    ends_at timestamptz, deleted boolean default false, ended_at timestamptz, received_at timestamptz default now());
+  create table credit_subscriptions(subscription text primary key, owner text, provider text default 'discord', status int,
+    period_end timestamptz, tier text, updated_at timestamptz default now());
 `);
 const query = async (text: string, values?: unknown[]) => {
   const result = await sql.query<Record<string, any>>(text, values);
   return { rows: result.rows, rowCount: result.affectedRows || result.rows.length };
 };
 const db = { query, connect: async () => ({ query, release() {} }) } as unknown as pg.Pool;
-const dms: string[] = [], emails: string[] = [];
+const dms: string[] = [], emails: string[] = [], buyRows: string[][] = [];
 let balance = 0, unread = false;
 const options = {
   db, ownership: {} as any, publicUrl: "https://bots.example", send: true, botDailyUsd: 1,
   rest: { post: async (path: string, input: any) => {
     if (path === "/users/@me/channels") return { id: "test-channel" };
-    dms.push(input.body.content); return {};
+    dms.push(input.body.content);
+    buyRows.push((input.body.components?.[0]?.components ?? []).map((button: { sku_id: string }) => button.sku_id));
+    return {};
   } } as any,
   mail: { from: "camel@example.org", mailer: { send: async (mail: any) => { emails.push(mail.text); } } as any },
   paidCredits: { skus: parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!, applicationId: "100000000000000777", wallet: async () => { if (unread) throw new Error("offline"); return { credits: balance, plan: null }; }, spend: async () => false },
 };
 const notices = new OwnerNotices(options);
 beforeEach(async () => {
-  await sql.exec("truncate users, app_bots, discord_bots, bot_ai_spend, permission_notices, owner_notices, placement_notices, moderation_breakers, creators, creator_videos");
+  await sql.exec("truncate users, app_bots, discord_bots, bot_ai_spend, permission_notices, owner_notices, placement_notices, moderation_breakers, creators, creator_videos, credit_purchases, credit_subscriptions");
   await query("insert into users(id,name,email) values('owner','Owner','owner@example.org')");
   await query("insert into app_bots values('a','owner'),('b','owner')");
   await query("insert into discord_bots values('a','A'),('b','B')");
-  dms.length = 0; emails.length = 0; balance = 0; unread = false;
+  dms.length = 0; emails.length = 0; buyRows.length = 0; balance = 0; unread = false;
 });
 
 test("two bots exhaust one pool; each channel is sent once per owner/day even if the representative bot changes", async () => {
@@ -51,6 +58,7 @@ test("two bots exhaust one pool; each channel is sent once per owner/day even if
   assert.equal(await notices.deliverFreeAi(), 2);
   assert.equal(dms.length, 1); assert.equal(emails.length, 1);
   assert.match(dms[0]!, /^\*\*Your bots used today's free AI\.\*\*\nAI replies are off/);
+  assert.deepEqual(buyRows, [["100000000000000501", "100000000000000502", "100000000000000503", "100000000000000504"]]);
   await query("update permission_notices set at=now()-interval '7 hours'");
   await query("delete from bot_ai_spend where bot='a'");
   await query("update bot_ai_spend set usd=2 where bot='b'");
@@ -58,6 +66,14 @@ test("two bots exhaust one pool; each channel is sent once per owner/day even if
   assert.equal(dms.length, 1);
   await query("update permission_notices set incident='yesterday'");
   assert.equal(await notices.deliverFreeAi(), 2);
+});
+
+test("an owner on a Stripe plan gets only the packs' buy buttons", async () => {
+  await query("insert into credit_purchases(entitlement,owner,product,provider,subscription) values('stripe:sub_1','owner','plan','stripe','sub_1')");
+  await query("insert into credit_subscriptions(subscription,owner,provider,status,tier) values('sub_1','owner','stripe',0,'plus')");
+  await query("insert into bot_ai_spend(bot,usd) values('a',1)");
+  assert.equal(await notices.deliverFreeAi(), 2);
+  assert.deepEqual(buyRows, [["100000000000000501", "100000000000000502", "100000000000000503"]]);
 });
 
 test("a stopped free AI notice records a failed DM and sends its email once", async t => {
