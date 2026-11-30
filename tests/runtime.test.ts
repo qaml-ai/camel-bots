@@ -494,6 +494,10 @@ test("a bundle with a manifest round-trips; imports reach only the bot's files",
 
   await assert.rejects(bundleBot({ "bot.ts": `import fs from "node:fs"; export default { message() { fs; } };` }, "bot.ts", { pool }), /imports only its own files/);
   await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { commands: [{ name: "Bad Name", description: "" }] }; export default { message() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
+  // Pro's 100 schedules fit the manifest; one more than the highest plan allows does not.
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, every: 60000 }));
+  await bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(many(100))} }; export default { schedule() {} };` }, "bot.ts", { pool });
+  await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(many(101))} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   for (const schedules of [[{ name: "fast", every: 1000 }], [{ name: "x", every: "* * *" }], [{ name: "a", every: 60000 }, { name: "a", every: 120000 }]]) {
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(schedules)} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   }
