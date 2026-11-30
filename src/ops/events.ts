@@ -112,9 +112,12 @@ export type OpsEventKind =
   | "stripe_plan_canceled" // A refund or dispute stopped future plan payments.
   | "stripe_partial_refund" // Part of a payment and its credits were returned.
   | "stripe_dispute_closed" // The dispute result and the credits and debt restored.
-  | "stripe_paid_inactive_refunded" // A payment for an ended or duplicate subscription was refunded.
+  | "stripe_paid_inactive_refunded" // We sent an automatic refund or found no Stripe payment to return.
   | "stripe_invoice_no_credits" // A paid invoice granted no credits.
   | "stripe_payment_failed" // A plan payment failed, with its retry status.
+  | "stripe_action_failed" // Stripe refused a cancellation or reported a failed automatic refund.
+  | "stripe_event_waiting" // A webhook has waited a day for its payment or grant.
+  | "stripe_inquiry" // Stripe opened or closed an inquiry about a charge.
   | "plan_both_providers" // Discord recorded a plan for someone with a live Stripe plan.
   | "referral_refused" | "reward_blocked" | "reward_unblocked"
   | "creator_approved" | "creator_declined" | "creator_removed" | "creator_extended"
