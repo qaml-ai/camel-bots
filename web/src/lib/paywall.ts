@@ -253,7 +253,7 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   server_limit: {
     title: "You've reached your server limit",
-    line: () => "Your existing servers stay connected. Upgrade to Plus for up to 10 servers per bot, or Pro for unlimited servers.",
+    line: () => "Your existing servers stay connected. Upgrade to camelBot Plus or Pro for unlimited servers per bot.",
   },
   schedule_limit: {
     title: "You've reached your schedule limit",
@@ -370,7 +370,7 @@ const number = (n: number) => n.toLocaleString("en-US");
 export const PLAN_COMPARISON_ROWS: readonly PlanComparisonRow[] = [
   { label: "Live bots", free: `${TIER_LIMITS.free.maxLiveBots}`, plus: `Up to ${TIER_LIMITS.plus.maxLiveBots}`, pro: `Up to ${TIER_LIMITS.pro.maxLiveBots}` },
   { label: "Custom Discord bot", free: "Shared", plus: `${TIER_LIMITS.plus.maxByobApps}`, pro: `Up to ${TIER_LIMITS.pro.maxByobApps}` },
-  { label: "Servers per bot", free: `Up to ${TIER_LIMITS.free.maxServersPerBot}`, plus: `Up to ${TIER_LIMITS.plus.maxServersPerBot}`, pro: "Unlimited" },
+  { label: "Servers per bot", free: TIER_LIMITS.free.maxServersPerBot === null ? "Unlimited" : `Up to ${TIER_LIMITS.free.maxServersPerBot}`, plus: TIER_LIMITS.plus.maxServersPerBot === null ? "Unlimited" : `Up to ${TIER_LIMITS.plus.maxServersPerBot}`, pro: "Unlimited" },
   { label: "Monthly AI credits", free: number(TIER_LIMITS.free.monthlyCredits), plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
   { label: "Remove branding", free: "100 cr/mo", plus: `${TIER_LIMITS.plus.madeWithFreeBots} bots`, pro: "All bots" },
   { label: "Collaborators", free: "—", plus: `${TIER_LIMITS.plus.maxCollaboratorsPerBot} / bot`, pro: `${TIER_LIMITS.pro.maxCollaboratorsPerBot} / bot` },
@@ -391,9 +391,9 @@ export function planHighlights(tier: PaidTier, trigger: PaywallTrigger): string[
       case "byob_limit":
         return ["1 custom Discord bot", "Up to 3 live bots", plusCredits];
       case "server_limit":
-        return ["Up to 10 servers per bot", "Up to 3 live bots", plusCredits];
+        return ["Unlimited servers per bot", "Up to 3 live bots", plusCredits];
       case "public_link_limit":
-        return ["Up to 10 servers per bot", "Up to 3 live bots", plusCredits];
+        return ["Unlimited servers per bot", "Up to 3 live bots", plusCredits];
       case "made_with":
         return ["No “Made with camelAI” on 3 bots", plusCredits, "Up to 3 live bots"];
       case "schedule_limit":

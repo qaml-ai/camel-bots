@@ -59,8 +59,8 @@ for (const tier of PLAN_TIERS) test(`${tier} limits apply only to additions`, as
   const db = { query: async () => ({ rows: [{ n: count }] }) } as unknown as Db;
   const gates = new TierGates({ db, mode: "on", resolveTier: async () => tier });
   const limits = {
-    free: { maxLiveBots: 1, maxByobApps: 0, maxServersPerBot: 2, maxSchedulesPerBot: 3, maxPagesPerBot: 2, maxCollaboratorsPerBot: 0 },
-    plus: { maxLiveBots: 3, maxByobApps: 1, maxServersPerBot: 10, maxSchedulesPerBot: 25, maxPagesPerBot: 10, maxCollaboratorsPerBot: 1 },
+    free: { maxLiveBots: 1, maxByobApps: 0, maxServersPerBot: 10, maxSchedulesPerBot: 3, maxPagesPerBot: 2, maxCollaboratorsPerBot: 0 },
+    plus: { maxLiveBots: 3, maxByobApps: 1, maxServersPerBot: null, maxSchedulesPerBot: 25, maxPagesPerBot: 10, maxCollaboratorsPerBot: 1 },
     pro: { maxLiveBots: 10, maxByobApps: 5, maxServersPerBot: null, maxSchedulesPerBot: 100, maxPagesPerBot: 10, maxCollaboratorsPerBot: 5 },
   }[tier];
   const next = tier === "free" ? "plus" : tier === "plus" ? "pro" : null;
@@ -163,11 +163,11 @@ test("database gates grandfather existing resources through the service entry po
   });
 
   await t.test("new servers are gated, changing an existing binding still works", async () => {
-    for (const guild of ["one", "two", "three"]) await directory.bind(bot, guild, [oldChannel]);
-    await bots.bind(bot, "one", channel);
-    assert.deepEqual((await directory.binding(bot, "one"))?.channels.sort(), [oldChannel, channel]);
-    await assert.rejects(bots.bind(bot, "four", channel), TierLimitError);
-    assert.equal(await directory.binding(bot, "four"), null);
+    for (let i = 1; i <= 11; i++) await directory.bind(bot, `guild-${i}`, [oldChannel]);
+    await bots.bind(bot, "guild-1", channel);
+    assert.deepEqual((await directory.binding(bot, "guild-1"))?.channels.sort(), [oldChannel, channel]);
+    await assert.rejects(bots.bind(bot, "guild-12", channel), TierLimitError);
+    assert.equal(await directory.binding(bot, "guild-12"), null);
   });
 
   await t.test("reconnecting and rotating an existing app bypass the BYOB limit", async () => {
