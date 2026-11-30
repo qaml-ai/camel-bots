@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
 import { SDK_CHANGE_DAYS, SDK_CHANGES, SDK_LINE, SDK_NOTE_CHARACTERS, SDK_NOTE_ENTRIES, SDK_STAMP, sdkNote, type SdkChange } from "../src/api/sdk-version.ts";
+import { BOT_SDK } from "../src/runtime/typecheck.ts";
 
 const now = new Date("2026-10-28T20:00:00Z");
 const at = (date: string) => new Date(`${date}T12:00:00Z`);
@@ -17,6 +18,7 @@ test("the stamp is the SDK's version in camel-builder's prompt, with the rule th
   assert.match(SDK_STAMP, /^[0-9a-f]{10}$/);
   assert.ok(BUILDER_INSTRUCTIONS.includes(SDK_LINE));
   assert.ok(BUILDER_INSTRUCTIONS.includes(`\`${SDK_STAMP}\``));
+  assert.match(BOT_SDK, /^\s*decide<const Q extends Questions>\(/m);
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
   assert.match(prompt, /It and the guides are the SDK as it is now: they beat memory, old reads and old probes \(`Object\.keys\(ctx\)`\); never conclude an API is missing without rereading\./);
   // The prompt carries only the one-line stamp: the changes are a conversation's note, never the prompt's.
@@ -73,5 +75,4 @@ test("SDK_CHANGES: newest first, one short line each, none older than 30 days (d
     assert.ok(change.what.length <= 150, change.what);
   }
   assert.deepEqual(SDK_CHANGES.map(change => change.date), SDK_CHANGES.map(change => change.date).sort().reverse());
-  assert.ok(SDK_CHANGES.some(change => /ctx\.decide/.test(change.what)));
 });

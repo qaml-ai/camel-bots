@@ -41,11 +41,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-11-11", what: "Pages kit 2: `Person`, `Tag`, `DiscordLink`, `Window`; list `search`, `filters`, `paged`; `call.refuse`; `when`, `Section fact` (`read_guide` pages)." },
   { date: "2026-11-09", what: "Per-server data: `storage: \"server\"`, `ctx.shared`, `migrations`, `sharedMigrations` (`read_guide` server-data); `preview_data` takes `server`." },
   { date: "2026-11-08", what: "Bot pages: `read_guide` pages, `read_sdk_reference` for Ui, PageCall and @camel/ui props; `preview_ui` checks the draft as owner, manager or member." },
-  { date: "2026-10-30", what: "`event.permissions` on buttons, selects and forms: the presser's permissions, no lookup (`read_sdk_reference`)" },
-  { date: "2026-10-30", what: "`pingRoles` on messages (a role ping per message, personas too) and `ctx.discord.getRole` (`mentionable`, no flag) (`read_sdk_reference`)" },
-  { date: "2026-10-30", what: "`ctx.commandPrefix`; message `event.parent`/`mentionsEveryone`; `botRole`; owner DMs without `messages` (`read_sdk_reference`)" },
-  { date: "2026-10-30", what: "`ctx.decide` has its own daily allowance; `error.limit` \"day\" on AI errors, `limit` and `stoppedBy` on agent events (`read_sdk_reference`)" },
-  { date: "2026-10-30", what: "agent `limits.contextTokens` (20,000 to 1,000,000) caps a model request's context (`read_sdk_reference`)" },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;
