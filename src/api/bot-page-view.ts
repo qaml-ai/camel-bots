@@ -1,3 +1,4 @@
+import { utcDate } from "../app/ai-back.ts";
 import { creditsPageUrl, type CreditLedger, type CreditsToday } from "../app/credit-ledger.ts";
 import { appInstallUrl } from "../discord/apps.ts";
 import { BREAKER_DEFAULTS } from "../discord/breaker.ts";
@@ -74,9 +75,22 @@ export function untilWords(at: string, now = Date.now()) {
 export function sharedAiFromToday(day: CreditsToday, publicUrl: string, now = Date.now()) {
   if (!day.botsPool || day.balance === null) return { unavailable: "Couldn’t read today’s AI credits." } as const;
   const state = day.botsPool.leftCredits > 0 ? "free" : day.balance > 0 ? "credits" : "out";
-  const back = untilWords(day.resetsAt, now);
+  // Monthly free AI comes back on the 1st, said as a day ("on December 1"). A paid plan replaces it (no free AI at all),
+  // so its holder's bots run on credits, back when there are more.
+  const monthly = day.period === "month";
+  const plan = monthly && day.botsPool.freeCredits === 0;
+  const back = monthly ? `on ${utcDate(Date.parse(day.resetsAt))}` : untilWords(day.resetsAt, now);
+  const buy = `[buy credits](${creditsPageUrl(publicUrl)})`;
   // Words camel-builder may say as they are: plain, one idea a sentence, no "UTC".
-  const note = {
+  const note = plan ? {
+    free: "Your bots have free AI left this month.",
+    credits: "Your bots are using your credits.",
+    out: `You're out of credits, so your bots' AI replies have stopped. To start them again, ${buy}. Commands that don't use AI still work.`,
+  }[state] : monthly ? {
+    free: "Your bots have free AI left this month.",
+    credits: `Your free AI for this month is used up, so your bots are using your credits. The free AI comes back ${back}.`,
+    out: `Your free AI for this month is used up, so your bots' AI replies have stopped. It comes back ${back}. To start them again now, ${buy}. Commands that don't use AI still work.`,
+  }[state] : {
     free: "Your bots have free AI left today.",
     credits: `Your bots' free AI is used up for today, so they are using your credits. The free AI comes back ${back}.`,
     out: `Your bots' AI is used up for today, so their AI replies have stopped. The free AI comes back ${back}. To start them again now, [buy credits](${creditsPageUrl(publicUrl)}). Commands that don't use AI still work.`,

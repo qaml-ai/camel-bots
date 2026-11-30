@@ -40,7 +40,7 @@ import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, type Builder } from "../api/builder.ts";
 import { ACCOUNT_BANNED, accountBanned } from "./bans.ts";
-import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, ownerBuyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
 import { unboundSecret } from "../shared/secret-hosts.ts";
 import { botPagePath, chatSiteLink } from "../shared/bot-page-places.ts";
 import { templatePageList, typedApproval } from "../shared/card-answers.ts";
@@ -670,13 +670,18 @@ export class BuilderDm {
   constructor(options: BuilderDmOptions) { this.options = options; }
 
   /** camel-builder's day used up: its words (`words`, or the free AI's), and with paid credits on Discord's buy buttons and the invite. */
-  private dayUsed(words?: string): { text: string; components?: Component[] } {
+  private async dayUsed(owner: string, words?: string): Promise<{ text: string; components?: Component[] }> {
     const { paidCredits, builder, referrals } = this.options;
     const text = words ?? builderDayUsed(paidCredits, builder.limits.dailyUsd);
     if (!paidCredits) return { text };
     // Where they see their credits and what used them (the web app's Credits page), under the referral line.
     const ledger = `Your credits and what used them: <${creditsPageUrl(this.options.publicUrl)}>`;
-    return { text: `${text}${referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : ""}\n\n${ledger}`, components: [buyRow(paidCredits.skus)] };
+    return { text: `${text}${referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : ""}\n\n${ledger}`, components: [await ownerBuyRow(this.options.db, owner, paidCredits.skus)] };
+  }
+
+  /** dayUsed for `person`, in words that say when their AI comes back (Builder.dayUsedFor: the day's, the month's or their plan's). */
+  private async dayUsedFor(person: string): Promise<{ text: string; components?: Component[] }> {
+    return this.dayUsed(person, await this.options.builder.dayUsedFor?.(person).catch(() => undefined));
   }
 
   /**
@@ -949,7 +954,7 @@ export class BuilderDm {
     let agent = await builder.ensureAgent(author.id);
     const refused = await builder.admit(author.id, agent, "dm");
     // The day used up: with paid credits on, the buy buttons go with it.
-    if (refused) return void await this.sayUsed(author.id, channel, refused.credit ? this.dayUsed(refused.text) : { text: refused.text });
+    if (refused) return void await this.sayUsed(author.id, channel, refused.credit ? await this.dayUsed(author.id, refused.text) : { text: refused.text });
     if (masked.hidden.length) {
       console.error(JSON.stringify({ type: "builder_secret_hidden", owner: author.id, via: "discord", kinds: masked.hidden }));
       await this.say(author.id, channel, `-# ${secretsHiddenNotice(masked.hidden, "your Discord message")}`);
@@ -1037,7 +1042,7 @@ export class BuilderDm {
       console.error(JSON.stringify({ type: "builder_dm_send_failed", owner: author.id, status, error: (error as Error).message }));
       if (busyAgentLimit(error)) await opsEvent(this.options.db, "busy_agent_limit", author.id, { where: "builder_dm" }, this.options.node).catch(() => undefined);
       // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
-      if (creditRefused(error)) return void await this.sayUsed(author.id, channel, this.dayUsed());
+      if (creditRefused(error)) return void await this.sayUsed(author.id, channel, await this.dayUsedFor(author.id));
       const code = (error as { code?: string }).code;
       return void await this.say(author.id, channel, code === "builder_moved" ? (error as Error).message
         : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
@@ -1980,7 +1985,7 @@ export class BuilderDm {
 
   /**
    * A worker's status line once its run ended: how, and what it did (its output, docs/bot-worker.md). `paid`: paid
-   * credits are on, so a run camelRun stopped for the person's credit says camel-builder's AI for today is used up; any
+   * credits are on, so a run camelRun stopped for the person's credit says camel-builder's AI is used up for now; any
    * other spend limit (the tenant's monthly cap) keeps the daily limit's words.
    */
   static workerStatus(bot: string, record: RequestRecord, paid = false): string {
@@ -1988,7 +1993,7 @@ export class BuilderDm {
     const output = (result?.output ?? {}) as { checks?: string; saved?: boolean };
     const stopped = result?.stopped ?? record.stopped;
     if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return `⏹ **@${bot}**: stopped`;
-    if (paid && creditStopped(result)) return `⏹ **@${bot}**: stopped, camel-builder's AI for today is used up`;
+    if (paid && creditStopped(result)) return `⏹ **@${bot}**: stopped, camel-builder's AI is used up for now`;
     if (stopped === "spend_limit" || result?.code === "spend_limit") return `⏹ **@${bot}**: stopped, camel-builder's own daily limit is used up`;
     if (record.status === "failed" || record.outcome?.error || result?.error) return `❌ **@${bot}**: couldn't finish`;
     const done = [output.checks === "passed" ? "checks passed" : output.checks === "failed" ? "checks failed" : null, output.saved ? "saved" : null].filter(Boolean);
@@ -2028,7 +2033,7 @@ export class BuilderDm {
     // AI's words and Discord's buy buttons are a message of their own, after what it wrote, never "Something went
     // wrong". Any other spend limit (the tenant's monthly cap) isn't the person's day: the daily limit's words, nothing to buy.
     const credit = endUserCredit(result);
-    const used = paidCredits && (credit || refusedAtStart(record.outcome?.error) === "budget") ? this.dayUsed() : null;
+    const used = paidCredits && (credit || refusedAtStart(record.outcome?.error) === "budget") ? await this.dayUsedFor(turn.owner) : null;
     const shown = used ? { text, note: text || stream.messages.length ? "stopped before it finished" : "" }
       : limitStop
       ? { text: text ? text : dailyBuilderLimit(this.options.builder.limits.dailyUsd), note: text ? "stopped: camel-builder's own daily limit is used up" : "" }

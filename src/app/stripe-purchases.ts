@@ -1,9 +1,11 @@
 import pg from "pg";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Sql, type Db } from "../db.ts";
 import { ApiError, json } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { scrub, opsEvent } from "../ops/events.ts";
-import type { TierRolloutMode } from "../shared/tiers.ts";
+import { scrub, opsEvent, writeOpsEvent, type OpsEventKind } from "../ops/events.ts";
+import { tierOfProduct } from "../shared/paywall.ts";
+import { activeDiscordPlan } from "./discord-plan.ts";
+import { tierLimits, type TierRolloutMode } from "../shared/tiers.ts";
 import { microOfCredits, signedCreditsOf } from "./credit-skus.ts";
 import type { EndUserCredits } from "./credits.ts";
 import { LOCAL_CREDIT_TENANT } from "./local-end-user-credits.ts";
@@ -36,6 +38,7 @@ export const STRIPE_WEBHOOK_EVENTS = [
   "customer.subscription.deleted",
   "charge.refunded",
   "charge.dispute.created",
+  "charge.dispute.closed",
 ] as const;
 
 const DAY_MS = 86_400_000;
@@ -61,13 +64,13 @@ const metaProduct = (meta?: Record<string, string>) => productOf(meta?.product ?
 const hasCamelMeta = (meta?: Record<string, string>) =>
   meta?.app === "camel-bots" || Boolean(meta?.owner && metaProduct(meta));
 const date = (seconds?: number) => (seconds ? new Date(seconds * 1000) : null);
+const pendingPriceIds = (sub?: StripeObject) => (sub?.pending_update?.subscription_items ?? [])
+  .map(item => stripeId(item.price) ?? stripeId(item.plan)).filter((id): id is string => !!id);
 const invoiceIntent = (invoice: StripeObject) =>
   invoice.payment_intent ?? invoice.payments?.data.find(p => p.status !== "canceled" && p.payment?.payment_intent)?.payment?.payment_intent;
 
-function statusOf(sub?: StripeObject) {
-  if (["canceled", "unpaid", "incomplete_expired", "paused", "incomplete"].includes(sub?.status ?? "")) return 1;
-  return sub?.cancel_at_period_end || sub?.status === "past_due" ? 2 : 0;
-}
+const planName = (product: Plan) => tierLimits(tierOfProduct(product)).name;
+type CheckoutInput = { product: StripeProduct; trigger?: string; returnPath?: string; email?: string | null; name?: string | null };
 
 function returnUrl(base: string, path = "/credits") {
   if (!/^\/(?!\/)[^\r\n\\]*$/.test(path) || /[\u0000-\u001f]/.test(path)) {
@@ -106,6 +109,25 @@ async function rawBody(request: Request) {
   return bytes;
 }
 
+/**
+ * Stripe plan state. Stripe sends events late, more than once and out of order, so no handler trusts the order it sees.
+ * Each one stores facts, then `settle` derives the plan from all the facts there are, under the owner's lock:
+ *
+ * - Stripe's status and renewal settings follow Stripe's clock. stripe_period_end also advances on paid and failed
+ *   invoices. A payment for an older period cannot reactivate the plan. Cancellation (stripe_deleted, stripe_ended_at) is final.
+ * - What was paid: stripe_invoices, one row per paid invoice, written once with its period, Stripe's payment time and
+ *   what we did with it (outcome); credit_plan_months, one credit lot per paid period.
+ * - What was taken back: stripe_refunds (by cumulative amount, so a replay takes nothing more) and stripe_disputes.
+ * - Our decisions: credit_purchases.deleted when a refund or dispute of the current month ends the plan now;
+ *   cancel_requested_at when we asked Stripe to stop billing (retried until Stripe confirms).
+ *
+ * Derived: the tier (credit_purchases.product, credit_subscriptions.product and tier) is the product of the newest paid
+ * period, never the one requested, so an upgrade nobody paid for gives nothing. paid_through is the end of the newest
+ * paid period not refunded. The plan is off (status 1) once revoked; on (0) while Stripe renews it; otherwise (2) on
+ * until paid_through, and then ended. So a failed upgrade keeps the paid Plus, a failed renewal ends at paid_through,
+ * and a cancellation keeps what was paid for. A payment Stripe takes on a subscription that was already over is
+ * refunded and the subscription cancelled: never kept for nothing.
+ */
 export class StripePurchases {
   private readonly options: StripePurchasesOptions;
   onPlan?: (owner: string) => void;
@@ -186,23 +208,54 @@ export class StripePurchases {
     }
   }
 
-  async createCheckout(
-    owner: string,
-    input: { product: StripeProduct; trigger?: string; returnPath?: string; email?: string | null; name?: string | null },
-  ) {
+  async createCheckout(owner: string, input: CheckoutInput) {
     if (!this.covered(owner)) throw new ApiError(404, "billing_off", "Web checkout is unavailable");
     const priceId = this.options.prices.price[input.product];
     if (!priceId) throw new ApiError(404, "product_unavailable", "This product is unavailable");
     const url = returnUrl(this.options.publicUrl, input.returnPath);
-    if (plan(input.product)) {
+    if (!plan(input.product)) return this.newCheckout(owner, input, priceId, url);
+    return this.withOwnerLock(owner, async () => {
       const existing = await this.activeSubscription(owner);
       if (existing) {
+        const name = planName(existing.product);
         const message = existing.provider === "discord"
-          ? "You already have an active Discord subscription. Manage or cancel it in Discord first."
-          : "You already have an active subscription. Use Manage billing to switch plans.";
+          ? `You have ${name} through Discord. To change it, open Discord and go to User Settings, then Subscriptions.`
+          : `You already have ${name}. Use Manage billing to switch plans.`;
         throw new ApiError(409, "already_subscribed", message);
       }
-    }
+      const { rows: [open] } = await this.db.query("select * from stripe_checkouts where owner=$1 and status='open'", [owner]);
+      await this.checkPendingCheckout(owner);
+      if (open) {
+        const id = open.session_id;
+        // A session Stripe no longer has (another account or mode) is as good as expired.
+        const read = () => this.client.getCheckoutSession(id).catch(error => {
+          if (error instanceof StripeApiError && error.status === 404) return { id, status: "expired" } as StripeObject;
+          throw error;
+        });
+        let session = await read();
+        if (session.status === "open" && input.product === open.product) return { url: open.url as string, sessionId: id as string };
+        if (session.status === "open") {
+          try {
+            session = await this.client.expireCheckoutSession(id);
+          } catch (error) {
+            session = await read();
+            if (session.status !== "complete" && session.status !== "expired") throw error;
+          }
+        }
+        const status = session.status;
+        if (status !== "complete" && status !== "expired") throw new Error("Unexpected Stripe checkout status");
+        if (status === "complete") {
+          await this.completeCheckout(session);
+          await this.checkPendingCheckout(owner);
+        } else {
+          await this.db.query("update stripe_checkouts set status='expired' where session_id=$1 and status='open'", [id]);
+        }
+      }
+      return this.newCheckout(owner, input, priceId, url);
+    });
+  }
+
+  private async newCheckout(owner: string, input: CheckoutInput, priceId: string, url: URL) {
     let customer = await this.customer(owner);
     if (!customer) {
       let email = input.email ?? null;
@@ -238,9 +291,31 @@ export class StripePurchases {
       owner,
       product: input.product,
       trigger: input.trigger ?? "menu",
+      idempotencyKey: plan(input.product) ? `camel-checkout:${owner}:${crypto.randomUUID()}` : undefined,
     });
     if (!session.url) throw new Error("Stripe returned no checkout URL");
+    if (plan(input.product)) {
+      await this.db.query(`insert into stripe_checkouts(session_id,owner,product,url,expires_at) values ($1,$2,$3,$4,$5)`,
+        [session.id, owner, input.product, session.url, date(session.expires_at)]);
+    }
     return { url: session.url, sessionId: session.id };
+  }
+
+  private async completeCheckout(session: StripeObject, eventTime?: number) {
+    await this.db.query(
+      `update stripe_checkouts set status='complete',subscription=coalesce(subscription,$2),completed_at=least(completed_at,$3::timestamptz,now())
+       where session_id=$1`, [session.id, stripeId(session.subscription), date(eventTime)]);
+  }
+
+  private async checkPendingCheckout(owner: string) {
+    const { rows: [pending] } = await this.db.query(
+      `select c.product from stripe_checkouts c where c.owner=$1 and c.status='complete' and c.subscription is not null
+       and c.completed_at>now()-interval '1 day'
+       and not exists (select 1 from stripe_invoices i where i.entitlement='stripe:'||c.subscription)
+       and not exists (select 1 from credit_subscriptions s where s.subscription=c.subscription and s.stripe_deleted)
+       order by c.completed_at desc limit 1`, [owner]);
+    if (pending) throw new ApiError(409, "checkout_complete",
+      `Your payment for ${planName(pending.product)} went through. Your plan will show here in a minute.`);
   }
 
   async createPortal(owner: string, returnPath?: string) {
@@ -274,6 +349,7 @@ export class StripePurchases {
       });
     if (session.client_reference_id !== owner && session.metadata?.owner !== owner) throw missing();
     const product = metaProduct(session.metadata);
+    if (session.mode === "subscription" && session.status === "complete") await this.completeCheckout(session);
     const paid = session.status === "complete" && session.payment_status === "paid";
     let receipt: { credits: number; payment_method: string | null } | undefined;
     if (paid && session.mode === "payment") {
@@ -339,15 +415,19 @@ export class StripePurchases {
   // Financial details can arrive after the payment. An unavailable expansion must not delay fulfillment.
   private async paymentDetails(source: StripeObject) {
     let intentRef = invoiceIntent(source);
-    if (!intentRef && !source.charge && source.id.startsWith("in_")) {
+    let directCharge = source.charge ?? source.payments?.data.find(p => p.status === "paid" && p.payment?.charge)?.payment?.charge;
+    if (!intentRef && !directCharge && source.id.startsWith("in_")) {
       const invoice = await this.client.getInvoice(source.id, ["payments.data.payment.payment_intent"]).catch(() => undefined);
-      if (invoice) intentRef = invoiceIntent(invoice);
+      if (invoice) {
+        intentRef = invoiceIntent(invoice);
+        directCharge = invoice.charge ?? invoice.payments?.data.find(p => p.status === "paid" && p.payment?.charge)?.payment?.charge;
+      }
     }
     let intent = expanded(intentRef);
     if (typeof intentRef === "string") {
       intent = await this.client.getPaymentIntent(intentRef, ["latest_charge.balance_transaction"]).catch(() => undefined);
     }
-    const chargeRef = source.charge ?? intent?.latest_charge ?? intent?.charges?.data[0];
+    const chargeRef = directCharge ?? intent?.latest_charge ?? intent?.charges?.data[0];
     let charge = expanded(chargeRef);
     if (typeof chargeRef === "string" || typeof charge?.balance_transaction === "string") {
       charge = await this.client.getCharge(stripeId(chargeRef)!, ["balance_transaction"]).catch(() => charge);
@@ -432,7 +512,7 @@ export class StripePurchases {
   private async expireMonths(owner: string, subscription: string, start?: Date, refundedLot?: string | null) {
     const { rows } = await this.db.query(
       `select * from credit_plan_months where owner=$1 and expired_at is null and granted_at is not null
-       and (case when $3::timestamptz is null then subscription=$2 else (subscription,period_start)<>($2,$3) end)`,
+       and subscription=$2 and ($3::timestamptz is null or period_start<>$3)`,
       [owner, subscription, start ?? null],
     );
     if (!rows.length) return;
@@ -465,191 +545,317 @@ export class StripePurchases {
     }
   }
 
-  private async fulfillPaidInvoice(invoice: StripeObject, checkoutSub?: StripeObject, checkoutOwner?: string, eventTime?: number) {
+  private async audit(sql: Sql, kind: OpsEventKind, owner: string, detail: Record<string, unknown>) {
+    await writeOpsEvent(sql, kind, owner, detail, this.options.node ?? null);
+    console.error(JSON.stringify({ type: kind, owner, ...detail }));
+  }
+
+  private async saveFacts(sql: Sql, owner: string, subscription: string, fact: {
+    time: number; status?: string; customer?: string; requested?: Plan; periodEnd?: Date | null;
+    cancelAtEnd?: boolean; endedAt?: number; paid?: boolean; snapshot?: boolean;
+  }) {
+    // A failure can arrive before the older subscription update that tells us which item failed.
+    const newerSnapshot = "(excluded.stripe_deleted or excluded.stripe_snapshot_time >= coalesce(s.stripe_snapshot_time,-1))";
+    const newerStatus = `(excluded.stripe_deleted or excluded.stripe_event_time > coalesce(s.stripe_event_time,-1)
+      or (not $11 and excluded.stripe_event_time=s.stripe_event_time))`;
+    // Paying an older period supplies no status and must leave the status clock alone.
+    const statusTime = fact.paid && !fact.status ? null : fact.time;
+    await sql.query(
+      `insert into credit_subscriptions as s(subscription,owner,provider,customer_id,requested_product,stripe_status,
+         stripe_period_end,cancel_at_period_end,stripe_event_time,stripe_deleted,stripe_ended_at,stripe_snapshot_time)
+       values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8,$9,$10,$12)
+       on conflict(subscription) do update set customer_id=coalesce(excluded.customer_id,s.customer_id),
+         requested_product=case when ${newerSnapshot} then coalesce(excluded.requested_product,s.requested_product) else s.requested_product end,
+         stripe_period_end=case when ${newerSnapshot} and ${newerStatus} then coalesce(excluded.stripe_period_end,s.stripe_period_end)
+           else greatest(s.stripe_period_end,excluded.stripe_period_end) end,
+         cancel_at_period_end=case when ${newerSnapshot} then coalesce(excluded.cancel_at_period_end,s.cancel_at_period_end) else s.cancel_at_period_end end,
+         stripe_snapshot_time=greatest(s.stripe_snapshot_time,excluded.stripe_snapshot_time),
+         stripe_status=case when ${newerStatus} then coalesce(excluded.stripe_status,s.stripe_status) else s.stripe_status end,
+         stripe_event_time=greatest(s.stripe_event_time,excluded.stripe_event_time),stripe_deleted=excluded.stripe_deleted,
+         stripe_ended_at=excluded.stripe_ended_at,updated_at=now()
+       where not s.stripe_deleted and (${newerStatus} or ${newerSnapshot} or
+         (excluded.stripe_snapshot_time is null and excluded.stripe_period_end>coalesce(s.stripe_period_end,'-infinity')))`,
+      [subscription, owner, fact.customer, fact.requested, fact.status, fact.periodEnd, fact.cancelAtEnd, statusTime,
+        fact.endedAt !== undefined, fact.endedAt, !!fact.paid, fact.snapshot ? fact.time : null],
+    );
+  }
+
+  // Called on the transaction that records the facts, under the owner lock.
+  private async settle(sql: Sql, subscription: string) {
+    const entitlement = "stripe:" + subscription;
+    const { rows: [state] } = await sql.query(
+      `select s.stripe_period_end, p.deleted, paid.product, paid.paid_through, paid.amount_cents, paid.fee_cents, paid.payment_method,
+         not s.stripe_deleted and coalesce(s.stripe_status,'active') in ('active','trialing')
+           and not coalesce(s.cancel_at_period_end,false) as healthy
+       from credit_subscriptions s left join credit_purchases p on p.entitlement=$2
+       left join lateral (
+         select i.product, i.amount_cents, i.fee_cents, i.payment_method,
+           case when count(i.period_end) over ()=0 and bool_or(not r.refunded) over () then
+             (select max(m.period_end) from credit_plan_months m where m.subscription=$1 and m.granted_at is not null and not m.clawed_back)
+           else max(i.period_end) filter (where not r.refunded) over () end as paid_through
+         from stripe_invoices i cross join lateral (select exists
+           (select 1 from stripe_refunds where payment=i.invoice and full_refund and restored_at is null) as refunded) r
+         where i.entitlement=$2 and not starts_with(coalesce(i.outcome,''),'refunded_')
+         order by i.period_end desc nulls last,i.period_start desc nulls last,i.paid_time desc nulls last,i.invoice desc limit 1
+       ) paid on true where s.subscription=$1`, [subscription, entitlement]);
+    if (!state) return;
+    const product: Plan | null = state.product;
+    await sql.query(
+      `update credit_subscriptions set product=$2,tier=$3,status=$4,period_end=$5,paid_through=$6,updated_at=now() where subscription=$1`,
+      [subscription, product, product && tierOfProduct(product), state.deleted ? 1 : state.healthy ? 0 : 2,
+        (state.healthy && state.stripe_period_end) || state.paid_through, state.paid_through]);
+    // With no paid coverage, a null ends_at must not expose perks through the live-plan queries.
+    await sql.query(
+      `update credit_purchases set product=coalesce($2,product),sku=coalesce($3,sku),ends_at=$4,
+         amount_cents=case when $2::text is null then amount_cents else $5 end,
+         fee_cents=case when $2::text is null then fee_cents else $6 end,
+         payment_method=case when $2::text is null then payment_method else $7 end,
+         ended_at=case when deleted then ended_at when not $8 then coalesce(ended_at,now())
+           when $4::timestamptz is null or $4>now() then null else ended_at end where entitlement=$1`,
+      [entitlement, product, product && this.options.prices.price[product], state.healthy ? null : state.paid_through,
+        state.amount_cents, state.fee_cents, state.payment_method, state.paid_through != null]);
+  }
+
+  private async endDue(owner: string, sub: string) {
+    const args = ["stripe:" + sub, owner];
+    const due = "where entitlement=$1 and owner=$2 and ends_at<=now() and ended_at is null and not deleted";
+    if (!(await this.db.query("select 1 from credit_purchases " + due, args)).rowCount) return false;
+    await this.expireMonths(owner, sub);
+    await this.db.query("update credit_purchases set ended_at=now() " + due, args);
+    return true;
+  }
+
+  private async reportCanceled(sql: Sql, owner: string, sub: string) {
+    const { rows } = await sql.query(
+      `select r.payment,r.cumulative_cents,r.cancel_current,exists(
+         select 1 from stripe_disputes d where d.payment=r.payment and d.refund_cumulative_cents=r.cumulative_cents
+           and d.restored_at is null) as disputed
+       from stripe_refunds r join credit_subscriptions s on r.entitlement='stripe:'||s.subscription
+       where s.subscription=$1 and s.stripe_deleted and r.cancel_current is not null`, [sub]);
+    for (const r of rows) {
+      await this.audit(sql, "stripe_plan_canceled", owner, {
+        reason: r.disputed ? "dispute" : "refund", subscription: sub, payment: r.payment, current: r.cancel_current,
+      });
+      await sql.query("update stripe_refunds set cancel_current=null where payment=$1 and cumulative_cents=$2", [r.payment, r.cumulative_cents]);
+    }
+  }
+
+  private async ensureCanceled(owner: string, sub: string, reason: string) {
+    const requested = await this.db.query(
+      `update credit_subscriptions set cancel_requested_at=coalesce(cancel_requested_at,now()),cancel_reason=$3
+       where owner=$1 and subscription=$2 and not stripe_deleted`, [owner, sub, reason]);
+    if (!requested.rowCount) return;
+    let canceled: StripeObject;
+    try {
+      canceled = await this.client.cancelSubscription(sub, { idempotencyKey: "camel-cancel:" + sub });
+    } catch (error) {
+      if (!(error instanceof StripeApiError)) throw error;
+      canceled = await this.client.getSubscription(sub);
+      if (canceled.status !== "canceled") throw error;
+    }
+    const endedAt = canceled.ended_at ?? canceled.canceled_at ?? Math.floor(Date.now() / 1000);
+    await transaction(this.db, async sql => {
+      await this.saveFacts(sql, owner, sub, { status: "canceled", time: endedAt, endedAt, snapshot: true,
+        periodEnd: date(extractSubscriptionPeriod(canceled).periodEnd), cancelAtEnd: canceled.cancel_at_period_end });
+      await this.settle(sql, sub);
+      await this.reportCanceled(sql, owner, sub);
+    });
+  }
+
+  private async refundPayment(row: { invoice: string; payment_intent: string | null; charge: string | null }, reason: string) {
+    let paymentIntent = row.payment_intent ?? undefined;
+    let charge = row.charge ?? undefined;
+    if (!paymentIntent && !charge) {
+      const details = await this.paymentDetails(await this.client.getInvoice(row.invoice, ["payments.data.payment.payment_intent"]));
+      paymentIntent = details.pi;
+      charge = details.charge;
+    }
+    if (!paymentIntent && !charge) throw new Error("Paid Stripe invoice has no payment to refund");
+    await this.client.createRefund({ paymentIntent, charge: paymentIntent ? undefined : charge,
+      metadata: { app: "camel-bots", invoice: row.invoice, reason }, idempotencyKey: "camel-refund:" + row.invoice });
+  }
+
+  private async lotRemaining(sql: Sql, owner: string, key: string, now: number) {
+    const { rows: [lot] } = await sql.query(
+      "select coalesce(sum(remaining),0) as remaining from end_user_lots where tenant=$1 and end_user=$2 and key in ($3,$4) and expires_at>$5",
+      [LOCAL_CREDIT_TENANT, owner, "entry:" + key, "lot:" + key, now]);
+    return Number(lot.remaining);
+  }
+
+  private async trimDowngrade(sql: Sql, owner: string, invoice: string, product: Plan, month: { credits: number; lot_key: string }) {
+    const offer = STRIPE_PRODUCT_OFFERS[product];
+    // The month records the original grant. Each credit note can take only the remaining difference.
+    await sql.query("select id from end_users where tenant=$1 and id=$2 for update", [LOCAL_CREDIT_TENANT, owner]);
+    const { rows: [trimmed] } = await sql.query(
+      `select coalesce(-sum(amount),0) as amount from end_user_ledger where tenant=$1 and end_user=$2 and kind='refund'
+       and idempotency_key like 'entry:stripe-downgrade:%' and metadata->>'lot'=$3`, [LOCAL_CREDIT_TENANT, owner, month.lot_key]);
+    const now = Date.now();
+    const difference = microOfCredits(month.credits - offer.credits) - Number(trimmed.amount);
+    const amount = Math.min(difference, await this.lotRemaining(sql, owner, month.lot_key, now));
+    if (amount > 0) {
+      const input = { amount, now, key: "stripe-downgrade:" + invoice, reference: "Plan changed to " + offer.name,
+        lot: month.lot_key, metadata: { lot: month.lot_key } };
+      const posted = await this.options.credits.refund(owner, input, sql);
+      if ("refundable" in posted && posted.refundable > 0) {
+        await this.options.credits.refund(owner, { ...input, amount: Math.min(amount, posted.refundable) }, sql);
+      }
+    }
+  }
+
+  private async fulfillPaidInvoice(invoice: StripeObject, checkoutSub?: StripeObject, checkoutOwner?: string, eventTime?: number, alreadyRefunded = false) {
     const subId = extractInvoiceSubscriptionId(invoice);
     if (!subId || !["subscription_create", "subscription_cycle", "subscription_update"].includes(invoice.billing_reason ?? "")) return;
-    const line = extractInvoiceProductAndPeriod(invoice, this.options.prices);
-    // Shared Stripe account: if invoice lines exist and none match CamelBots STRIPE_PRICES, cleanly ignore.
-    if (!line && invoice.lines?.data.length) return;
-    let sub = checkoutSub ?? expanded(invoice.subscription);
+    let line = extractInvoiceProductAndPeriod(invoice, this.options.prices);
+    if (!invoice.lines?.data.length || (line && (!(line.periodStart ?? invoice.period_start) || !(line.periodEnd ?? invoice.period_end)))) {
+      // A short snapshot can omit lines. Only the invoice can tell us which price and period the customer paid for.
+      const full = await this.client.getInvoice(invoice.id);
+      invoice = { ...invoice, ...full };
+      line = extractInvoiceProductAndPeriod(invoice, this.options.prices);
+    }
+    if (!line) {
+      if (!invoice.lines?.data.length) throw new Error("Paid Stripe invoice has no plan line");
+      const { rows: [known] } = await this.db.query("select owner from credit_subscriptions where subscription=$1 and provider='stripe'", [subId]);
+      if (known) await opsEvent(this.db, "stripe_invoice_no_credits", known.owner,
+        { subscription: subId, invoice: invoice.id, why: "unknown_price", amount_cents: invoice.amount_paid }, this.options.node);
+      return;
+    }
+    const { product, priceId, amount: lineAmount } = line;
+    if (!plan(product)) return;
+    const sub = checkoutSub ?? expanded(invoice.subscription);
     const customer = stripeId(invoice.customer) ?? stripeId(sub?.customer);
-    let owner =
-      checkoutOwner ??
+    const owner = checkoutOwner ??
       invoice.parent?.subscription_details?.metadata?.owner ??
       invoice.subscription_details?.metadata?.owner ??
       invoice.metadata?.owner ??
       sub?.metadata?.owner ??
-      (await this.resolveOwner(customer, subId));
-    if (!owner || !line || !(line.periodStart ?? invoice.period_start) || !(line.periodEnd ?? invoice.period_end)) {
-      sub ??= await this.client.getSubscription(subId);
-      owner ??= sub.metadata?.owner;
-    }
-    const matchedSubPrice = sub ? extractSubscriptionPriceIds(sub).find(id => this.options.prices.product.has(id)) : undefined;
-    const priceId = line?.priceId ?? matchedSubPrice;
-    const product = priceId ? this.options.prices.product.get(priceId) : undefined;
-    if (!plan(product)) return;
+      (await this.resolveOwner(customer, subId)) ??
+      (await this.client.getSubscription(subId)).metadata?.owner;
     if (!owner) throw new Error("No owner for paid Stripe subscription");
-    const period = sub && extractSubscriptionPeriod(sub);
-    const start = date(line?.periodStart ?? period?.periodStart ?? invoice.period_start);
-    const end = date(line?.periodEnd ?? period?.periodEnd ?? invoice.period_end);
+    const start = date(line.periodStart ?? invoice.period_start);
+    const end = date(line.periodEnd ?? invoice.period_end);
     if (!start || !end || end <= start) throw new Error("Paid invoice has no valid subscription period");
     const details = await this.paymentDetails(invoice);
     const entitlement = "stripe:" + subId;
     const test = invoice.livemode === false;
     const offer = STRIPE_PRODUCT_OFFERS[product];
     const amountCents = invoice.subtotal ?? invoice.amount_paid ?? offer.priceCents;
-    const who = owner;
-    await this.withOwnerLock(who, async () => {
-      const { rows: [existingInv] } = await this.db.query<{ lot_key: string | null; credits: number }>(
-        "select lot_key, credits from stripe_invoices where invoice=$1",
-        [invoice.id],
-      );
-      if (existingInv) {
-        if (existingInv.lot_key && existingInv.credits > 0) {
-          const { rows: [m] } = await this.db.query<{
-            granted_at: Date | null;
-            expired_at: Date | null;
-            clawed_back: boolean;
-            period_start: Date;
-            period_end: Date;
-          }>(
-            "select granted_at, expired_at, clawed_back, period_start, period_end from credit_plan_months where lot_key=$1",
-            [existingInv.lot_key],
-          );
-          if (m && !m.granted_at && !m.expired_at && !m.clawed_back && m.period_end.getTime() > Date.now()) {
-            const { rows: [previous] } = await this.db.query<{ deleted: boolean | null; status: number | null; stripe_deleted: boolean | null }>(
-              `select p.deleted, s.status, s.stripe_deleted from credit_subscriptions s
-               left join credit_purchases p on p.entitlement=$1 where s.subscription=$2`,
-              [entitlement, subId],
-            );
-            const { rows: [latest] } = await this.db.query<{ period_start: Date; period_end: Date }>(
-              `select period_start, period_end from credit_plan_months
-               where subscription=$1 and granted_at is not null order by period_end desc, period_start desc limit 1`,
-              [subId],
-            );
-            const stale =
-              latest != null &&
-              (latest.period_end > m.period_end ||
-                (latest.period_end.getTime() === m.period_end.getTime() && latest.period_start > m.period_start));
-            const inactive = Boolean(previous?.deleted || previous?.stripe_deleted || previous?.status === 1);
-            if (!stale && !inactive) {
-              await this.expireMonths(who, subId, m.period_start);
-              const reference = `${offer.name}: ${existingInv.credits} credits for the month`;
-              await this.options.credits.grant(who, {
-                amount: microOfCredits(existingInv.credits),
-                key: existingInv.lot_key,
-                reference,
-                description: reference,
-                expiresAt: Math.min(m.period_end.getTime(), Date.now() + 399 * DAY_MS),
-                metadata: { provider: "stripe", subscription: subId, product, periodStart: m.period_start.toISOString(), test },
-              });
-              await this.db.query("update credit_plan_months set granted_at=now(),lot=true where lot_key=$1 and granted_at is null", [existingInv.lot_key]);
-              await this.db.query("update credit_purchases set granted_at=coalesce(granted_at,now()),credits=$2 where entitlement=$1", [
-                entitlement,
-                existingInv.credits,
-              ]);
-            }
-          }
-        }
-        return;
-      }
-      if (customer) await this.saveCustomer(who, customer);
-      let grantPlan: { lotKey: string; start: Date; end: Date } | null = null;
-      await transaction(this.db, async sql => {
+    const paidTime = invoice.status_transitions?.paid_at ?? eventTime ?? invoice.created ?? 0;
+    const amountPaid = invoice.amount_paid ?? amountCents;
+    await this.withOwnerLock(owner, async () => {
+      if (customer) await this.saveCustomer(owner, customer);
+      const row = await transaction(this.db, async sql => {
+        const { rows: [record] } = await sql.query("select * from stripe_invoices where invoice=$1", [invoice.id]);
+        const { rows: [month] } = record?.lot_key
+          ? await sql.query("select * from credit_plan_months where lot_key=$1", [record.lot_key]) : { rows: [] };
+        if (record && record.entitlement !== entitlement) throw new Error("Stripe invoice subscription changed");
         const { rows: [previous] } = await sql.query(
-          `select p.deleted,s.status,s.stripe_event_time,s.stripe_deleted,s.period_end,s.product from credit_subscriptions s
-           left join credit_purchases p on p.entitlement=$1 where s.subscription=$2`,
-          [entitlement, subId],
-        );
+          `select s.stripe_ended_at,greatest(s.stripe_period_end,s.paid_through) as known_end,p.deleted
+           from credit_subscriptions s left join credit_purchases p on p.entitlement=$2
+           where s.subscription=$1`, [subId, entitlement]);
+        // Confirmation can learn of a payment before its webhook. Keep its original payment time on replay.
+        await this.saveFacts(sql, owner, subId, { time: Number(record?.paid_time ?? paidTime), customer, periodEnd: end, paid: true,
+          status: !previous?.known_end || end >= previous.known_end ? "active" : undefined });
+        if (record && (!month || month.granted_at || record.outcome?.startsWith("refunded_"))) {
+          await this.settle(sql, subId);
+          return record;
+        }
+        const inactive = previous?.deleted || (previous?.stripe_ended_at != null && Number(previous.stripe_ended_at) <= Number(record?.paid_time ?? paidTime));
+        const active = invoice.billing_reason === "subscription_create" && await activeDiscordPlan(sql, owner);
+        const duplicate = active && active.entitlement !== entitlement;
         const { rows: [latest] } = await sql.query(
-          `select period_start,period_end,credits,lot_key from credit_plan_months
-           where subscription=$1 and granted_at is not null order by period_start desc limit 1`,
-          [subId],
-        );
-        const stale = latest?.period_end > end || (latest?.period_end?.getTime() === end.getTime() && latest.period_start > start);
-        const when = eventTime ?? invoice.created ?? 0;
-        const newerStatus = previous?.stripe_event_time != null && previous.stripe_event_time > when;
-        const status = previous?.stripe_deleted ? 1 : newerStatus ? previous.status : statusOf(sub);
-        const inactive = previous?.deleted || status === 1;
-        if (!stale && !previous?.deleted) {
-          await sql.query(
-            `insert into credit_purchases (entitlement,owner,provider,sku,product,type,test,subscription,amount_cents,fee_cents,payment_method,ends_at,ended_at)
-             values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8,$9,$10,$11,case when $12 then now() end)
-             on conflict(entitlement) do update set sku=excluded.sku,product=excluded.product,amount_cents=excluded.amount_cents,
-               fee_cents=excluded.fee_cents,payment_method=excluded.payment_method,ends_at=excluded.ends_at,ended_at=excluded.ended_at`,
-            [
-              entitlement,
-              who,
-              priceId,
-              product,
-              test ? 4 : 0,
-              test,
-              subId,
-              amountCents,
-              details.fee,
-              details.method,
-              status === 2 ? previous?.period_end ?? end : null,
-              !!inactive,
-            ],
-          );
-          const tier = product === "pro" ? "pro" : "plus";
-          await sql.query(
-            `insert into credit_subscriptions(subscription,owner,provider,product,tier,customer_id,status,period_end,stripe_event_time)
-             values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8) on conflict(subscription) do update set product=excluded.product,tier=excluded.tier,
-               customer_id=coalesce(excluded.customer_id,credit_subscriptions.customer_id),status=excluded.status,period_end=excluded.period_end,
-               stripe_event_time=greatest(excluded.stripe_event_time,credit_subscriptions.stripe_event_time),updated_at=now()`,
-            [subId, who, product, tier, customer, status, end, when || null],
-          );
-        }
-        const duplicatePeriod = latest?.period_end?.getTime() === end.getTime() && latest.credits === offer.credits;
-        const creditOnly =
-          invoice.billing_reason === "subscription_update" &&
-          (invoice.amount_paid ?? 0) <= 0 &&
-          ((line?.amount ?? 0) <= 0 || latest?.credits > offer.credits);
+          `select m.*,coalesce(i.period_start,m.period_start) as invoice_start,i.paid_time from credit_plan_months m
+           left join stripe_invoices i on i.lot_key=m.lot_key where m.subscription=$1 and m.granted_at is not null
+           order by m.period_end desc,m.period_start desc limit 1`, [subId]);
+        const sameEnd = latest?.period_end?.getTime() === end.getTime();
+        const stale = latest?.period_end > end || (sameEnd && (latest.invoice_start > start ||
+          (latest.invoice_start.getTime() === start.getTime() && Number(latest.paid_time) > Number(record?.paid_time ?? paidTime))));
+        const duplicatePeriod = sameEnd && latest.credits === offer.credits;
+        const creditOnly = invoice.billing_reason === "subscription_update" && amountPaid <= 0 &&
+          (lineAmount <= 0 || latest?.credits > offer.credits);
+
+        let outcome = "granted";
         let lotKey: string | null = null;
-        if (!stale && !inactive && !duplicatePeriod && !creditOnly && end.getTime() > Date.now()) {
-          // Some proration invoices reuse the original period boundary. Keep a distinct grant for the replacement.
-          if (latest?.period_start.getTime() === start.getTime()) {
-            start.setTime(Math.max(start.getTime() + 1, Math.min((invoice.created ?? 0) * 1000, end.getTime() - 1)));
-          }
-          lotKey = `stripe-plan:${subId}:${start.toISOString()}`;
-          const tier = product === "pro" ? "pro" : "plus";
-          await sql.query(
-            `insert into credit_plan_months(subscription,period_start,owner,entitlement,test,provider,tier,period_end,credits,lot_key)
-             values ($1,$2,$3,$4,$5,'stripe',$6,$7,$8,$9) on conflict(subscription,period_start) do update set period_end=excluded.period_end,tier=excluded.tier`,
-            [subId, start, who, entitlement, test, tier, end, offer.credits, lotKey],
-          );
-          grantPlan = { lotKey, start: new Date(start.getTime()), end };
-        }
+        let grantStart = month?.period_start ?? start;
+        if (inactive || duplicate) {
+          // Granting could revive a disputed or canceled plan and keep billing it. Refund at most one month and flag it for the team.
+          outcome = "refunded_" + (duplicate ? "duplicate" : "inactive");
+        } else if (stale) outcome = "no_credits:stale";
+        else if (creditOnly) outcome = "credit_only";
+        else if (duplicatePeriod) outcome = "no_credits:duplicate_period";
+        else if (end.getTime() <= Date.now() || month?.expired_at || month?.clawed_back) outcome = "no_credits:period_over";
+
         await sql.query(
-          `insert into stripe_invoices(invoice,entitlement,payment_intent,charge,product,credits,lot_key,amount_cents,fee_cents,payment_method)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [invoice.id, entitlement, details.pi, details.charge, product, lotKey ? offer.credits : 0, lotKey, amountCents, details.fee, details.method],
-        );
+          `insert into credit_purchases as p(entitlement,owner,provider,sku,product,type,test,subscription,amount_cents,fee_cents,payment_method,deleted,ended_at)
+           values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8,$9,$10,$11,case when $11 then now() end)
+           on conflict(entitlement) do update set deleted=p.deleted or excluded.deleted,
+             ended_at=case when excluded.deleted then coalesce(p.ended_at,now()) else p.ended_at end`,
+          [entitlement, owner, priceId, product, test ? 4 : 0, test, subId, amountCents, details.fee, details.method, !!duplicate]);
+        if (outcome === "granted") {
+          if (!month) {
+            // Prorations can reuse the original boundary. Give each replacement a distinct lot start.
+            const { rows: [collision] } = await sql.query(
+              `select max(period_start) as last from credit_plan_months where subscription=$1
+               and period_start >= $2 and period_start < $2::timestamptz + interval '1 second'`, [subId, start]);
+            if (collision?.last) grantStart = new Date(collision.last.getTime() + 1);
+          }
+          lotKey = month?.lot_key ?? `stripe-plan:${subId}:${grantStart.toISOString()}`;
+          if (!month) await sql.query(
+            `insert into credit_plan_months(subscription,period_start,owner,entitlement,test,provider,tier,period_end,credits,lot_key)
+             values ($1,$2,$3,$4,$5,'stripe',$6,$7,$8,$9)`,
+            [subId, grantStart, owner, entitlement, test, offer.tier, end, offer.credits, lotKey]);
+        } else if (outcome === "credit_only" && latest && !latest.expired_at && sameEnd && latest.credits > offer.credits) {
+          await this.trimDowngrade(sql, owner, invoice.id, product, latest);
+        }
+        const { rows: [stored] } = await sql.query(
+          `insert into stripe_invoices(invoice,entitlement,payment_intent,charge,product,credits,lot_key,amount_cents,fee_cents,payment_method,
+             period_start,period_end,paid_time,outcome)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           on conflict(invoice) do update set outcome=excluded.outcome,credits=excluded.credits,lot_key=excluded.lot_key returning *`,
+          [invoice.id, entitlement, details.pi, details.charge, product, lotKey ? offer.credits : 0, lotKey, amountCents,
+            details.fee, details.method, start, end, paidTime, outcome]);
+        if (amountPaid > 0 && outcome.startsWith("no_credits:")) {
+          await this.audit(sql, "stripe_invoice_no_credits", owner,
+            { subscription: subId, invoice: invoice.id, why: outcome.slice("no_credits:".length), amount_cents: amountPaid });
+        }
+        await this.settle(sql, subId);
+        return { ...stored, grantStart };
       });
-      if (grantPlan) {
-        const { lotKey, start: grantStart, end: grantEnd } = grantPlan as { lotKey: string; start: Date; end: Date };
-        await this.expireMonths(who, subId, grantStart);
-        const reference = `${offer.name}: ${offer.credits} credits for the month`;
-        await this.options.credits.grant(who, {
-          amount: microOfCredits(offer.credits),
-          key: lotKey,
-          reference,
-          description: reference,
-          expiresAt: Math.min(grantEnd.getTime(), Date.now() + 399 * DAY_MS),
-          metadata: { provider: "stripe", subscription: subId, product, periodStart: grantStart.toISOString(), test },
+
+      if (row.outcome?.startsWith("refunded_")) {
+        const reason = row.outcome.slice("refunded_".length);
+        if (amountPaid > 0 && !row.refund_sent_at) {
+          const full = await this.db.query("select 1 from stripe_refunds where payment=$1 and full_refund and restored_at is null", [invoice.id]);
+          if (!alreadyRefunded && !full.rowCount) await this.refundPayment(row, reason);
+          await transaction(this.db, async sql => {
+            await sql.query("update stripe_invoices set refund_sent_at=now() where invoice=$1", [invoice.id]);
+            await this.audit(sql, "stripe_paid_inactive_refunded", owner, { subscription: subId, invoice: invoice.id, reason, amount_cents: amountPaid });
+          });
+        }
+        await this.ensureCanceled(owner, subId, reason);
+      } else if (row.grantStart && row.lot_key) {
+        await this.expireMonths(owner, subId, row.grantStart);
+        const reference = `${offer.name}: ${row.credits} credits for the month`;
+        await transaction(this.db, async sql => {
+          await this.options.credits.grant(owner, {
+            amount: microOfCredits(row.credits), key: row.lot_key, reference, description: reference,
+            expiresAt: Math.min(end.getTime(), Date.now() + 399 * DAY_MS),
+            metadata: { provider: "stripe", subscription: subId, product, periodStart: row.grantStart.toISOString(), test },
+          }, sql);
+          await sql.query("update credit_plan_months set granted_at=now(),lot=true where lot_key=$1", [row.lot_key]);
+          // A credit note may have arrived before the original month's invoice or while its grant was retrying.
+          const { rows: [last] } = await sql.query<{ invoice: string; product: string; outcome: string | null }>(
+            `select invoice,product,outcome from stripe_invoices where entitlement=$1 and period_end=$2
+             and not starts_with(coalesce(outcome,''),'refunded_')
+             order by period_start desc,paid_time desc,invoice desc limit 1`, [entitlement, end]);
+          if (last?.outcome === "credit_only" && plan(last.product) && STRIPE_PRODUCT_OFFERS[last.product].credits < row.credits) {
+            await this.trimDowngrade(sql, owner, last.invoice, last.product, { credits: row.credits, lot_key: row.lot_key });
+          }
+          await sql.query("update credit_purchases set granted_at=coalesce(granted_at,now()),credits=$2 where entitlement=$1", [entitlement, row.credits]);
         });
-        await this.db.query("update credit_plan_months set granted_at=now(),lot=true where subscription=$1 and period_start=$2 and granted_at is null", [
-          subId,
-          grantStart,
-        ]);
-        await this.db.query("update credit_purchases set granted_at=coalesce(granted_at,now()),credits=$2 where entitlement=$1", [
-          entitlement,
-          offer.credits,
-        ]);
       }
+      await this.endDue(owner, subId);
     });
-    this.onPlan?.(who);
+    this.onPlan?.(owner);
   }
 
   private async changeSubscription(event: StripeEvent, object: StripeObject) {
@@ -659,7 +865,7 @@ export class StripePurchases {
     let sub = failed ? expanded(object.subscription) : object;
     const customer = stripeId(object.customer);
     const known = (
-      await this.db.query("select owner,product,period_end from credit_subscriptions where subscription=$1 and provider='stripe'", [subId])
+      await this.db.query("select owner from credit_subscriptions where subscription=$1 and provider='stripe'", [subId])
     ).rows[0];
     const line = failed ? extractInvoiceProductAndPeriod(object, this.options.prices) : undefined;
     // Shared Stripe account: ignore foreign product invoice failures immediately without calling Stripe.
@@ -668,13 +874,12 @@ export class StripePurchases {
     const subPriceIds = sub ? extractSubscriptionPriceIds(sub) : [];
     const matchedSubPrice = subPriceIds.find(id => this.options.prices.product.has(id));
     // Shared Stripe account: if subscription items are present and none match STRIPE_PRICES (and sub isn't ours), ignore!
-    if (subPriceIds.length && !matchedSubPrice && !known) return;
-    const product =
+    const pendingPrice = pendingPriceIds(sub).find(id => this.options.prices.product.has(id));
+    if (subPriceIds.length && !matchedSubPrice && !pendingPrice && !known) return;
+    const requested = (pendingPrice && this.options.prices.product.get(pendingPrice)) ||
       (matchedSubPrice && this.options.prices.product.get(matchedSubPrice)) ||
-      (line && line.product) ||
-      known?.product ||
       (sub?.metadata?.app === "camel-bots" ? metaProduct(sub.metadata) : undefined);
-    if (!plan(product)) return;
+    if (!plan(requested) && !line && !known && sub?.metadata?.app !== "camel-bots") return;
     const owner =
       known?.owner ??
       sub?.metadata?.owner ??
@@ -683,38 +888,46 @@ export class StripePurchases {
       object.metadata?.owner ??
       (await this.resolveOwner(customer, subId));
     if (!owner) return;
-    const status = event.type === "customer.subscription.deleted" ? 1 : failed ? (object.next_payment_attempt === null ? 1 : 2) : statusOf(sub);
-    const end = date((sub && extractSubscriptionPeriod(sub).periodEnd) || (line && line.periodEnd) || object.period_end) ?? known?.period_end;
-    await this.withOwnerLock(owner, async () => {
-      if (failed && (await this.db.query("select 1 from stripe_invoices where invoice=$1", [object.id])).rowCount) return;
-      const tier = product === "pro" ? "pro" : "plus";
-      const applied = await this.db.query(
-        `insert into credit_subscriptions(subscription,owner,provider,product,tier,customer_id,status,period_end,stripe_event_time,stripe_deleted)
-         values ($1,$2,'stripe',$3,$4,$5,$6,$7,$8,$9) on conflict(subscription) do update set status=excluded.status, product=excluded.product, tier=excluded.tier,
-           customer_id=coalesce(excluded.customer_id,credit_subscriptions.customer_id),period_end=coalesce(excluded.period_end,credit_subscriptions.period_end),
-           updated_at=now(),stripe_event_time=coalesce(excluded.stripe_event_time,credit_subscriptions.stripe_event_time),stripe_deleted=excluded.stripe_deleted
-         where not credit_subscriptions.stripe_deleted and (excluded.stripe_event_time is null or credit_subscriptions.stripe_event_time is null
-           or excluded.stripe_event_time>=credit_subscriptions.stripe_event_time or excluded.stripe_deleted)`,
-        [subId, owner, product, tier, customer, status, end, event.created, event.type === "customer.subscription.deleted"],
-      );
-      if (!applied.rowCount) return;
-      await this.db.query(
-        `update credit_purchases set product=$2,sku=coalesce($3,sku),ends_at=case when $4=2 then $5::timestamptz when $4=1 then now() end,
-         ended_at=case when $4=1 then coalesce(ended_at,now()) end where entitlement=$1 and not deleted`,
-        ["stripe:" + subId, product, this.options.prices.price[product], status, end],
-      );
-      if (status === 1) await this.expireMonths(owner, subId);
+    const deleted = event.type === "customer.subscription.deleted";
+    const time = event.created ?? 0;
+    const changed = await this.withOwnerLock(owner, async () => {
+      const applied = await transaction(this.db, async sql => {
+        if (failed) {
+          if ((await sql.query("select 1 from stripe_invoices where invoice=$1", [object.id])).rowCount) return;
+          // Two deliveries can both pass the webhook's initial done check before either gets the owner lock.
+          const first = await sql.query(
+            `insert into credit_events as e(key,type,data,node,done_at) values ($1,$2,$3,$4,now())
+             on conflict(key) do update set done_at=now(),error=null where e.done_at is null`,
+            ["stripe:" + event.id, event.type, JSON.stringify(event), this.options.node]);
+          if (!first.rowCount) return;
+        }
+        await this.saveFacts(sql, owner, subId, {
+          time, customer, snapshot: !failed, status: failed ? "past_due" : deleted ? "canceled" : sub?.status,
+          requested: !failed && plan(requested) ? requested : undefined,
+          periodEnd: failed ? date(line?.periodEnd ?? object.period_end) : sub && date(extractSubscriptionPeriod(sub).periodEnd),
+          cancelAtEnd: !failed ? sub?.cancel_at_period_end : undefined,
+          endedAt: deleted ? (object.ended_at ?? object.canceled_at ?? time) : undefined,
+        });
+        if (failed) {
+          await this.audit(sql, "stripe_payment_failed", owner, { subscription: subId, invoice: object.id,
+            billing_reason: object.billing_reason ?? null, product: line?.product ?? null, final: object.next_payment_attempt === null });
+        }
+        await this.settle(sql, subId);
+        if (deleted) await this.reportCanceled(sql, owner, subId);
+        return true;
+      });
+      if (applied) await this.endDue(owner, subId);
+      return applied;
     });
-    this.onPlan?.(owner);
+    if (changed) this.onPlan?.(owner);
   }
 
   private async refundCharge(event: StripeEvent, object: StripeObject) {
-    const dispute = event.type === "charge.dispute.created";
-    const charge =
-      dispute && object.charge
-        ? expanded(object.charge) ??
-          (object.payment_intent ? { ...object, id: stripeId(object.charge)! } : await this.client.getCharge(stripeId(object.charge)!))
-        : object;
+    const dispute = event.type !== "charge.refunded";
+    // A dispute takes back all that is left of the charge, so it needs the charge's own amount and refunds: the
+    // dispute's amount leaves out earlier refunds, and the invoice's subtotal leaves out tax.
+    const charge: StripeObject =
+      dispute && object.charge ? expanded(object.charge) ?? await this.client.getCharge(stripeId(object.charge)!) : object;
     const pi = stripeId(charge.payment_intent) ?? stripeId(object.payment_intent);
     let invoiceId = stripeId(charge.invoice);
     const findInvoice = async () =>
@@ -742,7 +955,10 @@ export class StripePurchases {
           ? Boolean((await this.db.query("select 1 from credit_subscriptions where subscription=$1 and provider='stripe'", [subId])).rowCount)
           : false;
         if (!matchedLine && !knownSub) return;
-        if (snapshot.paid || snapshot.status === "paid") await this.fulfillPaidInvoice(snapshot);
+        if (snapshot.paid || snapshot.status === "paid") {
+          const alreadyRefunded = !dispute && (charge.refunded || (charge.amount != null && charge.amount_refunded === charge.amount));
+          await this.fulfillPaidInvoice(snapshot, undefined, undefined, undefined, alreadyRefunded);
+        }
         invoice = await findInvoice();
         purchase = await purchaseOf(invoice?.entitlement);
       }
@@ -750,51 +966,151 @@ export class StripePurchases {
       if (!purchase && !camelTagged && !knownCustomer) return;
       if (!purchase) throw new Error("Original Stripe payment has not been recorded");
     }
+    const owner: string = purchase.owner;
+    const subscription: string | null = purchase.subscription;
     const entitlement: string = purchase.entitlement;
-    const payment = invoice?.invoice ?? pi!;
-    const chargeAmount = charge.amount ?? invoice?.amount_cents ?? purchase.amount_cents;
-    if (!(chargeAmount > 0)) throw new Error("Refunded payment has no original amount");
-    const cumulative = dispute || charge.refunded ? chargeAmount : Math.min(charge.amount_refunded ?? 0, chargeAmount);
-    const total = microOfCredits(invoice?.credits ?? purchase.credits ?? 0);
-    const changed = await this.withOwnerLock(purchase.owner, async () => {
-      // Complete a partially posted refund before calculating a later snapshot's delta.
+    const payment: string = invoice?.invoice ?? pi!;
+    const changed = await this.withOwnerLock(owner, async () => {
+      // Invoice fulfillment may have finished while this charge waited for the lock.
+      if (invoice) invoice = await findInvoice();
+      const chargeAmount = charge.amount ?? invoice?.amount_cents ?? purchase.amount_cents;
+      if (!(chargeAmount > 0)) throw new Error("Refunded payment has no original amount");
+      const refundedCents = charge.refunded ? chargeAmount : Math.min(charge.amount_refunded ?? 0, chargeAmount);
+      let cumulative = dispute ? chargeAmount : refundedCents;
+      let clawbackDispute = dispute;
+      let closedNow = false;
       const { rows: pending } = await this.db.query(
-        "select * from stripe_refunds where payment=$1 and done_at is null order by cumulative_cents",
-        [payment],
-      );
-      for (const row of pending) await this.postRefund(purchase.owner, purchase.subscription, row);
+        "select * from stripe_refunds where payment=$1 and done_at is null order by cumulative_cents", [payment]);
+      for (const row of pending) await this.postRefund(owner, subscription, row);
+      if (dispute) {
+        const closed = event.type === "charge.dispute.closed";
+        const status = object.status === "won" || object.status === "warning_closed" ? "won" :
+          closed || object.status === "lost" ? "lost" : "open";
+        const when = event.created ?? object.created ?? 0;
+        const { rows: [saved] } = await this.db.query(
+          `insert into stripe_disputes as d(dispute,payment,charge,entitlement,owner,status,created_time)
+           values ($1,$2,$3,$4,$5,$6,$7) on conflict(dispute) do update set
+             status=case when d.status='open' then excluded.status else d.status end,
+             created_time=coalesce(d.created_time,excluded.created_time) returning *`,
+          [object.id, payment, charge.id, entitlement, owner, status, object.created ?? (closed ? null : when)]);
+        if (closed && saved.closed_time == null) {
+          if (subscription && saved.refund_cumulative_cents != null) await this.ensureCanceled(owner, subscription, "dispute");
+          await this.closeDispute(owner, subscription, saved, invoice?.period_end, when);
+          closedNow = true;
+        }
+        if (saved.status === "won") {
+          // Restore only the dispute. A genuine charge refund is still due even if it arrived during the dispute.
+          cumulative = Math.max(refundedCents, saved.observed_refund_cents ?? 0);
+          clawbackDispute = false;
+          if (!cumulative) return closedNow;
+        } else if (closed) return closedNow;
+      }
+      if (refundedCents) await this.db.query(
+        `update stripe_disputes set observed_refund_cents=greatest(observed_refund_cents,$2)
+         where payment=$1 and restored_at is null`, [payment, refundedCents]);
+
       const { rows: [prior] } = await this.db.query(
         `select coalesce(sum(cents),0) as cents, coalesce(sum(recovered+owed),0) as micro
-         from stripe_refunds where payment=$1 and done_at is not null`,
-        [payment],
-      );
-      if (cumulative <= Number(prior.cents)) return pending.length > 0;
-      let target = Math.round((total * cumulative) / chargeAmount);
-      if (invoice?.lot_key) {
-        // Replacement and natural expiry already returned unused credits. A historical refund can only recover the rest.
-        await this.options.credits.get(purchase.owner);
-        const { rows: [removed] } = await this.db.query<{ amount: string }>(
-          `select coalesce(-sum(amount), 0)::bigint as amount from end_user_ledger
-           where tenant=$2 and end_user=$3 and kind='expiry' and reference=$1`,
-          [invoice.lot_key, LOCAL_CREDIT_TENANT, purchase.owner],
-        );
-        target = Math.min(target, Math.max(0, total - Number(removed?.amount ?? 0)));
+         from stripe_refunds where payment=$1 and restored_at is null`, [payment]);
+      if (cumulative > Number(prior.cents)) {
+        const total = microOfCredits(invoice?.credits ?? purchase.credits ?? 0);
+        if (invoice?.lot_key) {
+          const granted = await this.db.query("select 1 from credit_plan_months where lot_key=$1 and granted_at is not null", [invoice.lot_key]);
+          if (!granted.rowCount) throw new Error("Its credits are still being granted");
+        }
+        let target = Math.round(total * cumulative / chargeAmount);
+        if (invoice?.lot_key) {
+          // The unused part already returned at expiry or downgrade is no longer refundable.
+          await this.options.credits.get(owner);
+          const { rows: [removed] } = await this.db.query(
+            `select coalesce(-sum(amount),0) as amount from end_user_ledger where tenant=$2 and end_user=$3 and
+             ((kind='expiry' and reference=$1) or (idempotency_key like 'entry:stripe-downgrade:%' and metadata->>'lot'=$1))`,
+            [invoice.lot_key, LOCAL_CREDIT_TENANT, owner]);
+          // Credits already expired when the dispute was won were never put back in the wallet.
+          const { rows: [expiredWin] } = await this.db.query(
+            `select coalesce(sum(coalesce(from_lot,recovered)),0) as amount from stripe_refunds where payment=$1 and restored_at >= $2`,
+            [payment, invoice.period_end]);
+          target = Math.min(target, Math.max(0, total - Number(removed.amount) - Number(expiredWin.amount)));
+        }
+        const amount = Math.max(0, target - Number(prior.micro));
+        const refund = await transaction(this.db, async sql => {
+          const { rows: [row] } = await sql.query(
+            `insert into stripe_refunds(payment,cumulative_cents,entitlement,cents,recovered,owed,lot_key,full_refund)
+             values ($1,$2,$3,$4,$5,0,$6,$7)
+             on conflict(payment,cumulative_cents) do update set cents=excluded.cents,recovered=excluded.recovered,
+               owed=0,from_lot=null,restored_at=null,done_at=null where stripe_refunds.restored_at is not null returning *`,
+            [payment, cumulative, entitlement, cumulative - Number(prior.cents), amount, invoice?.lot_key, cumulative === chargeAmount]);
+          if (clawbackDispute) await sql.query("update stripe_disputes set refund_cumulative_cents=$2 where dispute=$1", [object.id, cumulative]);
+          return row;
+        });
+        await this.postRefund(owner, subscription, refund);
       }
-      const amount = Math.max(0, target - Number(prior.micro));
-      const { rows: [refund] } = await this.db.query(
-        `insert into stripe_refunds(payment,cumulative_cents,entitlement,cents,recovered,owed,lot_key,full_refund)
-         values ($1,$2,$3,$4,$5,0,$6,$7) returning *`,
-        [payment, cumulative, entitlement, cumulative - Number(prior.cents), amount, invoice?.lot_key, cumulative === chargeAmount],
-      );
-      await this.postRefund(purchase.owner, purchase.subscription, refund);
-      return true;
+      if (subscription) {
+        const { rows: [request] } = await this.db.query(
+          "select cancel_reason from credit_subscriptions where subscription=$1 and cancel_requested_at is not null and not stripe_deleted", [subscription]);
+        if (request) {
+          await this.ensureCanceled(owner, subscription, request.cancel_reason);
+          await this.endDue(owner, subscription);
+          return true;
+        }
+      }
+      return cumulative > Number(prior.cents) || pending.length > 0 || closedNow;
     });
-    if (dispute && changed) {
-      const detail = { entitlement, dispute: object.id, payment };
-      console.error(JSON.stringify({ type: "stripe_dispute_clawback", ...detail }));
-      await opsEvent(this.db, "stripe_dispute_clawback", purchase.owner, detail, this.options.node);
-    }
-    if (changed && purchase.subscription && cumulative === chargeAmount) this.onPlan?.(purchase.owner);
+    if (changed && subscription) this.onPlan?.(owner);
+  }
+
+  private async closeDispute(owner: string, subscription: string | null, dispute: pg.QueryResultRow, end: Date | null, when: number) {
+    await transaction(this.db, async sql => {
+      const { rows: [refund] } = await sql.query(
+        `select * from stripe_refunds where payment=$1 and cumulative_cents=$2 and done_at is not null and restored_at is null`,
+        [dispute.payment, dispute.refund_cumulative_cents]);
+      let recovered = 0, owed = 0;
+      const restore = dispute.status === "won" && refund && !dispute.restored_at;
+      if (restore) {
+        const reference = "Dispute closed in our favour";
+        owed = Number(refund.owed);
+        if (owed) await this.options.credits.adjust(owner, { amount: owed, key: "stripe-dispute-won-debt:" + dispute.dispute, reference }, sql);
+        const inPeriod = !subscription || (end && end.getTime() > Date.now());
+        const fromLot = Number(refund.from_lot ?? refund.recovered);
+        const other = Number(refund.recovered) - fromLot;
+        if (other) await this.options.credits.grant(owner, {
+          amount: other, key: "stripe-dispute-won-other:" + dispute.dispute, reference,
+        }, sql);
+        const restoreLot = inPeriod ? fromLot : 0;
+        recovered = other + restoreLot;
+        const key = "stripe-dispute-won:" + dispute.dispute;
+        if (restoreLot) await this.options.credits.grant(owner, {
+          amount: restoreLot, key, reference, expiresAt: subscription ? end!.getTime() : undefined,
+        }, sql);
+        if (restoreLot && subscription && refund.lot_key) {
+          // Move the expiring grant into its original lot for the wallet, later refunds and expiry.
+          const args = [LOCAL_CREDIT_TENANT, owner, "entry:" + key];
+          const { rows: [lot] } = await sql.query("select remaining from end_user_lots where tenant=$1 and end_user=$2 and key=$3", args);
+          const moved = await sql.query(`update end_user_lots set remaining=remaining+$5,expires_at=$6 where id=(
+            select id from end_user_lots where tenant=$1 and end_user=$2 and key in ($3,$4) order by id limit 1)`,
+            [LOCAL_CREDIT_TENANT, owner, "entry:" + refund.lot_key, "lot:" + refund.lot_key, lot.remaining, end!.getTime()]);
+          if (moved.rowCount) await sql.query("update end_user_lots set remaining=0 where tenant=$1 and end_user=$2 and key=$3", args);
+        }
+        await sql.query(`update credit_purchases set clawback=clawback-$2::bigint-$3::bigint,
+          clawed_back=clawed_back-$2,unrecovered=unrecovered-$3 where entitlement=$1`, [refund.entitlement, refund.recovered, owed]);
+        await sql.query("update stripe_refunds set restored_at=now() where payment=$1 and cumulative_cents=$2",
+          [dispute.payment, dispute.refund_cumulative_cents]);
+        if (dispute.revoked_purchase && inPeriod) {
+          await sql.query("update credit_purchases set deleted=false,deleted_at=null,ended_at=null where entitlement=$1", [dispute.entitlement]);
+          if (subscription && refund.lot_key) {
+            await sql.query("update credit_plan_months set expired_at=null,clawed_back=false where subscription=$1 and lot_key=$2",
+              [subscription, refund.lot_key]);
+          }
+        }
+      }
+      await sql.query(
+        "update stripe_disputes set closed_time=$2,restored_at=case when $3 then now() else restored_at end where dispute=$1",
+        [dispute.dispute, when, !!restore]);
+      await this.audit(sql, "stripe_dispute_closed", owner, { status: dispute.status, dispute: dispute.dispute,
+        restored_credits: recovered / microOfCredits(1), debt_reversed: owed / microOfCredits(1) });
+      if (subscription) await this.settle(sql, subscription);
+    });
+    if (subscription) await this.endDue(owner, subscription);
   }
 
   private async postRefund(
@@ -802,6 +1118,7 @@ export class StripePurchases {
     subscription: string | null,
     row: {
       payment: string;
+      cents: number;
       cumulative_cents: number;
       entitlement: string;
       recovered: string;
@@ -810,32 +1127,41 @@ export class StripePurchases {
       full_refund: boolean;
     },
   ) {
-    const suffix = row.payment + ":" + row.cumulative_cents;
+    const { rows: [dispute] } = await this.db.query(
+      "select * from stripe_disputes where payment=$1 and refund_cumulative_cents=$2 and restored_at is null", [row.payment, row.cumulative_cents]);
+    // A real refund can follow a won dispute of the same charge. They need different ledger keys.
+    const suffix = row.payment + ":" + row.cumulative_cents + (dispute ? ":" + dispute.dispute : "");
     const reference = "Refunded via Stripe";
     let amount = Number(row.recovered);
     let owed = Number(row.owed);
-    for (let attempt = 0; amount > 0; attempt++) {
-      const posted = await this.options.credits.refund(owner, {
-        amount,
-        key: "stripe-refund:" + suffix,
-        reference,
-        lot: row.lot_key ?? undefined,
-      });
-      if ("entry" in posted) break;
-      const less = Math.min(amount, posted.refundable);
-      owed += amount - less;
-      amount = less;
-      await this.db.query("update stripe_refunds set recovered=$3,owed=$4 where payment=$1 and cumulative_cents=$2", [
-        row.payment,
-        row.cumulative_cents,
-        amount,
-        owed,
-      ]);
-      if (attempt === 2 && amount > 0) throw new Error("Refund balance changed three times");
-    }
+    await transaction(this.db, async sql => {
+      // Hold the wallet lock across both reads and the post so concurrent spending cannot change the lot split.
+      if (row.lot_key) await sql.query("select id from end_users where tenant=$1 and id=$2 for update", [LOCAL_CREDIT_TENANT, owner]);
+      const now = Date.now();
+      const before = row.lot_key ? await this.lotRemaining(sql, owner, row.lot_key, now) : 0;
+      const input = { key: "stripe-refund:" + suffix, reference, lot: row.lot_key ?? undefined, now };
+      let fromLot: number | null = 0;
+      while (amount > 0) {
+        const posted = await this.options.credits.refund(owner, { ...input, amount }, sql);
+        if ("entry" in posted) {
+          // A legacy pending row may already have posted its refund without recording the split.
+          if (posted.replayed) fromLot = null;
+          else if (before && row.lot_key) fromLot = Math.min(amount, before - await this.lotRemaining(sql, owner, row.lot_key, now));
+          break;
+        }
+        // The wallet is locked, so the second try fits. A refusal that leaves room would loop: stop and retry later.
+        if (posted.refundable >= amount) throw new Error("Refund refused although the balance covers it");
+        owed += amount - posted.refundable;
+        amount = posted.refundable;
+      }
+      await sql.query(`update stripe_refunds set recovered=$3,owed=$4,from_lot=coalesce(from_lot,$5)
+        where payment=$1 and cumulative_cents=$2`, [row.payment, row.cumulative_cents, amount, owed, fromLot]);
+    });
     if (owed) await this.options.credits.adjust(owner, { amount: -owed, key: "stripe-refund-debt:" + suffix, reference });
     let isCurrentPeriodRefund = !subscription;
-    if (row.full_refund && subscription) {
+    const { rows: [invoice] } = subscription ? await this.db.query("select outcome from stripe_invoices where invoice=$1", [row.payment]) : { rows: [] };
+    const cancel = subscription && row.full_refund && (dispute || !invoice?.outcome?.startsWith("refunded_"));
+    if (cancel) {
       if (row.lot_key) {
         const { rows: [latest] } = await this.db.query<{ lot_key: string | null }>(
           `select lot_key from credit_plan_months
@@ -859,6 +1185,7 @@ export class StripePurchases {
     const endEntitlement = row.full_refund && isCurrentPeriodRefund;
     if (endEntitlement && subscription) await this.expireMonths(owner, subscription, undefined, row.lot_key);
     await transaction(this.db, async sql => {
+      const { rows: [purchase] } = await sql.query("select deleted from credit_purchases where entitlement=$1 for update", [row.entitlement]);
       await sql.query(
         `update credit_purchases set clawback=coalesce(clawback,0)+$2::bigint+$3::bigint,
          clawed_back=coalesce(clawed_back,0)+$2,unrecovered=coalesce(unrecovered,0)+$3,clawed_back_at=now(), deleted=deleted or $4,
@@ -866,19 +1193,29 @@ export class StripePurchases {
          ended_at=case when $4 and subscription is not null then coalesce(ended_at,now()) else ended_at end where entitlement=$1`,
         [row.entitlement, amount, owed, endEntitlement],
       );
-      if (row.full_refund && subscription) {
-        if (endEntitlement) {
-          await sql.query("update credit_subscriptions set status=1,stripe_deleted=true,updated_at=now() where subscription=$1", [subscription]);
-        }
-        if (row.lot_key) {
-          await sql.query("update credit_plan_months set clawed_back=true,expired_at=coalesce(expired_at,now()) where subscription=$1 and lot_key=$2", [
-            subscription,
-            row.lot_key,
-          ]);
-        }
+      if (cancel && subscription) {
+        const reason = dispute ? "dispute" : "refund";
+        await sql.query(
+          "update credit_subscriptions set cancel_requested_at=coalesce(cancel_requested_at,now()),cancel_reason=$2 where subscription=$1 and not stripe_deleted",
+          [subscription, reason]);
+        await sql.query("update stripe_refunds set cancel_current=$3 where payment=$1 and cumulative_cents=$2",
+          [row.payment, row.cumulative_cents, isCurrentPeriodRefund]);
+        await this.reportCanceled(sql, owner, subscription);
+        if (row.lot_key) await sql.query(
+          "update credit_plan_months set clawed_back=true,expired_at=coalesce(expired_at,now()) where subscription=$1 and lot_key=$2",
+          [subscription, row.lot_key]);
       }
+      if (dispute) {
+        await sql.query("update stripe_disputes set revoked_purchase=$2 where dispute=$1", [dispute.dispute, endEntitlement && !purchase.deleted]);
+        await this.audit(sql, "stripe_dispute_clawback", owner, { entitlement: row.entitlement, dispute: dispute.dispute, payment: row.payment });
+      } else if (!row.full_refund) {
+        await this.audit(sql, "stripe_partial_refund", owner, { entitlement: row.entitlement, payment: row.payment,
+          cents: row.cents, credits_taken: amount / microOfCredits(1) });
+      }
+      if (subscription) await this.settle(sql, subscription);
       await sql.query("update stripe_refunds set done_at=now() where payment=$1 and cumulative_cents=$2", [row.payment, row.cumulative_cents]);
     });
+    if (subscription) await this.endDue(owner, subscription);
   }
 
   /**
@@ -923,7 +1260,7 @@ export class StripePurchases {
       }
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
-        const priceIds = extractSubscriptionPriceIds(obj);
+        const priceIds = [...pendingPriceIds(obj), ...extractSubscriptionPriceIds(obj)];
         if (priceIds.some(id => this.options.prices.product.has(id))) return true;
         if (await this.db.query("select 1 from credit_subscriptions where subscription=$1 and provider='stripe'", [obj.id]).then(r => r.rowCount)) {
           return true;
@@ -932,8 +1269,9 @@ export class StripePurchases {
         return obj.metadata?.app === "camel-bots";
       }
       case "charge.refunded":
-      case "charge.dispute.created": {
-        const dispute = event.type === "charge.dispute.created";
+      case "charge.dispute.created":
+      case "charge.dispute.closed": {
+        const dispute = event.type !== "charge.refunded";
         const chargeObj = dispute ? expanded(obj.charge) : obj;
         const chargeId = dispute ? stripeId(obj.charge) : obj.id;
         const pi = stripeId(chargeObj?.payment_intent) ?? stripeId(obj.payment_intent);
@@ -977,6 +1315,7 @@ export class StripePurchases {
         if (snapshot.mode === "payment" && (snapshot.payment_status === "paid" || event.type.endsWith(".async_payment_succeeded"))) {
           await this.fulfillPackSession(snapshot);
         } else if (snapshot.mode === "subscription") {
+          if (event.type === "checkout.session.completed") await this.completeCheckout(snapshot, event.created);
           const isOurs =
             hasCamelMeta(snapshot.metadata) ||
             Boolean(snapshot.client_reference_id && plan(metaProduct(snapshot.metadata)));
@@ -995,6 +1334,7 @@ export class StripePurchases {
         break;
       case "charge.refunded":
       case "charge.dispute.created":
+      case "charge.dispute.closed":
         await this.refundCharge(event, snapshot);
         break;
     }
@@ -1095,5 +1435,25 @@ export class StripePurchases {
       startingAfter = events.has_more ? events.data.at(-1)?.id : undefined;
     } while (startingAfter);
     await retryDue();
+    const { rows: due } = await this.db.query(
+      `select owner,subscription from credit_purchases where provider='stripe' and product in ('plan','pro')
+       and ends_at<=now() and ended_at is null and not deleted order by ends_at limit 50`);
+    for (const row of due) {
+      if (await this.withOwnerLock(row.owner, () => this.endDue(row.owner, row.subscription))) this.onPlan?.(row.owner);
+    }
+    const { rows: pending } = await this.db.query(
+      `select owner,subscription,cancel_reason from credit_subscriptions where provider='stripe' and not stripe_deleted
+       and cancel_requested_at<now()-interval '1 minute' order by cancel_requested_at limit 20`);
+    for (const row of pending) {
+      try {
+        await this.withOwnerLock(row.owner, async () => {
+          await this.ensureCanceled(row.owner, row.subscription, row.cancel_reason);
+          await this.endDue(row.owner, row.subscription);
+        });
+        this.onPlan?.(row.owner);
+      } catch (error) {
+        console.error(JSON.stringify({ type: "stripe_cancel_retry_failed", subscription: row.subscription, error: scrub(error) }));
+      }
+    }
   }
 }

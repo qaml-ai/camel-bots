@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { Builder } from "../src/api/builder.ts";
+import { CreditLedger } from "../src/app/credit-ledger.ts";
 import { EndUserCredits, microUsd, welcomeGrantKey, type CreditsOptions } from "../src/app/credits.ts";
 import { activeOwnerTier } from "../src/app/creator-sql.ts";
 import { microOfCredits, parseCreditSkus } from "../src/app/credit-skus.ts";
@@ -297,9 +299,9 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
   const publicUrl = "https://bots.example";
   assert.match(freeAiNotice(0, "store", publicUrl, false, now, { monthly: true }).dm, /monthly allowance resets on December 1/);
   assert.match(freeAiNotice(5, "store", publicUrl, false, now, { monthly: true }).dm, /Your bots and camel-builder are using your credits now/);
-  const reset = new Date(december).toISOString(), runsOut = new Date(now + 3_600_000).toISOString();
-  assert.match(creditsLowNotice(5, runsOut, reset, december - 2 * DAY, { monthly: true }), /Free AI resets on December 1\./);
-  assert.match(creditsLowNotice(5, runsOut, reset, december - DAY, { monthly: true }), /Free AI resets in 24 hours\./);
+  const reset = new Date(december).toISOString(), runsOut = new Date(december - 3_600_000).toISOString();
+  assert.match(creditsLowNotice(5, runsOut, reset, december - DAY, { monthly: true }), /at this pace they run out in about 23 hours\. Free AI resets on December 1\./);
+  assert.match(creditsLowNotice(5, runsOut, reset, december - DAY / 2, { monthly: true }), /at this pace they run out in about 11 hours\. Free AI resets in 12 hours\./);
 
   const c = service({ monthlyFreeTier: "team" });
   await c.configure();
@@ -342,4 +344,26 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
   assert.equal(await notices.deliverFreeAi(), 1);
   assert.match(messages.at(-1)!, /monthly allowance resets on January 1/);
   assert.deepEqual((await incidents()).rows.at(-1), { user_id: owner, incident: "2026-12" });
+});
+
+test("a new account that already used its allowance gets its welcome credits before camel-builder's admission and on the first credits read", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const c = service();
+  await c.configure();
+  const builder = new Builder({ db, bots: {} as never, auth: {} as never, credits: c, publicUrl: "https://bots.example", camelRun: { url: "https://v1.example", apiKey: "test" }, limits: { messages: 100 } });
+  const ledger = new CreditLedger({ db, credits: c });
+  const spendAllowance = async (id: string) => {
+    await c.applyAllowances(id, new Date(now));
+    await c.debit(id, "builder", (await bucket(c, id)).allowance / 1e6, `used-up:${id}`, {}, now);
+    assert.equal((await c.local.get(id, [], now)).balance, 0);
+  };
+  const first = await person("admit-first");
+  await db.query("insert into builder_agents (owner, agent, setup, runtime) values ($1, 'agent-1', '', 'v2')", [first]);
+  await spendAllowance(first);
+  assert.equal(await builder.admit(first, "agent-1", "web", false), null);
+  assert.equal((await c.local.get(first, [], now)).balance, welcome);
+  const looked = await person("web-first");
+  await spendAllowance(looked);
+  assert.equal((await ledger.today(looked, now)).balance, 125);
+  assert.equal((await c.local.ledger(looked)).entries.filter(entry => entry.reference === "Welcome credits").length, 1);
 });

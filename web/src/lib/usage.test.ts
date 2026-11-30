@@ -35,6 +35,25 @@ describe("a pool's state", () => {
     expect(usageOf(row("x", 0), { balance: 10, forecast: null, resetsAt: "2026-11-04T18:42:00.000Z" }, NOW)).toMatchObject({ fraction: 1, lasts: null, resetsIn: "42m" });
   });
 
+  it.each([undefined, "day", "month"] as const)("passes the %s period through both usage readings", period => {
+    const today = day({ period, botsPool: { freeCredits: 100, usedCredits: 80, leftCredits: 20, heldCredits: 0 } });
+    expect(poolUsage(today, "builder", NOW)?.period).toBe(period ?? "day");
+    expect(botsUsage(today, NOW)?.period).toBe(period ?? "day");
+  });
+
+  it("a run-out before the reset warns in daily mode, and in monthly mode only within three days", () => {
+    const runsOut = (days: number) => new Date(NOW + days * 86_400_000).toISOString();
+    const credits = (period: "day" | "month" | undefined, days: number) => poolUsage(day({
+      period, resetsAt: "2026-12-01T00:00:00.000Z", balance: 120, pools: [row("builder", 0, 30)],
+      forecast: { fraction: 0.2, lastsUntilReset: false, runsOutAt: runsOut(days) },
+    }), "builder", NOW);
+    expect(showTimeWarning(credits(undefined, 5))).toBe(true);
+    expect(showTimeWarning(credits("month", 5))).toBe(false);
+    expect(credits("month", 5)).toMatchObject({ lasts: false, runsOutIn: "5d", soon: false });
+    expect(showTimeWarning(credits("month", 3))).toBe(true);
+    expect(showTimeWarning(credits("month", 2.5))).toBe(true);
+  });
+
   it("whole credits in the locale's way, at least 1 when there's any", () => {
     expect([whole(96.25), whole(0.3), whole(0), whole(1590), whole(1590, "de"), whole(-40)]).toEqual(["96", "1", "0", "1,590", "1.590", "-40"]);
   });
@@ -60,7 +79,7 @@ describe("one shared bots pool", () => {
 
 describe("the bars above camel-builder's box", () => {
   const none = { low: null, builder: null };
-  it("credits low first, then camel-builder at 20% or less with credits held; each closes for the day", () => {
+  it("credits low first, then camel-builder at 20% or less with credits held; daily mode closes both for the day", () => {
     expect(creditsBar(day({ low: true }), none, NOW)).toBe("credits_low");
     expect(creditsBar(day({ low: true, pools: [row("builder", 15)] }), none, NOW)).toBe("credits_low");
     expect(creditsBar(day({ low: true, pools: [row("builder", 15)] }), { low: "2026-11-04", builder: null }, NOW)).toBe("builder_low");
@@ -69,6 +88,15 @@ describe("the bars above camel-builder's box", () => {
     expect(creditsBar(day({ pools: [row("builder", 0)] }), none, NOW)).toBeNull();
     expect(creditsBar(day({ pools: [row("builder", 15)] }), { low: null, builder: "2026-11-04" }, NOW)).toBeNull();
     expect(creditsBar(day({ pools: [row("builder", 15)] }), { low: null, builder: "2026-11-03" }, NOW)).toBe("builder_low");
+  });
+
+  it.each(["day", "month"] as const)("keeps the builder dismissal for the %s and the credits dismissal for the day", period => {
+    const today = day({ period, pools: [row("builder", 15)] });
+    const yesterday = { low: "2026-11-03", builder: "2026-11-03" };
+    expect(creditsBar(today, yesterday, NOW)).toBe(period === "month" ? null : "builder_low");
+    expect(creditsBar(today, { ...yesterday, builder: "2026-10-31" }, NOW)).toBe("builder_low");
+    expect(creditsBar({ ...today, low: true }, yesterday, NOW)).toBe("credits_low");
+    expect(creditsBar({ ...today, low: true }, { low: today.day, builder: today.day }, NOW)).toBeNull();
   });
 
   it("never without credits held (the free AI bars have that), unread, or from another day", () => {

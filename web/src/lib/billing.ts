@@ -6,6 +6,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
+import { translate } from "@/i18n";
 import { apiAuth, apiPath, apiUnauthorized } from "@/api/runtime";
 import { ApiError } from "@/api/types";
 import { PAYWALL_TRIGGERS } from "@shared/paywall";
@@ -80,10 +81,10 @@ function assertSafeExternalBillingUrl(rawUrl: string): string {
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new ApiError(502, "bad_billing_url", "Could not start checkout right now. Try again.");
+    throw new ApiError(502, "bad_billing_url", translate("Could not start checkout right now. Try again."));
   }
   if (parsed.protocol !== "https:") {
-    throw new ApiError(502, "bad_billing_url", "Could not start checkout right now. Try again.");
+    throw new ApiError(502, "bad_billing_url", translate("Could not start checkout right now. Try again."));
   }
   return parsed.toString();
 }
@@ -124,7 +125,7 @@ async function billingRequest<T extends z.ZodType>(
     throw new ApiError(
       response.status,
       err.code ?? `http_${response.status}`,
-      err.message ?? "Something went wrong. Try again.",
+      err.message ? translate(err.message) : translate("Something went wrong. Try again."),
       retryAfter,
     );
   }
@@ -200,7 +201,7 @@ export async function startStripeCheckout(input: {
   fetch?: typeof fetch;
 }): Promise<CheckoutStartResult> {
   if (isDiscordActivityContext()) {
-    throw new ApiError(403, "activity_not_allowed", "Web checkout isn't available inside Discord Activities. Use Discord checkout instead.");
+    throw new ApiError(403, "activity_not_allowed", translate("Web checkout isn't available inside Discord Activities. Use Discord checkout instead."));
   }
   const returnPath = normalizeReturnPath(input.returnPath);
   const result = await billingRequest(checkoutStartSchema, "POST", "/api/billing/checkout", {
@@ -232,7 +233,7 @@ export async function openBillingPortal(input: {
   fetch?: typeof fetch;
 } = {}): Promise<BillingPortalResult> {
   if (isDiscordActivityContext()) {
-    throw new ApiError(403, "activity_not_allowed", "Manage your billing from bots.camelai.com in a web browser.");
+    throw new ApiError(403, "activity_not_allowed", translate("Manage your billing from bots.camelai.com in a web browser."));
   }
   const returnPath = normalizeReturnPath(input.returnPath);
   const result = await billingRequest(billingPortalSchema, "POST", "/api/billing/portal", {
@@ -254,7 +255,7 @@ export async function confirmCheckoutSession(
   options: { signal?: AbortSignal; fetch?: typeof fetch } = {},
 ): Promise<CheckoutConfirmResult> {
   if (!SESSION_ID_RE.test(sessionId)) {
-    throw new ApiError(400, "invalid_session_id", "That checkout link isn't valid.");
+    throw new ApiError(400, "invalid_session_id", translate("That checkout link isn't valid."));
   }
   return billingRequest(
     checkoutConfirmSchema,
@@ -313,35 +314,37 @@ export async function handleCheckoutReturn(options: {
 /** Concise, plain-language status copy for checkout return banners. */
 export function checkoutStatusMessage(result: CheckoutConfirmResult): string {
   if (result.status === "paid") {
-    if (result.product === "plan") return "camelBot Plus is active. Your monthly credits are ready.";
-    if (result.product === "pro") return "camelBot Pro is active. Your monthly credits are ready.";
-    if (result.credits && result.credits > 0) {
-      return `${result.credits.toLocaleString("en-US")} credits added to your account.`;
+    if (result.product === "plan" || result.product === "pro") {
+      return translate("{plan} is active. Your monthly credits are ready.", { plan: result.product === "plan" ? "camelBot Plus" : "camelBot Pro" });
     }
-    return "Payment received. Your credits are ready.";
+    if (result.credits && result.credits > 0) {
+      const locale = globalThis.document?.documentElement.lang || "en";
+      return translate("{credits} credits added to your account.", { credits: result.credits.toLocaleString(locale) });
+    }
+    return translate("Payment received. Your credits are ready.");
   }
   if (result.status === "pending") {
-    return "Payment is still confirming. Your credits will show up automatically as soon as it settles.";
+    return translate("Payment is still confirming. Your credits will show up automatically as soon as it settles.");
   }
   if (result.status === "expired") {
-    return "That checkout session expired before payment finished.";
+    return translate("That checkout session expired before payment finished.");
   }
-  return "Checkout wasn't completed yet.";
+  return translate("Checkout wasn't completed yet.");
 }
 
 /** Concise user-facing message for billing errors (`409 already_subscribed`, `404 no_billing_account`, etc.). */
 export function billingErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === "already_subscribed") {
-      return error.message || "You already have an active subscription.";
+      return error.message ? translate(error.message) : translate("You already have an active subscription.");
     }
     if (error.code === "no_billing_account") {
-      return "You don't have a web billing account yet.";
+      return translate("You don't have a web billing account yet.");
     }
     if (error.code === "billing_off" || error.code === "billing_unavailable") {
-      return "Web checkout isn't available right now. You can still buy credits in Discord.";
+      return translate("Web checkout isn't available right now. You can still buy credits in Discord.");
     }
-    if (error.message) return error.message;
+    if (error.message) return translate(error.message);
   }
-  return "Something went wrong starting checkout. Try again.";
+  return translate("Something went wrong starting checkout. Try again.");
 }

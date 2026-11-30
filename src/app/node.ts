@@ -1,4 +1,5 @@
-import { TierGates } from "./tier-gates.ts";
+import { errorResponse } from "../api/http.ts";
+import { TierGates, TierLimitError } from "./tier-gates.ts";
 import { parseRolloutMode, type TierRolloutMode } from "../shared/tiers.ts";
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
@@ -103,7 +104,7 @@ import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
-import { setCapObservedSink } from "../storage/cap-observed.ts";
+import { recordCapObserved, setCapObservedSink } from "../storage/cap-observed.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
 import { AnalyticsSink, CfAnalyticsClient, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type CfAnalyticsConfig, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
@@ -506,10 +507,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     }));
   }
   setCapObservedSink((bot, o) => {
-    void opsEvent(db, "sqlite_cap_observed", bot, {
-      cap: o.cap, limit: o.limit, value: o.value, day: o.day, level: o.level ?? "limit",
-      ...(o.enforced !== undefined ? { enforced: o.enforced } : {}),
-    });
+    void recordCapObserved(db, bot, { ...o, level: o.level ?? "limit" });
   });
   started.push(() => setCapObservedSink(null));
   const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);
@@ -903,7 +901,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (!result.ran && !result.skipped && !result.recorded) console.error(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: result.reason }));
   });
 
-  const release = async (bot: string, version: number, healBase?: number) => {
+  const release = async (bot: string, version: number, healBase?: number, actor?: string) => {
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.
@@ -915,8 +913,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
     if (stored.handlers?.includes("erlc") && !erlcFeed) throw new Error(ERLC_OFF_RELEASE);
     await transaction(db, async sql => {
+      await tierGates.assertCanGoLive(bot, sql, actor);
       await versions.release(bot, version, sql, healBase);
-      await schedules.sync(bot, stored.manifest, sql);
+      await schedules.sync(bot, stored.manifest, sql, actor);
       // Without Twitch no version has `twitch` (above): what an earlier one heard goes.
       if (twitch) await twitch.sync(bot, stored.manifest, sql);
       else await sql.query("delete from twitch_follows where bot = $1", [bot]);
@@ -1199,7 +1198,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (config.web.scanLogin) scanLogin = createScanLogin(db, auth, config.web.scanLogin, team, config.node);
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
-    opsMcp = createOpsMcp({ db, oauth, team, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
+    opsMcp = createOpsMcp({ db, oauth, team, gptCostMultiplier: credits.gptCostMultiplier, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
@@ -1266,6 +1265,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.triage && config.web) {
     try {
       triage = new Triage({
+        gptCostMultiplier: credits.gptCostMultiplier,
         db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
         v2Tenant,
         runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
@@ -1331,7 +1331,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (appInteractions && path.startsWith("/interactions/")) return accepting ? appInteractions(request, path.slice("/interactions/".length)) : new Response("draining", { status: 503 });
     if (path.startsWith("/internal/") && request.method === "POST") {
       try { return await internal(request, path); }
-      catch (error) { return json({ error: (error as Error).message }, 500); }
+      catch (error) {
+        if (error instanceof TierLimitError) return errorResponse(error);
+        return json({ error: (error as Error).message }, 500);
+      }
     }
     const page = web && await web(request);
     if (page) return page;

@@ -183,6 +183,16 @@ test("legacy budget returns the authoritative credit values after recovery", asy
   assert.equal(calls, 2);
 });
 
+test("monthly builder budget counts the shared free pool used by the builder and bots", async () => {
+  const { app } = builder(fetch, "v2", {
+    isMonthlyCovered: (id: string) => id === owner,
+    today: async () => ({ today: { buckets: [
+      { bucket: "builder", allowance: 571_429, allowanceLeft: 71_429, allowanceSpent: 200_000, paidSpent: 35_000 },
+    ] } }),
+  });
+  assert.deepEqual(await app.budget(owner), { dailyUsd: 0.571429, spentUsd: 0.5, previewsUsd: 0, period: "month" });
+});
+
 test("native provisioning, send and abort mutations remain single attempt", async () => {
   let calls = 0;
   const fetcher: typeof fetch = async () => { calls++; throw failed(); };

@@ -1098,8 +1098,7 @@ function ReviewDialog({ bot, open, session, sharing, load, onClose, onCloseAutoF
 /** A problem an accept was refused for, from the error's own counts (the read that follows replaces it). */
 const problemFrom = (error: ApiError): TransferProblem | null => {
   if (!isTransferProblem(error.code)) return null;
-  const { count, limit, adds, scope } = error.extra ?? {};
-  return { code: error.code, ...(count === undefined ? {} : { count }), ...(limit === undefined ? {} : { limit }), ...(adds === undefined ? {} : { adds }), ...(scope ? { scope } : {}) };
+  return { code: error.code, ...error.extra };
 };
 
 function Review({ bot, sharing, onClose, onShape }: { bot: Bot; sharing: BotSharing; onClose: () => void; onShape: (ended: boolean, busy: boolean) => void }) {
@@ -1110,8 +1109,10 @@ function Review({ bot, sharing, onClose, onShape }: { bot: Bot; sharing: BotShar
   const ends = useEnds();
   const me = useMe().data;
   const bots = useBots().data ?? [];
-  // Their bots' daily free AI, when the page knows it (the usage card's), to set its AI's use beside.
-  const freeAi = useCreditsToday(!!me?.credits).data?.botsPool?.freeCredits ?? null;
+  // Their bots' free AI (a day's, or a month's shared with camel-builder), when the page knows it (the usage card's), to set its AI's use beside.
+  const today = useCreditsToday(!!me?.credits).data;
+  const freeAi = today?.botsPool?.freeCredits ?? null;
+  const period = today?.period ?? me?.credits?.freePeriod ?? "day";
   // What it was as the dialog opened: it keeps its words while an accept or decline lands.
   const [transfer, setTransfer] = useState<BotTransfer | null>(sharing.transfer?.direction === "incoming" ? sharing.transfer : null);
   // What an accept was refused for: shown until Check again (a check only the accept makes isn't in the next read).
@@ -1224,7 +1225,7 @@ function Review({ bot, sharing, onClose, onShape }: { bot: Bot; sharing: BotShar
   }
   const owner = personName(transfer.from);
   const others = sharing.collaborators.filter((editor) => editor.id !== me?.id && editor.id !== transfer.to.id).map((editor) => personName(editor));
-  const lines = recipientLines(bot, owner, transfer.facts, { others, freeAi, locale });
+  const lines = recipientLines(bot, owner, transfer.facts, { others, freeAi, locale, period });
   const handle = transfer.to.username ? `@${transfer.to.username}` : personName(transfer.to);
   const names = { name: bot.name, person: owner, handle, app: transfer.facts.appName ?? bot.app?.name ?? null, command: !bot.app, date: null };
   const { date } = ends(transfer.expiresAt);

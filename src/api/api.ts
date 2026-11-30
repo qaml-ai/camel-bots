@@ -368,7 +368,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
   const getOpsTools = () =>
     (cachedOpsTools ??= config.ops
-      ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, runtime: config.ops.runtime, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
+      ? opsTools(config.ops.db, config.ops.team, { gptCostMultiplier: config.creditLedger?.credits?.gptCostMultiplier, triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, runtime: config.ops.runtime, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
       : []);
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -844,7 +844,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       if (error.code === "public_add_expired") return publicFailed(error.message, error.status, claim.p);
-      if (error.code === "link_off" || error.code === "public_links_off" || error.code === "public_server_blocked") return publicFailed(error.message, error.status);
+      if (error.code === "bot_at_limit" || error.code === "tier_limit" || error.code === "link_off" || error.code === "public_links_off" || error.code === "public_server_blocked") return publicFailed(error.message, error.status);
       const row = await publicLinks().live(claim.p!);
       return pickPage(claim, error.code === "conflict" ? `This server already has a Camel bot called ${row.name}.` : error.message);
     }
@@ -1194,7 +1194,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         try { await bots.saveServerProfile(user.id, bot.id, { ...(avatar ? { avatar } : {}), ...(bio ? { bio } : {}) }); }
         catch (error) { console.error(JSON.stringify({ type: "template_start_profile_failed", bot: bot.id, error: (error as Error).message })); }
       }
-      const templated = config.builder ? await config.builder.startTemplate(bot, entry.templates) : false;
+      const templated = config.builder ? await config.builder.startTemplate(bot, entry.templates, user.id) : false;
       if (templated && entry.demo) {
         try {
           const demo = await bots.preview(user, bot.id, entry.demo, { actor: "builder" });
@@ -2628,10 +2628,10 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/public-bots/{code}/terms", summary: "Public Terms: owner text or null for the ready-made text, and date. No released facts", response: S.PublicBotText },
   { method: "GET", path: "/api/public-bots/{code}/privacy", summary: "Public Privacy: owner text or null for the ready-made text, date, and released facts only for ready-made text", response: S.PublicBotText },
   { method: "POST", path: "/api/public-bots/{code}/report", summary: "Report a public bot. No account needed; usual mutation CSRF headers required. At most five reports per client per minute", body: S.PublicBotReport, status: 204 },
-  { method: "GET", path: "/api/bots/{id}/transfer/check", summary: "Owner only. Preview name_taken, not_on_app_team and too_soon, plus voice_live and made_with_renewing for this bot. Editor account limits are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable.", query: { to: "User id of a current editor" }, requiredQuery: ["to"], response: S.TransferCheck },
+  { method: "GET", path: "/api/bots/{id}/transfer/check", summary: "Owner only. Preview name_taken, not_on_app_team, too_soon, voice_live, made_with_renewing, plan_live_bots and plan_apps. The editor’s counts and tier are private. Uses a recent Discord team check or asks Discord for a ready app. An unknown verdict is omitted. Missing to returns 400 invalid_request. An editor calling this route gets 403 owner_only. An inaccessible bot or a target who is not an editor returns 404 not_found. A banned participant or bot returns 409 banned. Up to 30 checks per minute per owner and bot (429 rate_limited). Before migration, returns 503 transfers_unavailable.", query: { to: "User id of a current editor" }, requiredQuery: ["to"], response: S.TransferCheck },
   { method: "POST", path: "/api/bots/{id}/transfer", summary: "Offer ownership to a current editor for seven days. The owner confirms with the editor’s Discord username or the bot name if no username is saved. Success lists current blockers to accepting by code. Send can return 400 confirm_mismatch, 409 not_editor, banned, too_soon, transfer_exists, rate_limited or discord_unavailable, or 503 transfers_unavailable.", body: S.SendTransfer, response: S.SentTransfer },
   { method: "DELETE", path: "/api/bots/{id}/transfer", summary: "Cancel the current owner's waiting transfer. Returns 404 if none is waiting.", status: 204 },
-  { method: "POST", path: "/api/bots/{id}/transfer/accept", summary: "Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A cap refusal includes count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable.", body: S.AnswerTransfer, response: S.AcceptedTransfer },
+  { method: "POST", path: "/api/bots/{id}/transfer/accept", summary: "Accept a waiting transfer as its recipient. Returns the bot with its new owner. Up to 10 attempts per minute per transfer (429 rate_limited). A plan limit returns 402 tier_limit. Other cap refusals include count, limit and adds, plus scope for feeds and Twitch. A Discord timeout or outage returns 409 discord_unavailable.", body: S.AnswerTransfer, response: S.AcceptedTransfer },
   { method: "POST", path: "/api/bots/{id}/transfer/decline", summary: "Decline a waiting transfer as its recipient.", body: S.AnswerTransfer, status: 204 },
   { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames. The owner sees pending named invites oldest first, transfer problems for each editor and whether the bot’s Made with camelAI line is hidden now. The sender and recipient see their waiting transfer, its current problems and facts.", response: S.BotSharing },
   { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },

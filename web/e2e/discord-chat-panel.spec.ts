@@ -116,16 +116,16 @@ test("AI in the test channel is real and costs: each answer says what, and the d
   await message(page).fill("@mochi ");
   const channel = panel(page, "mochi");
   // The mock's camel-builder spent 21 credits of its 60 today; each answer here costs about half a credit.
-  await expect(channel.getByText("AI today: 21 of 60 credits")).toBeVisible();
+  await expect(channel.getByText("AI today: 21 of 60 used")).toBeVisible();
   const field = channel.getByRole("combobox", { name: "Message #try-mochi" });
   await field.fill("mochi, hi");
   await field.press("Enter");
   await expect(channel.getByText("AI under 1 credit")).toBeVisible();
-  await expect(channel.getByText("AI today: 22 of 60 credits")).toBeVisible();
+  await expect(channel.getByText("AI today: 22 of 60 used")).toBeVisible();
   await field.fill("mochi, again");
   await field.press("Enter");
   await expect(channel.getByText("AI under 1 credit")).toHaveCount(2);
-  await expect(channel.getByText("AI today: 22 of 60 credits")).toBeVisible();
+  await expect(channel.getByText("AI today: 22 of 60 used")).toBeVisible();
 });
 
 test("the test channel's Simulate lists the bot's timers in words, and runs one now", async ({ page }) => {

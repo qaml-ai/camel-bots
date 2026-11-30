@@ -1,12 +1,13 @@
 import { useSyncExternalStore } from "react";
 import type { CreditLedger, CreditsToday } from "@/api/types";
+import { LOW_WITHIN_DAYS } from "@shared/credits-forecast";
 import { resetsIn, timeLeft } from "./credit-ledger";
 
-/** One reading of today's independent builder allowance, shared bots pool and purchased/earned balance. */
+/** Free AI for the current period and the purchased or earned balance. */
 
 export type UsageState = "free" | "credits" | "out";
 
-/** A pool's day, as /api/credits/today and the ledger's today both say it. */
+/** A pool's allowance and spend, as /api/credits/today and the ledger's today both say it. */
 export type UsageRow = Pick<CreditsToday["pools"][number], "freeCredits" | "leftCredits" | "usedCredits" | "paidCredits">;
 
 export function usageState(row: Pick<UsageRow, "leftCredits"> | null | undefined, balance: number | null | undefined): UsageState | null {
@@ -16,6 +17,9 @@ export function usageState(row: Pick<UsageRow, "leftCredits"> | null | undefined
 }
 
 export interface Usage {
+  period: "day" | "month";
+  /** A plan that replaces free AI (monthly mode): its credits left and when it renews or ends. Null: free AI applies. */
+  plan: NonNullable<CreditsToday["plan"]> | null;
   state: UsageState;
   row: UsageRow;
   balance: number;
@@ -23,23 +27,27 @@ export interface Usage {
   free: number;
   /** Forecast fraction for text; gold rings are always full. */
   fraction: number;
-  /** Whether the credits should last until the reset at today's pace; null when not known. */
+  /** Whether the credits should last until the reset at this pace; null when not known. */
   lasts: boolean | null;
-  /** When they run out at today's pace ("2h"), when that's before the reset. */
+  /** When they run out at this pace ("2h"), when that's before the reset. */
   runsOutIn: string | null;
+  /** Whether that is soon enough to warn: before the reset, and in monthly mode within LOW_WITHIN_DAYS too, as the server's `low`. */
+  soon: boolean;
   /** When free AI comes back: "6h", "42m". */
   resetsIn: string;
-  /** Free AI and credits used today. */
+  /** Free AI and credits used in the period. */
   used: number;
 }
 
 /** A pool's usage from its row and the account's day; null when either isn't known. */
-export function usageOf(row: UsageRow | null | undefined, day: Pick<CreditsToday, "balance" | "forecast" | "resetsAt">, now = Date.now(), locale = "en"): Usage | null {
+export function usageOf(row: UsageRow | null | undefined, day: Pick<CreditsToday, "balance" | "forecast" | "resetsAt" | "period" | "plan">, now = Date.now(), locale = "en"): Usage | null {
   const state = usageState(row, day.balance);
   if (!row || !state || day.balance === null) return null;
   const forecast = day.forecast;
   const runsOut = forecast?.runsOutAt && !forecast.lastsUntilReset ? Date.parse(forecast.runsOutAt) : null;
   return {
+    period: day.period ?? "day",
+    plan: day.plan ?? null,
     state,
     row,
     balance: day.balance,
@@ -47,6 +55,7 @@ export function usageOf(row: UsageRow | null | undefined, day: Pick<CreditsToday
     fraction: forecast ? clamp(forecast.fraction) : 1,
     lasts: forecast ? forecast.lastsUntilReset : null,
     runsOutIn: runsOut !== null ? timeLeft(runsOut - now, locale) : null,
+    soon: runsOut !== null && (day.period !== "month" || runsOut - now <= LOW_WITHIN_DAYS * 86_400_000),
     resetsIn: resetsIn(day.resetsAt, now, locale),
     used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits),
   };
@@ -72,13 +81,16 @@ export function botsUsage(today: CreditsToday | null | undefined, now = Date.now
   if (!today?.botsPool) return null;
   const forecast = today.botsForecast;
   return usageOf({ ...today.botsPool, paidCredits: today.bots.reduce((sum, bot) => sum + bot.paidCredits, 0) }, {
-    balance: today.balance, resetsAt: today.resetsAt,
+    period: today.period, plan: today.plan, balance: today.balance, resetsAt: today.resetsAt,
     forecast: forecast ? { fraction: 1, lastsUntilReset: forecast.lastsUntilReset, runsOutAt: forecast.repliesStopAt } : null,
   }, now, locale);
 }
 
-export const showUsageRing = (usage: Usage | null): usage is Usage => !!usage && (usage.state !== "free" || usage.free <= 0.25);
-export const showTimeWarning = (usage: Usage | null) => !!usage && showUsageRing(usage) && usage.state !== "out" && usage.lasts === false && !!usage.runsOutIn;
+/** A plan's people have no free AI to drain: their ring shows only when they're out, or will be soon. */
+export const showUsageRing = (usage: Usage | null): usage is Usage => !!usage && (usage.plan
+  ? usage.state === "out" || (usage.lasts === false && usage.soon)
+  : usage.state !== "free" || usage.free <= 0.25);
+export const showTimeWarning = (usage: Usage | null) => !!usage && showUsageRing(usage) && usage.state !== "out" && usage.lasts === false && !!usage.runsOutIn && usage.soon;
 
 export function mostUsedBots<B extends { id: string; name: string }>(today: Pick<CreditsToday, "bots">, bots: readonly B[]) {
   return bots.flatMap(bot => {
@@ -90,9 +102,15 @@ export function mostUsedBots<B extends { id: string; name: string }>(today: Pick
 /** The bars above camel-builder's box about credits (only while some are held: the free AI bars take balance 0). */
 export type CreditsBar = "credits_low" | "builder_low";
 
+/** Dismissals store UTC dates, including when they apply to the whole month. */
+export function closedForPeriod(closedOn: string | null, day: string, period: CreditsToday["period"]): boolean {
+  return period === "month" ? closedOn?.slice(0, 7) === day.slice(0, 7) : closedOn === day;
+}
+
 /**
- * Which one shows, if any. credits_low: at today's pace the credits run out before the reset. builder_low: camel-builder
- * has 20% or less of its free AI left, and credits are held to go on with. The first wins. Each closes for the UTC day.
+ * credits_low shows first when credits are running low. It closes for the UTC day.
+ * builder_low shows when camel-builder has 20% or less of its free AI left and credits to go on with.
+ * It closes until the free AI period ends.
  * A day other than today (a tab left open past midnight) says nothing.
  */
 export function creditsBar(today: CreditsToday | null | undefined, closed: { low: string | null; builder: string | null }, now = Date.now()): CreditsBar | null {
@@ -101,13 +119,13 @@ export function creditsBar(today: CreditsToday | null | undefined, closed: { low
   if (today.day !== day) return null;
   if (today.low && closed.low !== day) return "credits_low";
   const builder = today.pools.find((row) => row.pool === "builder");
-  if (builder && builder.freeCredits > 0 && builder.leftCredits > 0 && builder.leftCredits <= builder.freeCredits * 0.2 && closed.builder !== day) return "builder_low";
+  if (builder && builder.freeCredits > 0 && builder.leftCredits > 0 && builder.leftCredits <= builder.freeCredits * 0.2 && !closedForPeriod(closed.builder, day, today.period)) return "builder_low";
   return null;
 }
 
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 
-// The bars' × (per account, per UTC day), kept in this browser; storage can be refused, and then it lasts the page.
+// The UTC dates each account dismissed the bars, kept in this browser or in memory if storage is refused.
 const closedKey = (user: string, bar: CreditsBar) => `camel.credits-bar.${bar}.${user}`;
 const memory = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -141,7 +159,7 @@ export function useClosedBars(user: string | undefined): { low: string | null; b
 }
 const NONE = { low: null, builder: null };
 
-/** × on a bar: closed until the next UTC day. */
+/** Record the UTC day. credits_low closes for that day and builder_low for the free AI period. */
 export function closeCreditsBar(user: string, bar: CreditsBar, now = Date.now()) {
   const key = closedKey(user, bar);
   const day = utcDay(now);

@@ -151,6 +151,8 @@ describe("web billing helper (Stripe Checkout + Customer Portal)", () => {
     expect(
       checkoutStatusMessage({ status: "pending", product: "pack500", credits: 500, paymentMethod: "crypto", balance: 0 }),
     ).toContain("confirming");
+    expect(checkoutStatusMessage({ status: "paid", product: "plan", credits: 1000, paymentMethod: "card", balance: 1000 })).toBe("camelBot Plus is active. Your monthly credits are ready.");
+    expect(billingErrorMessage(new ApiError(409, "already_subscribed", ""))).toBe("You already have an active subscription.");
     expect(billingErrorMessage(new ApiError(404, "billing_off", "Off"))).toContain("Discord");
 
     await expect(confirmCheckoutSession("bad_id")).rejects.toMatchObject({ status: 400, code: "invalid_session_id" });

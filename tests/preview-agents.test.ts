@@ -47,7 +47,7 @@ const node: BotsNode = await createNode({
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: previewFetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  turnsTickMs: 100, previewAlarmsTickMs: 100,
+  turnsTickMs: 100, previewAlarmsTickMs: 100, gptCostMultiplier: 0.5,
 });
 nodeUrl = node.url;
 after(async () => {
@@ -160,7 +160,7 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   // The end: the run finishes with what streamed and what the draft's agent handler did, at the turn's cost, from the
   // owner's camel-builder budget, not the bot's.
   await camelRun.say(agent.id, prompt.requestId, "Order A-1 is on its way.");
-  camelRun.end(agent.id, prompt.requestId, { reply: "Order A-1 is on its way.", usage: { costUsd: 0.05 } });
+  camelRun.end(agent.id, prompt.requestId, { reply: "Order A-1 is on its way.", usage: { costUsd: 0.08 } });
   await until(async () => (await answer()).outcome !== null, 10_000);
   const done = await answer();
   assert.equal(done.outcome.ok, true, done.outcome.error);
@@ -169,8 +169,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   assert.equal(asked.outcome.ok, true, asked.outcome.error);
   assert.deepEqual(asked.agentAnswers, [{ agent: "helper", turn: prompt.requestId, answer: "Order A-1 is on its way.\nturn done: 24 characters" }]);
   assert.deepEqual(done.actions.map(action => [action.type, action.message.content]), [["reply", "Order A-1 is on its way."], ["send", "turn done: 24 characters"]]);
-  assert.equal(done.costUsd, 0.05);
-  assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = $1", [ANA.id])).rows[0].usd), 0.05);
+  assert.equal(done.costUsd, 0.04);
+  assert.equal(Number((await db.query("select usd from builder_preview_spend where owner = $1", [ANA.id])).rows[0].usd), 0.08);
   assert.equal((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [bot.id])).rows[0].n, 0);
   // Delivered just after: the run's outcome is written by the delivery, which then marks the turn (src/app/turns.ts).
   await until(async () => (await db.query("select state from bot_agent_turns where id = $1", [prompt.requestId])).rows[0].state === "delivered", 5_000);
@@ -178,7 +178,7 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   assert.equal(discord.requests.filter(request => /^\/(channels|webhooks)\//.test(request.path)).length, 0);
   // The builder reads it all in the transcript.
   const transcript = (await tool("preview_transcript", { bot: "helper" })).runs as string;
-  assert.match(transcript, /the bot's agent helper \(key 100000000000000001\) answered \[draft\] → replied \(message \d+\): “Order A-1 is on its way\.”; sent to channel 100000000000000001 \(message \d+\): “turn done: 24 characters” \(AI cost \$0\.05\)/);
+  assert.match(transcript, /the bot's agent helper \(key 100000000000000001\) answered \[draft\] → replied \(message \d+\): “Order A-1 is on its way\.”; sent to channel 100000000000000001 \(message \d+\): “turn done: 24 characters” \(AI cost \$0\.04\)/);
   assert.match(transcript, /^#\d+ you said “helper, where is order a-1\?” \[draft\] → asked agent helper \(key 100000000000000001; its answer is a run of its own\)$/m);
   assert.match(transcript, /the bot's agent helper called tool lookup\(\{"q":"a-1"\}\) \[draft\] → result \{"found":"A-1"\}/);
 
@@ -395,7 +395,7 @@ test("pictures in previews: ctx.ai shows the model the test channel's images, by
   assert.equal(latestRuns.length, 1);
   assert.equal(latestRuns[0]!.input, "Describe this picture");
   assert.equal(latestRuns[0]!.images?.[0]?.mediaType, "image/png");
-  assert.equal(looked.costUsd, 0.02);
+  assert.equal(looked.costUsd, 0.01);
   assert.equal(Number((await db.query("select count(*)::int as n from bot_ai_spend where bot = $1", [bot.id])).rows[0].n), 0);
 });
 

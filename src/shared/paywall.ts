@@ -34,8 +34,9 @@ export function tierOfProduct(product: CreditProduct): PlanTier | null {
 export const CREDIT_MARKUP_BPS = 7_500;
 
 /**
- * AI at raw cost, in credits: what the same AI takes from a balance. People only ever read credits, so the free amounts
- * read this way too ($1 of free AI at cost is 175 credits) and a credit always buys the same AI.
+ * AI's USD as charged (after GPT_CREDIT_MULTIPLIER, before the markup: EndUserCredits.chargedUsd), in credits: what the
+ * same AI takes from a balance. People only ever read credits, so the free amounts read this way too ($1 of free AI is
+ * 175 credits) and a credit always buys the same AI.
  */
 export const creditsOfCostUsd = (usd: number) => (usd * 100 * (10_000 + CREDIT_MARKUP_BPS)) / 10_000;
 

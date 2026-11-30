@@ -294,6 +294,7 @@ const entryView = (row: any): LocalLedgerEntry => ({
 });
 
 const lotKey = (key: string) => key.replace(/^(?:entry|lot):/, "");
+export const PLAN_LOT_KEY = /^(entry:|lot:)?(discord-plan|stripe-plan)/;
 
 type LotMove = "none" | { expiresAt: number } | { first: string };
 
@@ -598,6 +599,16 @@ export class LocalEndUserCredits {
       updatedAt: Number(row.updated_at),
     }));
     return { endUsers: page, ...(rows.length > limit ? { next: page.at(-1)!.id } : {}) };
+  }
+
+  /** The plan period still ends on the lot's expiry when all its credits have been spent. */
+  async planPeriodEnd(id: string, now: number): Promise<number | null> {
+    const { rows: [row] } = await this.db.query(
+      `select min(expires_at) as expires_at from end_user_lots
+       where tenant = $1 and end_user = $2 and expires_at > $3 and key ~ $4`,
+      [this.tenant, id, now, PLAN_LOT_KEY.source],
+    );
+    return row?.expires_at == null ? null : Number(row.expires_at);
   }
 
   async get(id: string, buckets: string[] = [], now = Date.now()) {

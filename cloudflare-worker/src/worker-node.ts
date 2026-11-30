@@ -51,7 +51,7 @@ import {
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
-import type { CapObservation } from "../../src/storage/cap-observed.ts";
+import { recordCapObserved, type CapObservation } from "../../src/storage/cap-observed.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
@@ -1690,13 +1690,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const workerdToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || env.WORKERD_AUTH_TOKEN?.trim();
   const onCapObserved = db
     ? (bot: string, o: CapObservation) => {
-        const work = opsEvent(
-          db,
-          "sqlite_cap_observed",
-          bot,
-          { ...o },
-          WORKER_NODE_NAME,
-        );
+        const work = recordCapObserved(db, bot, { ...o }, WORKER_NODE_NAME);
         if (options.background) options.background(work, "sqlite_cap_observed");
         else void work;
       }
@@ -2685,7 +2679,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           : Promise.resolve({ ran: false as const, reason: "Previews are not served on this node", retry: true }),
     });
 
-    const release = async (bot: string, version: number, healBase?: number) => {
+    const release = async (bot: string, version: number, healBase?: number, actor?: string) => {
       const stored = await versions.get(bot, version);
       if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
       const profile = await directory.bot(bot);
@@ -2694,8 +2688,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       const prepared = await agents!.prepare(bot, profile.name, stored.manifest);
       if (stored.manifest.twitch && !twitch) throw new Error(TWITCH_OFF_RELEASE);
       await transaction(db, async (sql) => {
+        await tierGates.assertCanGoLive(bot, sql, actor);
         await versions.release(bot, version, sql, healBase);
-        await schedules!.sync(bot, stored.manifest, sql);
+        await schedules!.sync(bot, stored.manifest, sql, actor);
         if (twitch) await twitch.sync(bot, stored.manifest, sql);
         else await sql.query("delete from twitch_follows where bot = $1", [bot]);
         await webhooks!.sync(bot, stored.manifest, sql);
@@ -3195,6 +3190,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     opsMcp = (request: Request) => {
       opsMcpImpl ??= createOpsMcp({
         db,
+        gptCostMultiplier,
         oauth: oauth!,
         team,
         runtime,
@@ -3415,6 +3411,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       try {
         triageImpl = new Triage({
           db,
+          gptCostMultiplier,
           team,
           publicUrl,
           camelRun: opsCamelRun,

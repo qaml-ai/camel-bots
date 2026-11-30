@@ -8,10 +8,15 @@ human-readable version is a shared doc; this file is the source for agents worki
 
 A person has two kinds of credit.
 
-1. **Daily free amounts.** camel-builder gets 60 credits a UTC day, or 100 on the account's creation UTC day and
-   the next UTC day (`firstDays: 2`). All of a person's bots share 45. All numbers live in `src/shared/free-tier.ts`, with raw USD
-   derived at 175 credits per dollar of cost. camel-builder keeps its own amount; all `bot:<id>` buckets share the `bot:*` pool. Both reset at midnight UTC and never stack. **Creators** get 5 times the free AI, including the first days, never less than a team-set bot budget.
-   camelRun shared allowances shipped on 2026-11-11 (qaml-ai/run#784).
+1. **Monthly free AI** (since 2026-11-29, `MONTHLY_FREE_TIER=on`). A Free account gets 100 credits each UTC calendar
+   month, one pool for camel-builder and all its bots, back at 00:00 UTC on the 1st, with no rollover. A new account
+   also gets 125 welcome credits once, expiring 14 days after the grant. camelBot Plus ($9.99 a month, 1,000 credits a
+   month) and camelBot Pro ($19.99 a month, 2,200) replace the free pool; their credits come on the plan's renewal
+   date. The numbers live in `src/shared/tiers.ts` and `src/shared/free-tier.ts`, with raw USD derived at 175 credits
+   per dollar of cost. **Creators** get 5 times the free AI (500 credits a month), never less than a team-set budget.
+   Outside the rollout (`off`, or `team` for anyone not on the team) the daily amounts apply as before: camel-builder
+   60 credits a UTC day (100 on the creation UTC day and the next, `firstDays: 2`), all bots sharing 45 (the `bot:*`
+   pool, camelRun shared allowances, qaml-ai/run#784), both back at midnight UTC.
 2. **Bought and rewarded credits.** Packs, the plan, credit drops, referrals and earned rewards go to one pool, spent on
    camel-builder or any bot, and stack. Packs never expire. Plus months end with their period. From the founder’s
    decision on 2026-11-10, new earned and invite grants last 30 days from the grant (`FREE_CREDIT_DAYS`). The updated
@@ -34,9 +39,9 @@ camelRun's end-user credits meter every call and hold balances; camelBots sets a
 | Tenant free amounts | `builder` = 60 credits ($0.342857 raw), `sharedAllowances["bot:*"]` = 45 ($0.257143 raw); production ignores the old env amounts | `src/shared/free-tier.ts`; `src/app/main.ts`; `EndUserCredits.allowances()` and `sharedAllowances()` |
 | Per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
 | Pool | The person's camelRun balance, spent after the bucket's free amount at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
-| Bought | Discord packs never expire. Plus stays at 1,250 a month in a camelRun lot ending with the period. Balance spend takes the soonest-expiring lot first, then credit that never expires | `src/app/purchases.ts`, `docs/paid-credits.md` |
+| Bought | Packs (in Discord or on the web through Stripe) never expire. A plan's month (1,000 credits for Plus, 2,200 for Pro) is a camelRun lot ending with the period. Balance spend takes the soonest-expiring lot first, then credit that never expires | `src/app/purchases.ts`, `src/app/stripe-purchases.ts`, `docs/paid-credits.md` |
 | Rewarded | Referrals, earned rewards and codes granted from 2026-11-10 last 30 days from the grant, as camelRun lots (`FREE_CREDIT_DAYS`). The one-off below gives existing free balances one end date, keeping bought pack credits. Monthly program budgets stay at 1,000,000 credits each; past those, rewards wait in camelBots for next month | `src/app/referrals.ts`, `src/app/rewards.ts`, `docs/referrals.md`, `docs/rewards.md` |
-| Out of credit | camelRun answers 402 `END_USER_CREDIT` or stops a run; camelBots shows the paywall, the low line (`builderFreeLow`) and the "used today's free AI" DM | `src/api/builder.ts`, `src/ops/owner-notices.ts` |
+| Out of credit | camelRun answers 402 `END_USER_CREDIT` or stops a run; camelBots shows the paywall, the low line (`builderFreeLow`) and the free-AI-used DM, each saying when the AI comes back (`src/app/ai-back.ts`: the 1st with monthly free AI, a plan's renewal, or midnight UTC with daily) | `src/api/builder.ts`, `src/app/ai-back.ts`, `src/ops/owner-notices.ts` |
 
 Units: a credit is $0.01 of balance. Free amounts read at the same rate: `creditsOfCostUsd(1)` = 175.
 

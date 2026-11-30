@@ -19,7 +19,10 @@ import { Bans } from "../src/app/bans.ts";
 import { BotSecrets } from "../src/app/bot-secrets.ts";
 import { MADE_WITH_PLAN_BOTS, MADE_WITH_OFF_CREDITS, microOfCredits } from "../src/app/credit-skus.ts";
 import { botCreditNow, noteCreditRefusal } from "../src/app/credits.ts";
+import { LOCAL_CREDIT_TENANT } from "../src/app/local-end-user-credits.ts";
 import { MadeWithOff } from "../src/app/made-with-off.ts";
+import { TierGates, TierLimitError } from "../src/app/tier-gates.ts";
+import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { Versions } from "../src/app/versions.ts";
 import { referralsReport } from "../src/ops/referrals-report.ts";
 import { rewardsReport } from "../src/ops/rewards-report.ts";
@@ -30,7 +33,7 @@ const db = (await testDatabase()).pool();
 
 async function world() {
   await db.query(`truncate users, app_bots, discord_bots, bot_changes, voice_calls, feeds, twitch_follows, bans, template_updates,
-    app_incidents, permission_notices, bot_credit_out, bot_ai_spend, bot_versions, discord_apps, bot_agents, bot_agent_definitions cascade`);
+    app_incidents, permission_notices, bot_credit_out, bot_ai_spend, end_user_ledger, bot_versions, discord_apps, bot_agents, bot_agent_definitions cascade`);
   await db.query(`insert into users(id, name, username) values ('a','Ada','ada'), ('b','Bo','bo'), ('c','Cy','cy'), ('d','Dee','dee');
     insert into app_bots(bot, owner) values ('bot','a'), ('other','b');
     insert into discord_bots(bot, name) values ('bot','tea'), ('other','coffee');
@@ -485,15 +488,23 @@ test("the HTTP routes require CSRF headers, return a full bot on accept, and rep
   assert.ok(error.message.length > 0);
 });
 
-test("confirmation falls back to the bot name and spending counts the last seven UTC days", async () => {
+test("confirmation falls back to the bot name and spending counts debited usage in the last seven UTC days", async () => {
   const { db, transfers } = await world();
   await db.query(`update users set username=null where id='b';
-    insert into bot_ai_spend(bot,day,usd) values ('bot',(now() at time zone 'UTC')::date,0.02), ('bot',(now() at time zone 'UTC')::date - 6,0.06),
-      ('bot',(now() at time zone 'UTC')::date - 7,7), ('other',(now() at time zone 'UTC')::date,10)`);
+    insert into bot_ai_spend(bot,day,usd) values ('bot',(now() at time zone 'UTC')::date,0.08)`);
+  await db.query(`insert into end_user_ledger(tenant,end_user,bucket,kind,raw,created_at,idempotency_key,amount,balance_after)
+    select tenant, payer, bucket, kind, raw, extract(epoch from ((now() at time zone 'utc')::date + days)::timestamp at time zone 'utc')::bigint * 1000,
+      row_number() over ()::text, 0, 0
+    from (values
+      ($1, 'a', 'bot:bot', 'usage', 14000, 0), ($1, 'bot:bot', 'decide:bot', 'usage', 42000, -6),
+      ($1, 'a', 'bot:bot', 'usage', 100000, -7), ($1, 'a', 'bot:bot', 'usage', 100000, 1),
+      ($1, 'b', 'bot:bot', 'usage', 100000, 0), ($1, 'a', 'bot:other', 'usage', 100000, 0),
+      ($1, 'a', 'bot:bot', 'adjustment', 100000, 0), ('other', 'a', 'bot:bot', 'usage', 100000, 0)
+    ) entries(tenant, payer, bucket, kind, raw, days)`, [LOCAL_CREDIT_TENANT]);
   await assert.rejects(transfers.send("a", "bot", "b", "Bo"), { code: "confirm_mismatch" });
   await assert.rejects(transfers.send("a", "bot", "b", "@@Tea"), { code: "confirm_mismatch" });
   const transfer = await transfers.send("a", "bot", "b", " @tEa ");
-  assert.equal(transfer.facts.credits7d, Math.round(creditsOfCostUsd(0.08)));
+  assert.equal(transfer.facts.credits7d, Math.round(creditsOfCostUsd(0.056)));
 });
 
 test("banning an account includes bots transferred away within 30 days", async () => {
@@ -509,6 +520,85 @@ test("banning an account includes bots transferred away within 30 days", async (
   assert.equal((await db.query("select banned_at from users where id='b'")).rows[0].banned_at, null);
   assert.deepEqual((await bans.unbanUser("a", { by: "test", via: "ops-api" })).bots, ["bot"]);
   assert.deepEqual((await db.query("select owner,banned_at,paused from app_bots where bot='bot'")).rows, [{ owner: "b", banned_at: null, paused: true }]);
+});
+
+test("a transfer checks the receiver's live bots and apps, and shares only problem codes with the sender", async () => {
+  const { db } = await world();
+  const tierGates = new TierGates({ db, mode: "team", team: ["b"], resolveTier: async owner => {
+    assert.equal(owner, "b");
+    return "free";
+  } });
+  const { transfers } = new Sharing({ db, publicUrl: "https://bots.example", tierGates, apps: { onTransferTeam: async () => true } });
+  const preview = () => transfers.check("a", "bot", "b");
+  const versions = new Versions(db);
+  for (const bot of ["other", "bot"]) await versions.create(bot, "", {});
+  await versions.release("other", 1);
+  assert.deepEqual((await preview()).problems, []);
+  await versions.release("bot", 1);
+  assert.deepEqual((await preview()).problems, [{ code: "plan_live_bots" }]);
+  assert.deepEqual((await transfers.check("a", "bot", "c")).problems, []); // Outside rollout.
+  await db.query("update app_bots set paused = true where bot = 'bot'");
+  assert.deepEqual((await preview()).problems, []);
+  await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)
+    values ('incoming','a','one','a','','unused','ready'), ('gone','b','two','b','','unused','deleted');
+    update discord_bots set app='incoming' where bot='bot'`);
+  assert.deepEqual((await preview()).problems, [{ code: "plan_apps" }]);
+  await db.query("update app_bots set paused = false where bot = 'bot'");
+  const codes = [{ code: "plan_live_bots" }, { code: "plan_apps" }];
+  assert.deepEqual((await preview()).problems, codes);
+  const offer = await transfers.send("a", "bot", "b", "bo");
+  assert.deepEqual(offer.problems, codes);
+  assert.deepEqual((await transfers.view("a", "bot"))?.problems, codes);
+  assert.deepEqual((await transfers.view("b", "bot"))?.problems, [
+    { code: "plan_live_bots", tier: "free", count: 1, limit: 1, adds: 1 },
+    { code: "plan_apps", tier: "free", count: 0, limit: 0, adds: 1 },
+  ]);
+
+  const accept = () => transfers.respond("b", "bot", offer.id, true);
+  takeLimitHits();
+  for (const [resource, current, message] of [
+    ["bot", 1, "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10."],
+    ["byob", 0, "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5."],
+  ] as const) {
+    await assert.rejects(accept, (error: unknown) => {
+      assert.ok(error instanceof TierLimitError);
+      assert.deepEqual([error.status, error.code, error.message], [402, "tier_limit", message]);
+      assert.deepEqual([error.tierLimit.resource, error.tierLimit.current, error.tierLimit.adding, error.tierLimit.editor], [resource, current, 1, undefined]);
+      return true;
+    });
+    assert.deepEqual(takeLimitHits().map(hit => hit.limit), [`tier_${resource}`]);
+    if (resource === "bot") await db.query("update app_bots set paused = true where bot = 'other'");
+  }
+  assert.equal((await db.query("select owner from app_bots where bot='bot'")).rows[0].owner, "a");
+});
+
+test("accept rechecks live capacity after the preflight", async () => {
+  const { db } = await world();
+  // The receiver fills their last live place while Discord checks the incoming app.
+  let fillPlace = false;
+  const versions = new Versions(db);
+  const tierGates = new TierGates({ db, mode: "on", resolveTier: async () => "plus" });
+  await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)
+    values ('moving','a','one','moving','','unused','ready');
+    update discord_bots set app='moving' where bot='bot';
+    insert into app_bots(bot,owner) values ('second','b'),('third','b')`);
+  for (const id of ["bot", "other", "second", "third"]) {
+    const v = await versions.create(id, "", {});
+    if (id !== "third") await versions.release(id, v.version);
+  }
+  const transfers = new BotTransfers({ db, tierGates, apps: { onTransferTeam: async () => {
+    if (fillPlace) await versions.release("third", 1);
+    return true;
+  } } });
+  const offer = await transfers.send("a", "bot", "b", "bo");
+  assert.deepEqual(offer.problems, []);
+  fillPlace = true;
+  await assert.rejects(transfers.respond("b", "bot", offer.id, true), (error: unknown) => {
+    assert.ok(error instanceof TierLimitError);
+    assert.deepEqual([error.tierLimit.tier, error.tierLimit.resource, error.tierLimit.current], ["plus", "bot", 3]);
+    return true;
+  });
+  assert.equal((await db.query("select owner from discord_apps where application_id='moving'")).rows[0].owner, "a");
 });
 
 test("the recipient's active apps include the incoming app at send and accept", async () => {

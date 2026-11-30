@@ -2,6 +2,8 @@
 // faked at its REST boundary, camelRun faked at its HTTP API (tests/camelrun.ts), whose camel-builder turns the tests
 // play. The path an app directory's client takes: discovery from the 401, dynamic registration, sign-in (an operator's
 // email and password account, or Discord), consent, PKCE, the tools, refresh and revocation.
+import { TierLimitError } from "../src/app/tier-gates.ts";
+import { tierLimitCounts, tierLimitWords } from "../src/shared/tier-limit-words.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
@@ -727,4 +729,17 @@ test("MCP guards: body size cap, batch limit & sequential execution, create_bot 
   assert.equal(busyPublishJson.result.isError, true);
   assert.match(busyPublishJson.result.content[0].text, /manager agent is working/i);
   assert.equal(releasedCount, 0, "must not release while manager agent is busy");
+
+  managerIsBusy = false;
+  for (const editor of [false, true]) {
+    const detail = tierLimitCounts("bot", "free", 1)!;
+    if (editor) detail.editor = true;
+    const message = tierLimitWords(detail)!;
+    t.mock.method(bots, "release", async () => { throw new TierLimitError(detail, message); });
+    const res = await post(JSON.stringify({ jsonrpc: "2.0", id: 14, method: "tools/call",
+      params: { name: "publish_bot", arguments: { bot: "b_busy" } } }));
+    const { result } = await res.json();
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, editor ? message : message + " See plans at https://bots.example/credits.");
+  }
 });

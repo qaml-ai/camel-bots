@@ -506,6 +506,12 @@ test("local credits: gptCostMultiplier discounts GPT response/decision calls, sc
   const remInflight = await credits.remaining(owner, BUILDER_BUCKET);
   assert.ok(Math.abs(remInflight.rawUsd - (0.50 - 0.10)) < 1e-6, `expected ~0.40 left, got ${remInflight.rawUsd}`);
   await db.query("delete from end_user_v2_runs where run_id = 'run_inflight_scaled'");
+
+  await credits.debit(owner, BUILDER_BUCKET, 0.25, "describe_1", { call: "describe_picture" });
+  await credits.debit(owner, BUILDER_BUCKET, 0.05, "transcribe_1", { call: "transcription" });
+  const { rows } = await db.query(`select raw::int, metadata->>'call' as call from end_user_ledger
+    where tenant = $1 and end_user = $2 and idempotency_key in ('describe_1','transcribe_1') order by id`, [credits.local.tenant, owner]);
+  assert.deepEqual(rows, [{ raw: 50000, call: "describe_picture" }, { raw: 50000, call: "transcription" }]);
 });
 
 test("local credits: remaining() clamps expired-lot subtraction identically to expireLots()", async () => {

@@ -1,4 +1,8 @@
+import { LIVE_BOT_SQL, lockLiveBots, type TierGates } from "../app/tier-gates.ts";
+import { tierLimits, type PlanTier } from "../shared/tiers.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
+import { botBucket, decideBucket } from "../app/credits.ts";
+import { LOCAL_CREDIT_TENANT } from "../app/local-end-user-credits.ts";
 import { VerdictCache } from "../discord/verdict-cache.ts";
 import { hasTransferSchema, lockOwnerNotice } from "../app/transfer-schema.ts";
 import { randomUUID } from "node:crypto";
@@ -22,6 +26,8 @@ const teamKey = (app: string, owner: string, person: string) => JSON.stringify([
 const discordUnavailable = () => new ApiError(409, "discord_unavailable", "Discord didn't answer. Try again in a minute.");
 const problems = {
   too_soon: "Wait seven days after a transfer before sending another.",
+  plan_live_bots: "The editor's plan has no room for another live bot. They can pause a bot or upgrade, then accept.",
+  plan_apps: "The editor's plan has no room for another Discord app of their own. They can remove one or upgrade, then accept.",
   over_apps: "The editor would have too many Discord apps. Remove an unused app first.",
   name_taken: "The editor already owns a bot with this name. Rename one of the bots first.",
   over_feeds: "The editor's bots would have too many feeds. Remove some feeds first (100 in total, including up to 50 for other people).",
@@ -32,8 +38,9 @@ const problems = {
   made_with_renewing: "A payment for the bot’s Made with camelAI setting is in progress. Try again shortly.",
 } as const;
 type ProblemCode = keyof typeof problems;
-export type TransferProblem = { code: ProblemCode } | { code: ProblemCode; count: number; limit: number; adds: number; scope?: "all" | "others" };
-const ownerProblems = (blocked: TransferProblem[]) => blocked.map(({ code }) => ({ code }));
+type PlanProblem = { code: "plan_live_bots" | "plan_apps"; count: number; limit: number; adds: 1; tier: PlanTier };
+export type TransferProblem = { code: ProblemCode } | PlanProblem | { code: ProblemCode; count: number; limit: number; adds: number; scope?: "all" | "others" };
+const ownerProblems = <C extends ProblemCode>(blocked: { code: C }[]) => blocked.map(({ code }) => ({ code }));
 type Person = { id: string; name: string | null; username: string | null; avatarUrl: string | null };
 type Direction = "outgoing" | "incoming";
 type TransferFacts = { credits7d: number; secrets: number; senderSecrets: number; appName: string | null; madeWithReturns?: boolean; madeWithHidden?: boolean };
@@ -76,9 +83,11 @@ async function change(sql: Sql, bot: string, person: string, kind: BotChangeKind
 export class BotTransfers {
   readonly db: Db;
   readonly apps?: Pick<DiscordApps, "onTransferTeam">;
+  readonly tierGates?: TierGates;
   readonly afterAccept?: (bot: string) => Promise<void>;
-  constructor(options: { db: Db; apps?: Pick<DiscordApps, "onTransferTeam">; afterAccept?: (bot: string) => Promise<void> }) {
+  constructor(options: { db: Db; tierGates?: TierGates; apps?: Pick<DiscordApps, "onTransferTeam">; afterAccept?: (bot: string) => Promise<void> }) {
     this.db = options.db;
+    this.tierGates = options.tierGates;
     this.apps = options.apps;
     this.afterAccept = options.afterAccept;
   }
@@ -156,6 +165,21 @@ export class BotTransfers {
     await lockFeedAdmission(sql);
   }
 
+  private async planProblems(sql: Db | Sql, b: Bot, to: string): Promise<PlanProblem[]> {
+    if (!this.tierGates?.covered(to)) return [];
+    const { rows: [usage] } = await sql.query(`select
+      exists (select 1 from app_bots b where b.bot = $1 and ${LIVE_BOT_SQL}) as live,
+      (select count(*)::int from app_bots b where b.owner = $2 and b.bot <> $1 and ${LIVE_BOT_SQL}) as bots,
+      (select count(*)::int from discord_apps where owner = $2 and application_id <> $3 and status <> 'deleted') as apps`, [b.bot, to, b.app]);
+    if (!usage.live && !b.app) return [];
+    const tier = await this.tierGates.tierOf(to, { sql });
+    const { maxLiveBots, maxByobApps } = tierLimits(tier);
+    const blocked: PlanProblem[] = [];
+    if (usage.live && usage.bots + 1 > maxLiveBots) blocked.push({ code: "plan_live_bots", count: usage.bots, limit: maxLiveBots, adds: 1, tier });
+    if (b.app && usage.apps + 1 > maxByobApps) blocked.push({ code: "plan_apps", count: usage.apps, limit: maxByobApps, adds: 1, tier });
+    return blocked;
+  }
+
   private async blockers(sql: Db | Sql, b: Bot, to: string, team: boolean | undefined): Promise<TransferProblem[]> {
     const { rows: [r] } = await sql.query(`with bots as (select bot from app_bots where owner = $2 or bot = $1)
       select exists (select 1 from bots join discord_bots using (bot) where bot <> $1 and lower(name) = lower($3)) as same_name,
@@ -170,7 +194,7 @@ export class BotTransfers {
         (select count(*)::int apps, (count(*) filter (where application_id = $4))::int bot_apps
           from discord_apps where (owner = $2 or application_id = $4) and status <> 'deleted') a`,
       [b.bot, to, b.name, b.app]);
-    const blocked: TransferProblem[] = [];
+    const blocked: TransferProblem[] = await this.planProblems(sql, b, to);
     const cap = (code: ProblemCode, count: number, limit: number, adds: number, scope?: "all" | "others") => {
       if (count > limit) blocked.push({ code, count, limit, adds, ...(scope && { scope }) });
       return count > limit;
@@ -186,10 +210,21 @@ export class BotTransfers {
     return blocked;
   }
 
+  private async assertCanAccept(sql: Db | Sql, b: Bot, to: string, team?: boolean) {
+    const [problem] = await this.blockers(sql, b, to, team);
+    if (!problem) return;
+    if ("tier" in problem) {
+      return this.tierGates!.check(problem.code === "plan_live_bots" ? "bot" : "byob", to, b.bot, problem.tier, problem.count, problem.adds, sql);
+    }
+    throw refused(problem);
+  }
+
   private async pending(sql: Db | Sql, bot: string, person: string) {
+    const utcMidnightMs = "(extract(epoch from date_trunc('day', now(), 'UTC')) * 1000)::bigint";
     const { rows: [row] } = await sql.query(`select t.id, t.created_at, t.expires_at, b.bot, b.owner, b.banned_at, d.app, d.name, ${appReady} as app_ready,
-      (select coalesce(sum(usd), 0) from bot_ai_spend s where s.bot = t.bot
-        and s.day between (now() at time zone 'utc')::date - 6 and (now() at time zone 'utc')::date) as usd,
+      (select coalesce(sum(l.raw), 0) / 1e6 from end_user_ledger l
+        where l.tenant = $3 and l.kind = 'usage' and l.end_user in (b.owner, 'bot:' || b.bot) and l.bucket in ($4, $5)
+          and l.created_at >= ${utcMidnightMs} - 6 * 86400000 and l.created_at < ${utcMidnightMs} + 86400000) as charged_usd,
       counts.secrets, counts.sender_secrets,
       (select a.name from discord_apps a where a.application_id = d.app) as app_name,
       case when $2 = b.owner then ${LINE_OFF_SQL("t.bot", "b.owner")}
@@ -200,12 +235,12 @@ export class BotTransfers {
       join users f on f.id = t.from_owner join users p on p.id = t.to_person
       cross join lateral (select count(*)::int as secrets, (count(*) filter (where s.set_by = t.from_owner))::int as sender_secrets
         from bot_secrets s where s.bot = t.bot) counts
-      where t.bot = $1 and $2 in (t.from_owner, t.to_person) and ${liveTransfer}`, [bot, person]);
+      where t.bot = $1 and $2 in (t.from_owner, t.to_person) and ${liveTransfer}`, [bot, person, LOCAL_CREDIT_TENANT, botBucket(bot), decideBucket(bot)]);
     if (!row) return null;
     const b: Bot = { bot, owner: row.owner, name: row.name, app: row.app, app_ready: row.app_ready, banned_at: row.banned_at };
     const transfer: Transfer = { id: row.id, direction: person === row.owner ? "outgoing" : "incoming",
       from: row.sender, to: row.recipient, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), problems: [],
-      facts: { credits7d: Math.round(creditsOfCostUsd(Number(row.usd))), secrets: row.secrets, senderSecrets: row.sender_secrets,
+      facts: { credits7d: Math.round(creditsOfCostUsd(Number(row.charged_usd))), secrets: row.secrets, senderSecrets: row.sender_secrets,
         appName: row.app_name, ...(person === row.owner ? { madeWithHidden: row.made_with } : { madeWithReturns: row.made_with }) } };
     return { b, transfer };
   }
@@ -278,7 +313,7 @@ export class BotTransfers {
     if (b.voice) problems.push({ code: "voice_live" });
     if (b.renewing) problems.push({ code: "made_with_renewing" });
     if (await this.availableAt(this.db, bot, person)) problems.push({ code: "too_soon" });
-    return { problems };
+    return { problems: [...problems, ...ownerProblems(await this.planProblems(this.db, b, to))] };
   }
 
   async send(person: string, bot: string, to: string, confirm: string): Promise<Transfer> {
@@ -350,8 +385,7 @@ export class BotTransfers {
     if (accept) {
       await this.attempt(bot, person, "accept:" + id, 10);
       if (incoming) {
-        const [problem] = await this.blockers(this.db, before.b, person, undefined);
-        if (problem) throw refused(problem);
+        await this.assertCanAccept(this.db, before.b, person);
         team = await this.checkTeam(before.b, person, true);
         // A simultaneous accept can move the app before Discord's token lookup finishes.
         if (team !== true && !await alreadyAccepted(this.db)) {
@@ -382,13 +416,13 @@ export class BotTransfers {
       for (const owner of [b.owner, person].sort()) {
         if (!await tryLockMadeWithOwner(sql, owner)) return owner;
       }
+      if (this.tierGates?.covered(person)) await lockLiveBots(sql, person);
       await lockBotDays(sql);
       // Reward scans take this cursor before locking users to credit the owner at the time of the event.
       await sql.query("select event_id from credit_rewards_cursor where singleton for update");
       await this.lockLimits(sql, b, person);
       await sql.query("select bot from made_with_off where bot = $1 for update", [bot]);
-      const [problem] = await this.blockers(sql, b, person, team);
-      if (problem) throw refused(problem);
+      await this.assertCanAccept(sql, b, person, team);
       // Close the offer before removing the collaborator, which also ends any open offer.
       const accepted = await sql.query(`update bot_transfers set ended_at = clock_timestamp(), outcome = 'accepted'
         where id = $1 and ended_at is null and expires_at > clock_timestamp() returning id`, [id]);

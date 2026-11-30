@@ -1,9 +1,45 @@
 import { FREE_TIER } from "@shared/free-tier";
-import { botsForecast, creditsForecast } from "@shared/credits-forecast";
+import { botsForecast, creditsForecast, lowSoon } from "@shared/credits-forecast";
 import { creditsOfCostUsd } from "@shared/paywall";
 import type { BuilderBudget, CreditsToday } from "../types";
 import type { MockState } from "./db";
 import { mockSharingOf } from "./sharing";
+
+/**
+ * Monthly free AI (`?mockMonth=free|used|plus`): one 100-credit pool for camel-builder and the bots, mid-month. `free`:
+ * 40 left and no credits; `used`: none left, 500 bought credits; `plus`: camelBot Plus in place of free AI, 600 of its
+ * credits left, renewing in 15 days.
+ */
+export const MONTH_SCENARIOS = ["free", "used", "plus"] as const;
+export type MonthScenario = (typeof MONTH_SCENARIOS)[number];
+export function monthScenario(search: string): MonthScenario | null {
+  const asked = new URLSearchParams(search).get("mockMonth");
+  return MONTH_SCENARIOS.find(scenario => scenario === asked) ?? null;
+}
+/** When the mock's plan renews and its free AI resets: mid-month, whatever today's date. */
+export const mockRenewsAt = (now = Date.now()) => new Date(Math.floor(now / 86_400_000) * 86_400_000 + 15 * 86_400_000).toISOString();
+const mockMonthResets = (now: number) => new Date(Math.floor(now / 86_400_000) * 86_400_000 + 16 * 86_400_000).toISOString();
+
+function mockMonthToday(state: MockState, scenario: MonthScenario, now: number): CreditsToday {
+  const shapes = {
+    free: { balance: 0, left: 40, builder: [35, 0], bots: [[15, 0], [7, 0], [3, 0]], pace: 0 },
+    used: { balance: 500, left: 0, builder: [70, 45], bots: [[20, 30], [7, 10], [3, 0]], pace: 0.5 },
+    plus: { balance: 600, left: 0, builder: [0, 140], bots: [[0, 110], [0, 40], [0, 10]], pace: 1.2 },
+  } as const;
+  const shape = shapes[scenario];
+  const plan = scenario === "plus" ? { credits: 600, renewsAt: mockRenewsAt(now), endsAt: null } : undefined;
+  const total = plan ? 0 : FREE_TIER.monthlyCredits, left = shape.left;
+  const bots = state.bots.map((entry, i) => ({ bot: entry.bot.id, freeCredits: shape.bots[i]?.[0] ?? 0, paidCredits: shape.bots[i]?.[1] ?? 0, usesAi: i < 3 && entry.bot.status !== "draft" }))
+    .filter((row) => mockSharingOf(row.bot)?.role !== "collaborator");
+  const resetsAt = plan?.renewsAt ?? mockMonthResets(now), reset = Date.parse(resetsAt);
+  const pools = [{ pool: "builder", freeCredits: total, leftCredits: left, usedCredits: shape.builder[0], paidCredits: shape.builder[1] },
+    ...bots.map(bot => ({ pool: `bot:${bot.bot}`, freeCredits: total, leftCredits: left, usedCredits: bot.freeCredits, paidCredits: bot.paidCredits }))];
+  const forecast = creditsForecast(shape.balance, shape.pace, reset, now);
+  return { day: new Date(now).toISOString().slice(0, 10), resetsAt, period: "month", ...(plan ? { plan } : {}), balance: shape.balance, pools,
+    botsPool: { freeCredits: total, usedCredits: total - left, leftCredits: left, heldCredits: 0 }, bots,
+    botsForecast: botsForecast(left, shape.balance, shape.pace, 0, reset, now), pace: shape.pace, forecast,
+    low: lowSoon(shape.balance, forecast, now, true) };
+}
 
 /** Approved bolt moments: ?mock=pool&mockUsage=moment1|moment2|moment3|moment4|no-credits|out. */
 export const USAGE_SCENARIOS = ["busy", "fresh", "low", "out", "nearly", "moment1", "moment2", "moment3", "moment4", "no-credits"] as const;
@@ -30,11 +66,16 @@ export function usageScenario(search: string): { scenario: UsageScenario; explic
 /** The five-bot scene or a ?mockPaywall preview turns the mock wallet on too, so credits & paywall UI render cleanly. */
 export function poolWalletMode(search: string): string | null {
   const params = new URLSearchParams(search);
+  const month = monthScenario(search);
+  if (month) return month === "plus" ? "plan" : month === "used" ? "500" : "0";
   return params.get("mockCredits") ?? (params.get("mock") === "pool" ? String(SHAPES[usageScenario(search).scenario].balance) : params.has("mockPaywall") ? "0" : null);
 }
 
 /** Test-channel headers use the same builder spend as the selected moment's Credits row. */
 export function mockBuilderBudget(search: string): BuilderBudget | null {
+  const month = monthScenario(search);
+  // Monthly: the shared pool's use, as the server's budget says it (src/api/builder.ts); a plan has none.
+  if (month) return { dailyUsd: month === "plus" ? 0 : FREE_TIER.monthlyUsd, spentUsd: month === "free" ? 60 / creditsOfCostUsd(1) : month === "used" ? FREE_TIER.monthlyUsd : 0, previewsUsd: 0 };
   const { scenario, explicit } = usageScenario(search);
   if (!explicit && new URLSearchParams(search).get("mock") !== "pool") return null;
   return {
@@ -45,6 +86,8 @@ export function mockBuilderBudget(search: string): BuilderBudget | null {
 }
 
 export function mockCreditsToday(state: MockState, search: string, balance?: number | null, now = Date.now()): CreditsToday {
+  const month = monthScenario(search);
+  if (month) return mockMonthToday(state, month, now);
   const { scenario, explicit } = usageScenario(search), shape = SHAPES[scenario];
   const held = explicit || balance === undefined ? shape.balance : balance;
   const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();

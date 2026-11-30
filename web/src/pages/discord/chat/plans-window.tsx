@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogDescription, DialogOverlay, DialogPortal, DialogTitle } from "@/components/ui/dialog";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { capacityTimes } from "@shared/capacity";
+import { TIER_LIMITS, type PaidTier } from "@shared/tiers";
 
 /**
  * One-time plan update window shown to existing builders (who already published a bot before the plans rollout)
@@ -54,7 +56,12 @@ function PerkLine({ text }: { text: string }): JSX.Element {
 }
 
 export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps): JSX.Element {
-  const { t } = useI18n();
+  const { t, number } = useI18n();
+  /** A paid plan's perks from src/shared/tiers.ts: its credits, live bots and own apps, and its bot database against Free's. */
+  const perks = (tier: PaidTier) => ({
+    credits: number(TIER_LIMITS[tier].monthlyCredits), bots: number(TIER_LIMITS[tier].maxLiveBots), apps: number(TIER_LIMITS[tier].maxByobApps),
+    storage: number(capacityTimes(tier).storage), traffic: number(capacityTimes(tier).traffic),
+  });
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onDismiss(); }}>
       <DialogPortal>
@@ -112,7 +119,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-dc-blurple-text tabular-nums">{t("$9.99/mo")}</span>
                 </div>
-                <PerkLine text={t("1,000 credits/mo · 3 live bots · 1 custom Discord bot · Unlimited servers · 5× bot data & traffic")} />
+                <PerkLine text={t("{credits} credits/mo · {bots} live bots · {apps} custom Discord bot · Unlimited servers · {storage}× bot storage · {traffic}× bot traffic", perks("plus"))} />
               </div>
 
               <div className="px-3.5 py-3 max-sm:px-3 max-sm:py-2.5">
@@ -123,7 +130,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-gold tabular-nums">{t("$19.99/mo")}</span>
                 </div>
-                <PerkLine text={t("2,200 credits/mo · 10 live bots · 5 custom Discord bots · Unlimited servers · 25× bot data & traffic")} />
+                <PerkLine text={t("{credits} credits/mo · {bots} live bots · {apps} custom Discord bots · Unlimited servers · {storage}× bot storage · {traffic}× bot traffic", perks("pro"))} />
               </div>
             </div>
 

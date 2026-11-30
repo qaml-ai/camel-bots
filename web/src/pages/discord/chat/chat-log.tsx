@@ -423,9 +423,9 @@ export function ChatLog({ messages, chat, bots, me, working, onMention, onOpenPa
   messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; working: boolean; onMention: (bot: Bot) => void; onOpenPage: (bot: string, page: string) => void;
 }) {
   const { t } = useI18n();
-  const { date } = useI18n();
+  const { date, locale } = useI18n();
   const credits = me.credits;
-  const rows = useMemo(() => chatRows(messages, bots, credits), [messages, bots, credits]);
+  const rows = useMemo(() => chatRows(messages, bots, credits, locale), [messages, bots, credits, locale]);
   const mentions = useMemo(() => withMentions(bots, onMention, t), [bots, onMention, t]);
   const anchors = useMemo(() => releaseAnchors(messages, bots), [messages, bots]);
   const opens = useMemo(() => pageButtons(rows, turnPages(messages, bots, working)), [rows, messages, bots, working]);
