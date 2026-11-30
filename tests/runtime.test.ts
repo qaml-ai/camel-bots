@@ -494,6 +494,10 @@ test("a bundle with a manifest round-trips; imports reach only the bot's files",
 
   await assert.rejects(bundleBot({ "bot.ts": `import fs from "node:fs"; export default { message() { fs; } };` }, "bot.ts", { pool }), /imports only its own files/);
   await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { commands: [{ name: "Bad Name", description: "" }] }; export default { message() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
+  // Pro's 100 schedules fit the manifest; one more than the highest plan allows does not.
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `s${i}`, every: 60000 }));
+  await bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(many(100))} }; export default { schedule() {} };` }, "bot.ts", { pool });
+  await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(many(101))} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   for (const schedules of [[{ name: "fast", every: 1000 }], [{ name: "x", every: "* * *" }], [{ name: "a", every: 60000 }, { name: "a", every: 120000 }]]) {
     await assert.rejects(bundleBot({ "bot.ts": `export const manifest = { schedules: ${JSON.stringify(schedules)} }; export default { schedule() {} };` }, "bot.ts", { pool }), /Invalid manifest/);
   }
@@ -1572,11 +1576,15 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
   const bot = await version(`
     export const manifest = {};
     export default {
-      async message(event, ctx) { await ctx.ai("slow"); },
+      async message(event, ctx) { if (event.message.content === "warm") return; await ctx.ai("slow"); },
       async command(event, ctx) { await new Promise(() => {}); },
     };
   `);
   const { host } = fakeHost({ ai: () => new Promise(() => {}) });
+  // A cold isolate boot on a loaded runner can take longer than the wall under test: boot and load the bot with one
+  // trivial event first, so the timed runs below measure the wait and not the start.
+  const warm = await run(bot, { ...events.message, message: { ...events.message.message, content: "warm" } }, host);
+  assert.equal(warm.ok, true, warm.error);
   const outcome = await run(bot, events.message, host, { wallMs: 1_500, waitingWallMs: 1_500 });
   assert.equal(outcome.reason, "wall");
   assert.match(outcome.error!, /over 1500 ms while ai was still running/);

@@ -296,6 +296,7 @@ export const currentCamelPauseEvent = `select e.id from app_dm_stops s join ops_
 export async function pruneOpsEvents(db: Db): Promise<void> {
   await db.query(`delete from ops_events e where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'
     and not (e.id in (${currentCamelPauseEvent}) and detail->>'alert' is distinct from 'sent')`);
+  await db.query(`delete from cap_observed_days where day < current_date - ${OPS_EVENTS_RETENTION_DAYS}`);
 }
 
 /**

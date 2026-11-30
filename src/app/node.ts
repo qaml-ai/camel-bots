@@ -104,7 +104,7 @@ import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
 import { publicTextPreview } from "./public-text-preview.ts";
-import { setCapObservedSink } from "../storage/cap-observed.ts";
+import { recordCapObserved, setCapObservedSink } from "../storage/cap-observed.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
 import { AnalyticsSink, CfAnalyticsClient, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type CfAnalyticsConfig, type ClickHouseConfig } from "../analytics/index.ts";
 import { opsHandler } from "../ops/api.ts";
@@ -507,10 +507,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     }));
   }
   setCapObservedSink((bot, o) => {
-    void opsEvent(db, "sqlite_cap_observed", bot, {
-      cap: o.cap, limit: o.limit, value: o.value, day: o.day, level: o.level ?? "limit",
-      ...(o.enforced !== undefined ? { enforced: o.enforced } : {}),
-    });
+    void recordCapObserved(db, bot, { ...o, level: o.level ?? "limit" });
   });
   started.push(() => setCapObservedSink(null));
   const ownsAnalytics = !config.analytics && Boolean(chClient || cfClient?.canWrite);

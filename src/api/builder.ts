@@ -2083,6 +2083,8 @@ export class Builder {
     }
     let user;
     try {
+      // The welcome credits first: this read decides admission, and remaining() (which also grants) comes only after it.
+      await this.config.credits.ensureWelcomeGrant?.(owner).catch(error => console.error(JSON.stringify({ type: "welcome_grant_admit_failed", owner, error: clipError(error, 200) })));
       user = await this.config.credits.today(owner, [BUILDER_BUCKET], AbortSignal.timeout(INPUTS_CALL_MS));
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_credit_read_failed", owner, status: (error as { status?: number }).status ?? null, error: clipError(error, 200) }));

@@ -180,8 +180,9 @@ test("the editor it's for (Sam, from Rowan): a red badge, a notice, the review, 
   await offered.getByRole("button", { name: "Review the transfer of mochi" }).click();
   const review = page.getByRole("dialog", { name: /Rowan wants to make you the owner of\s*mochi/ });
   await expect(review).toBeFocused();
-  // Always a date: "7 days" only ever means the wait after an owner change.
-  await expect(review).toContainText(/You can decide later\. This transfer ends [A-Z][a-z]{2}\W\d{1,2}\./);
+  // Always a date: "7 days" only ever means the wait after an owner change. Before 6 in the morning on this computer's
+  // clock the time comes too ("Dec 7, 5:55 AM", endsOn in lib/transfer.ts), so the test passes at any hour it runs.
+  await expect(review).toContainText(/You can decide later\. This transfer ends [A-Z][a-z]{2}\W\d{1,2}(,\W\d{1,2}:\d{2}\W[AP]M)?\./);
   const lines = review.getByRole("list", { name: "If you accept" });
   await expect(lines.getByRole("listitem").nth(1)).toHaveText("Rowan can't undo this. 7 days after you accept, you can transfer it to someone else, or back to Rowan.");
   await expect(lines).toContainText("Rowan and Leo stay editors, so they can still change and publish mochi. You can remove them.");
