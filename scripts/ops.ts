@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
 // operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
-// ban, unban, repair migrations, dms pause, dms resume and picture remove.
+// ban, unban, repair migrations, dms pause, dms resume, picture remove and image remove.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -43,6 +43,8 @@
 //   scripts/ops.ts unban bot <id|name> [reason...]      lift a bot's ban; it stays paused until its owner resumes it (a write)
 //   scripts/ops.ts pictures <bot|server|user>       picture rows only (no links or bytes)
 //   scripts/ops.ts picture remove <id> [reason...] [--as <name>]   remove a picture (a write)
+//   scripts/ops.ts images <bot>                     a bot's saved card pictures (rows only)
+//   scripts/ops.ts image remove <bot> <name> [reason...] [--as <name>]   remove a saved card picture (a write)
 //   scripts/ops.ts bans [--limit 50]                    what is banned now, and the latest bans and unbans
 //   scripts/ops.ts repair migrations <bot> [reason...]  put back the database steps a bot's live version dropped, which its
 //                                              servers already ran, as a new version through the normal checks (a write)
@@ -504,6 +506,19 @@ const commands: Record<string, () => Promise<void> | void> = {
     const body = await get("picture/remove", { method: "POST", body: { id, reason: words.join(" "), author: author() } });
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
     console.log(`Removed picture ${body.id}.`);
+  },
+  async images() {
+    if (rest.length !== 1) die("usage: scripts/ops.ts images <bot>");
+    const body = await get(`images?bot=${encodeURIComponent(rest[0]!)}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table(`Saved images for ${body.bot}`, body.images);
+  },
+  async image() {
+    const [action, bot, name, ...words] = rest;
+    if (action !== "remove" || !bot || !name) die("usage: scripts/ops.ts image remove <bot> <name> [reason...] [--as <name>]");
+    const body = await get("image/remove", { method: "POST", body: { bot, name, reason: words.join(" "), author: author() } });
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(`Removed ${body.name} from ${body.bot}.`);
   },
   async bans() {
     const body = await get(`bans${limit ? `?limit=${encodeURIComponent(limit)}` : ""}`);

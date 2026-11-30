@@ -3526,6 +3526,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     ops = (request: Request) => {
       opsImpl ??= opsHandler({
         db,
+        ...(imageAssets ? { imageAssets } : {}),
         ...(pagePictures ? { pictures: pagePictures } : {}),
         publicLinks,
         bans,

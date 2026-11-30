@@ -22,6 +22,15 @@ describe("a change in words", () => {
     expect(words("voice", { voice: { from: "rachel", to: "roger" } })).toBe("*Sam* changed its voice from [Rachel] to [Roger]");
     expect(words("voice", { voice: { from: null, to: "aria" } })).toBe("*Sam* set its voice to [Aria]");
   });
+  it("names the card picture and who saved, replaced or removed it", () => {
+    expect(words("image_asset_saved", { name: "badge" })).toBe("*Sam* saved the card picture [badge]");
+    expect(words("image_asset_saved", { name: "badge", replaced: true })).toBe("*Sam* replaced the card picture [badge]");
+    expect(words("image_asset_removed", { name: "badge" })).toBe("*Sam* removed the card picture [badge]");
+    expect(words("image_asset_removed", { name: "badge", team: true })).toBe("The camelBots team removed the card picture [badge]");
+    expect(changeWords(change("image_asset_saved", { name: "badge" })).parts.at(-1)).toEqual({ text: "badge", strong: true, code: true });
+    expect(words("image_asset_saved", { replaced: true })).toBe("*Sam* changed it");
+    expect(words("image_asset_removed", { team: true })).toBe("*Sam* changed it");
+  });
   it("says where, with a fallback for a server or channel whose name isn't known", () => {
     expect(words("channel_added", { server: "Dice Goblins", channel: "dice-tower" })).toBe("*Sam* added it to <#dice-tower> in [Dice Goblins]");
     expect(words("channel_added", { server: null, channel: null })).toBe("*Sam* added it to a channel in a server");
