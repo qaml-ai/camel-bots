@@ -53,6 +53,8 @@ const TRANSFER_REFUSALS: Record<string, string> = {
   voice_live: "End the bot’s voice call before accepting the transfer.",
   made_with_renewing: "A payment for the bot’s Made with camelAI setting is in progress. Try again shortly.",
   over_apps: "The editor would have more than 25 Discord apps. Remove one first.",
+  plan_live_bots: "The editor's plan has no room for another live bot. They can pause a bot or upgrade, then accept.",
+  plan_apps: "The editor's plan has no room for another Discord app of their own. They can remove one or upgrade, then accept.",
   too_soon: "This bot changed owner less than 7 days ago. Try again later.",
   discord_unavailable: "Discord didn't answer. Try again shortly.",
   not_editor: "Add this account as an editor first.",
@@ -67,10 +69,12 @@ const SAM = { id: PEOPLE[0]!.id, name: PEOPLE[0]!.name, username: PEOPLE[0]!.use
 const ROWAN = { id: "200000000000000001", name: "Rowan", username: "rowan", avatarUrl: null };
 /**
  * The counts a limit's problem carries: the new owner's total with this bot, the cap, and this bot's own share
- * (src/api/bot-transfers.ts).
+ * (src/api/bot-transfers.ts). For plan limits, count excludes this bot.
  */
-const LIMITS: Partial<Record<TransferProblemCode, { count: number; limit: number; adds: number }>> = {
+const LIMITS: Partial<Record<TransferProblemCode, Omit<TransferProblem, "code">>> = {
   over_feeds: { count: 112, limit: 100, adds: 12 }, over_twitch: { count: 312, limit: 300, adds: 20 },
+  plan_live_bots: { tier: "plus", count: 3, limit: 3, adds: 1 },
+  plan_apps: { tier: "free", count: 0, limit: 0, adds: 1 },
   over_webhooks: { count: 104, limit: 100, adds: 6 }, over_apps: { count: 26, limit: 25, adds: 1 },
 };
 /** `&mockTransferScope=others`: the feeds and Twitch limits are the ones for other people's servers and DMs. */
@@ -81,7 +85,7 @@ let scopeOthers = false;
 const problemOf = (code: TransferProblemCode): TransferProblem =>
   scopeOthers && OTHERS[code] ? { code, ...OTHERS[code], scope: "others" } : { code, ...LIMITS[code], ...(code === "over_feeds" || code === "over_twitch" ? { scope: "all" as const } : {}) };
 /** What the owner may see before sending: never a limit (that would tell them the editor's totals). */
-const preview = ({ code }: TransferProblem) => !code.startsWith("over_");
+const preview = ({ code }: TransferProblem) => !code.startsWith("over_") && !code.startsWith("plan_");
 /** What the owner is told of a problem: yes or no, a limit's counts left out (they're the editor's own). */
 const yesNo = ({ code }: TransferProblem): TransferProblem => ({ code });
 /** A refusal with its counts, as the server's error body has them. */
@@ -356,8 +360,8 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => MockBot
       const editor = share.collaborators.find(person => person.id === to);
       // As the server: someone who isn't an editor is not found.
       if (!editor) throw new ApiError(404, "not_found", "No such editor");
-      // Its app's team and a name clash, yes or no; never a limit.
-      return (editorProblems.get(editor.username ?? "") ?? []).filter(preview).map(yesNo);
+      // The individual check includes plan problems, but only the recipient sees counts and tier.
+      return (editorProblems.get(editor.username ?? "") ?? []).filter(({ code }) => !code.startsWith("over_")).map(yesNo);
     },
     async sendTransfer(id, to, confirm) {
       await latency();

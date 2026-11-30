@@ -1098,8 +1098,7 @@ function ReviewDialog({ bot, open, session, sharing, load, onClose, onCloseAutoF
 /** A problem an accept was refused for, from the error's own counts (the read that follows replaces it). */
 const problemFrom = (error: ApiError): TransferProblem | null => {
   if (!isTransferProblem(error.code)) return null;
-  const { count, limit, adds, scope } = error.extra ?? {};
-  return { code: error.code, ...(count === undefined ? {} : { count }), ...(limit === undefined ? {} : { limit }), ...(adds === undefined ? {} : { adds }), ...(scope ? { scope } : {}) };
+  return { code: error.code, ...error.extra };
 };
 
 function Review({ bot, sharing, onClose, onShape }: { bot: Bot; sharing: BotSharing; onClose: () => void; onShape: (ended: boolean, busy: boolean) => void }) {

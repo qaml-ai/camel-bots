@@ -1,4 +1,9 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { I18nProvider } from "@/i18n";
+import es from "@/i18n/es.json";
+import { renderWithClient } from "@/test/render";
 import { CREDIT_OFFERS, PAYWALL_TRIGGERS } from "@shared/paywall";
 import { tierLimitCounts } from "@shared/tier-limit-words";
 import { ApiError, type MeCredits, type TierLimitInfo } from "@/api/types";
@@ -14,6 +19,7 @@ import {
   messagesLeft,
   paywallOffers,
   paywallWords,
+  PLAN_COMPARISON_ROWS,
   recommendedTierFor,
   setCheckoutHandler,
   startCheckout,
@@ -151,6 +157,7 @@ describe("tier-limit refusals", () => {
 
   it("suggests the plan that raises the limit even when further removals are needed", () => {
     expect(recommendedTierFor("bot_limit", "free", bots)).toBe("pro");
+    expect(recommendedTierFor("bot_limit", "free", { ...bots, editor: true })).toBeNull();
     expect(recommendedTierFor("page_limit", "plus", tierLimitCounts("page", "plus", 12, 1))).toBeNull();
     expect(recommendedTierFor("page_limit", "free", tierLimitCounts("page", "free", 15, 1))).toBe("plus");
     expect(recommendedTierFor("bot_limit", "pro", bots)).toBeNull();
@@ -168,6 +175,8 @@ describe("tier-limit refusals", () => {
     const noUpgrade = tierLimitCounts("page", "plus", 12, 1)!;
     expect(parse(noUpgrade)).toStrictEqual({ ...noUpgrade, message: old.message });
     expect(parse(old)).toStrictEqual(old);
+    expect(parse({ ...old, editor: true })).toStrictEqual({ ...old, editor: true });
+    for (const editor of [false, "true", 1]) expect(parse({ ...old, editor })).toStrictEqual(old);
     expect(parse({ ...old, adding: Infinity, needed: "12", upgradeTier: "free", upgradeNeeded: NaN })).toStrictEqual(old);
   });
 });
@@ -216,7 +225,7 @@ describe("automatic opening", () => {
   it.each(["nested", "flat"])("opens on the matching trigger and keeps the counts from a %s 402 tier_limit", async shape => {
     await import("./paywall");
     const { realApi } = await import("@/api/real");
-    const detail = { ...tierLimitCounts("bot", "free", 12, 1)!, message: "Bot limit hit." };
+    const detail = { ...tierLimitCounts("bot", "free", 12, 1)!, editor: true, message: "Bot limit hit." };
     const body = shape === "nested" ? { error: { code: "tier_limit", ...detail } } : { error: "tier_limit", ...detail };
     vi.stubGlobal("fetch", async () => Response.json(body, { status: 402 }));
     await expect(realApi.updateBot("my-bot", { paused: false })).rejects.toMatchObject({ code: "tier_limit", tierLimit: detail });
@@ -258,4 +267,20 @@ describe("the bar's words", () => {
     expect(usageBarText("low", 1, at)).toBe("About 1 message of today's free AI left. It comes back in 4 hours.");
     expect(usageBarText("out", 1, at)).toBe("You're out of free AI for today. It comes back in 4 hours.");
   });
+});
+
+
+it("reads the headline, comparison and offers after the active catalog loads", async () => {
+  const words = () => {
+    const { plans, packs } = paywallOffers("menu", "free");
+    const credits = PLAN_COMPARISON_ROWS("day")[3]!;
+    return [paywallWords("menu").title, credits.label, credits.free, plans[0]!.button, packs[0]!.points[2]];
+  };
+  const english = ["Plans & credits", "Monthly AI credits", "Daily free", "Get Plus", "They never expire"];
+  expect(words()).toEqual(english);
+  window.history.replaceState(null, "", "?lang=es");
+  const view = renderWithClient(createElement(I18nProvider, { children: createElement("span", null, "ready") }));
+  await vi.waitFor(() => expect(view.textContent).toBe("ready"));
+  const catalog: Record<string, string> = es;
+  expect(words()).toEqual(english.map(key => catalog[key]));
 });

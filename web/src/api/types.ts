@@ -692,15 +692,15 @@ export const collaborates = (bot: Pick<Bot, "sharing">) => bot.sharing?.role ===
  * them on its own app's team, it changed owner less than 7 days ago (`too_soon`), it's in a voice call, or a "Made with
  * camelAI" payment is going through. None stops the sending except `too_soon`; the rest stop the accept.
  */
-export const TRANSFER_PROBLEMS = ["name_taken", "over_feeds", "over_twitch", "over_webhooks", "over_apps", "not_on_app_team", "too_soon", "voice_live", "made_with_renewing"] as const;
+export const TRANSFER_PROBLEMS = ["name_taken", "over_feeds", "over_twitch", "over_webhooks", "over_apps", "plan_live_bots", "plan_apps", "not_on_app_team", "too_soon", "voice_live", "made_with_renewing"] as const;
 export type TransferProblemCode = (typeof TRANSFER_PROBLEMS)[number];
 export const isTransferProblem = (code: string): code is TransferProblemCode => (TRANSFER_PROBLEMS as readonly string[]).includes(code);
 /**
  * `count`: the new owner's total with this bot, `limit` the cap, `adds` this bot's own share, `scope` which cap (feeds
  * and Twitch channels: all of them, or those for other people's servers and DMs). A limit's, for the editor it's for
- * only: its owner is told yes or no.
+ * only: its owner is told yes or no. Plan limits carry the tier and count the editor's resources before this bot.
  */
-export interface TransferProblem { code: TransferProblemCode; count?: number; limit?: number; adds?: number; scope?: "all" | "others" }
+export interface TransferProblem { code: TransferProblemCode; count?: number; limit?: number; adds?: number; scope?: "all" | "others"; tier?: PlanTier }
 /**
  * Problems as the server sends them: objects (`{ code, count?, limit?, adds? }`), or plain codes from a server before counts.
  * One a newer server knows and this page doesn't is left out: sending or accepting then says it in the server's words.
@@ -709,6 +709,7 @@ const transferProblemsSchema = z.array(z.union([
   z.string().transform((code) => ({ code })),
   z.object({
     code: z.string(), count: z.number().optional(), limit: z.number().optional(), adds: z.number().optional(),
+    tier: z.enum(PLAN_TIERS).optional().catch(undefined),
     // A scope this page doesn't know is left out: the words then fit any.
     scope: z.string().optional().transform((scope) => (scope === "all" || scope === "others" ? scope : undefined)),
   }).transform(({ scope, ...problem }) => (scope ? { ...problem, scope } : problem)),
@@ -1632,6 +1633,7 @@ export interface TierLimitInfo {
   needed?: number;
   upgradeTier?: PaidTier | null;
   upgradeNeeded?: number | null;
+  editor?: true;
   message?: string;
 }
 
@@ -1654,7 +1656,7 @@ export class ApiError extends Error {
   /** A page call's `field_invalid` (kit 3): the name of the field its words are about, when the server says. */
   readonly field?: string;
   /** A transfer's refusal: a limit's counts (`count`, `limit`, `adds`, `scope`). */
-  readonly extra?: { count?: number; limit?: number; adds?: number; scope?: "all" | "others" };
+  readonly extra?: Omit<TransferProblem, "code">;
   /** A 402 `tier_limit` refusal: which resource hit its tier cap, and which tier unlocks more. */
   readonly tierLimit?: TierLimitInfo;
   constructor(status: number, code: string, message: string, retryAfter?: number, profile?: unknown, field?: unknown, extra?: unknown) {
@@ -1668,7 +1670,9 @@ export class ApiError extends Error {
     if (extra && typeof extra === "object") {
       const said = extra as Record<string, unknown>;
       const number = (key: string) => (typeof said[key] === "number" && Number.isFinite(said[key]) ? { [key]: said[key] as number } : {});
+      const tier = PLAN_TIERS.find(tier => tier === said.tier);
       const found = {
+        ...(isTransferProblem(code) && tier ? { tier } : {}),
         ...number("count"), ...number("limit"), ...number("adds"),
         ...(said.scope === "all" || said.scope === "others" ? { scope: said.scope as "all" | "others" } : {}),
       };
@@ -1677,18 +1681,18 @@ export class ApiError extends Error {
         code === "tier_limit" &&
         typeof said.resource === "string" &&
         (TIER_RESOURCES as readonly string[]).includes(said.resource) &&
-        typeof said.tier === "string" &&
-        (PLAN_TIERS as readonly string[]).includes(said.tier) &&
+        tier &&
         typeof said.limit === "number" &&
         typeof said.current === "number"
       ) {
         const requiredTier = said.requiredTier === "plus" || said.requiredTier === "pro" ? said.requiredTier : null;
         this.tierLimit = {
           resource: said.resource as TierResource,
-          tier: said.tier as PlanTier,
+          tier,
           requiredTier,
           limit: said.limit,
           current: said.current,
+          ...(said.editor === true ? { editor: true } : {}),
           ...number("adding"),
           ...number("needed"),
           ...(said.upgradeTier === "plus" || said.upgradeTier === "pro" || said.upgradeTier === null ? { upgradeTier: said.upgradeTier } : {}),

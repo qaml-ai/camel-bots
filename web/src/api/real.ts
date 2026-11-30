@@ -48,7 +48,7 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
         ? value.error
         : value.error === "tier_limit"
           ? { code: "tier_limit", message: value.message, resource: value.resource, tier: value.tier, requiredTier: value.requiredTier,
-            limit: value.limit, current: value.current, adding: value.adding, needed: value.needed, upgradeTier: value.upgradeTier, upgradeNeeded: value.upgradeNeeded }
+            limit: value.limit, current: value.current, editor: value.editor, adding: value.adding, needed: value.needed, upgradeTier: value.upgradeTier, upgradeNeeded: value.upgradeNeeded }
           : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
