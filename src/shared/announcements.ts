@@ -13,10 +13,12 @@ export const VOICE_ANNOUNCEMENT = "voice-2026-10";
 export const VOICE_ANNOUNCEMENT_ENDS = Date.parse("2026-11-10T00:00:00Z");
 
 export const INVITE_ANNOUNCEMENT = "invite-2026-10";
-export const INVITE_ANNOUNCEMENT_ENDS = Date.parse("2027-01-01T00:00:00Z");
+/** Ended early with the plans launch (2026-11-30), so returning builders see the new plans, not this bar. */
+export const INVITE_ANNOUNCEMENT_ENDS = Date.parse("2026-11-30T00:00:00Z");
 
 export const CREATOR_ANNOUNCEMENT = "creator-2026-11";
-export const CREATOR_ANNOUNCEMENT_ENDS = Date.parse("2027-03-01T00:00:00Z");
+/** Ended early with the plans launch (2026-11-30), like the invite bar. */
+export const CREATOR_ANNOUNCEMENT_ENDS = Date.parse("2026-11-30T00:00:00Z");
 
 export const DASHBOARDS_ANNOUNCEMENT = "dashboards-2026-11";
 export const DASHBOARDS_ANNOUNCEMENT_ENDS = Date.parse("2026-12-03T00:00:00Z");

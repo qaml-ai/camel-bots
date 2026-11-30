@@ -17,7 +17,7 @@ const PAGES_BACKFILL_KEY = "bot_pages_backfill";
 
 const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
 
-test("announcements: invite first for live bots through December, voice for those not using voice through November 9", () => {
+test("announcements: invite first for live bots until the plans launch (2026-11-30), voice for those not using voice through November 9", () => {
   const facts = (over: Partial<Parameters<typeof announcementsFor>[0]> = {}) => ({ liveBot: true, voiceBot: false, ownPage: false, webBefore: false, shown: [], closed: [], ...over });
   assert.deepEqual(announcementsFor(facts(), BEFORE_END), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
   assert.deepEqual(announcementsFor(facts({ liveBot: false }), BEFORE_END), []);
@@ -27,7 +27,7 @@ test("announcements: invite first for live bots through December, voice for thos
   assert.deepEqual(announcementsFor(facts({ closed: [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] }), BEFORE_END), []);
   assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS - 1), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
   assert.deepEqual(announcementsFor(facts(), VOICE_ANNOUNCEMENT_ENDS), [INVITE_ANNOUNCEMENT]);
-  assert.deepEqual(announcementsFor(facts(), Date.parse("2026-12-01T00:00:00Z")), [INVITE_ANNOUNCEMENT]);
+  assert.deepEqual(announcementsFor(facts(), INVITE_ANNOUNCEMENT_ENDS - 1), [INVITE_ANNOUNCEMENT]);
   assert.deepEqual(announcementsFor(facts(), INVITE_ANNOUNCEMENT_ENDS), []);
 });
 

@@ -13,7 +13,7 @@ import { Referrals } from "../src/app/referrals.ts";
 import { CREATORS, CREATOR_COPY, CREATOR_NOTE_MAX, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorVideoKey, discordProfileUrl } from "../src/shared/creators.ts";
 import { REFERRAL_CREDITS } from "../src/shared/referral-copy.ts";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
-import { CREATOR_ANNOUNCEMENT, announcementsFor } from "../src/shared/announcements.ts";
+import { CREATOR_ANNOUNCEMENT, CREATOR_ANNOUNCEMENT_ENDS, announcementsFor } from "../src/shared/announcements.ts";
 import { announcements } from "../src/api/announcements.ts";
 import { Auth } from "../src/api/auth.ts";
 import { ApiError } from "../src/api/http.ts";
@@ -411,7 +411,14 @@ test("link and typed claims pay the friend once; failed typed payments return wa
   await f.referrals.lookup("SKY", { count: true }); assert.equal((await creatorRow(f.user)).views, 1);
 });
 
-test("creator announcements are first, only for eligible people without a row, and stop at their end", async () => {
+test("the creator announcement stops at its end (2026-11-30, with the plans launch)", () => {
+  const facts = { liveBot: true, voiceBot: false, ownPage: false, webBefore: false, shown: [], creatorOffer: true, closed: [] };
+  assert.equal(announcementsFor(facts, CREATOR_ANNOUNCEMENT_ENDS - 1)[0], CREATOR_ANNOUNCEMENT);
+  assert.equal(announcementsFor(facts, CREATOR_ANNOUNCEMENT_ENDS).includes(CREATOR_ANNOUNCEMENT), false);
+});
+
+// /api/me answers at the node's own time: past the end, the creator announcement is never offered, and this skips.
+test("creator announcements are first, only for eligible people without a row, and stop at their end", { skip: Date.now() >= CREATOR_ANNOUNCEMENT_ENDS ? "the creator announcement ended on 2026-11-30" : false }, async () => {
   const f = await fixture();
   assert.equal((await announcements(db, f.user))[0], CREATOR_ANNOUNCEMENT);
   const two = await person({ days: 2, live: true }); assert.equal((await announcements(db, two)).includes(CREATOR_ANNOUNCEMENT), false);
