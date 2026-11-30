@@ -49,13 +49,13 @@ test("Plus and Pro have the same page limit", () => {
 
 test("Free owners can add custom apps or editors only after upgrading", () => {
   check("byob", "free", 0, 1, { needed: 1, requiredTier: "plus", upgradeTier: "plus", upgradeNeeded: 0 },
-    "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5.");
+    "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for 1, or camelBot Pro for up to 5.");
   check("byob", "free", 2, 1, { needed: 3, requiredTier: "pro", upgradeTier: "pro", upgradeNeeded: 0 },
     "Your Free plan doesn't include custom Discord apps, but you have 2. Existing apps stay online. Upgrade to camelBot Pro for up to 5.");
   check("byob", "free", 7, 1, { needed: 8, requiredTier: null, upgradeTier: "pro", upgradeNeeded: 3 },
     "Your Free plan doesn't include custom Discord apps, but you have 7. Existing apps stay online. Upgrade to camelBot Pro and remove 3 unused apps to make room.");
   check("collaborator", "free", 0, 1, { needed: 1, requiredTier: "plus", upgradeTier: "plus", upgradeNeeded: 0 },
-    "Editors aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5.");
+    "Editors aren't included in your Free plan. Upgrade to camelBot Plus for 1, or camelBot Pro for up to 5.");
   check("collaborator", "free", 2, 1, { needed: 3, requiredTier: "pro", upgradeTier: "pro", upgradeNeeded: 0 },
     "Your Free plan doesn't include editors, but this bot has 2, counting pending invites. Existing editors keep access. Upgrade to camelBot Pro for up to 5.");
   check("collaborator", "free", 5, 1, { needed: 6, requiredTier: null, upgradeTier: "pro", upgradeNeeded: 1 },

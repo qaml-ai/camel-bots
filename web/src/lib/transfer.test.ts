@@ -110,7 +110,7 @@ describe("problems, each with its way out", () => {
     },
     {
       code: "plan_apps", count: 0, limit: 0, resource: "Discord app",
-      counted: "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5. Then check again.",
+      counted: "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for 1, or camelBot Pro for up to 5. Then check again.",
       fallback: "Remove a Discord app you don't use or upgrade your plan, then check again.",
       owner: "mochi has its own Discord app, which would count toward Sam's plan. They'll need to remove an app or upgrade their plan before they can accept.",
     },

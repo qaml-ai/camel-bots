@@ -2380,6 +2380,7 @@
   "Or ask the owner to upgrade their plan.": "または、オーナーにプランのアップグレードを頼んでください。",
   "Free plan": "無料プラン",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro for up to {pro}.": "camelBot Plusにアップグレードすると最大{plus}、camelBot Proなら最大{pro}まで使えます。",
+  "Upgrade to camelBot Plus for 1, or camelBot Pro for up to {pro}.": "camelBot Plusにアップグレードすると1つ、camelBot Proなら最大{pro}まで使えます。",
   "Upgrade to camelBot Plus or camelBot Pro for up to {limit}.": "camelBot PlusかcamelBot Proにアップグレードすると、最大{limit}まで使えます。",
   "Upgrade to camelBot Plus or camelBot Pro to remove the limit.": "camelBot PlusかcamelBot Proにアップグレードすると、上限がなくなります。",
   "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro to remove the limit.": "camelBot Plusにアップグレードすると最大{plus}、camelBot Proなら上限がなくなります。",

@@ -559,7 +559,7 @@ test("a transfer checks the receiver's live bots and apps, and shares only probl
   takeLimitHits();
   for (const [resource, current, message] of [
     ["bot", 1, "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10."],
-    ["byob", 0, "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for up to 1, or camelBot Pro for up to 5."],
+    ["byob", 0, "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for 1, or camelBot Pro for up to 5."],
   ] as const) {
     await assert.rejects(accept, (error: unknown) => {
       assert.ok(error instanceof TierLimitError);

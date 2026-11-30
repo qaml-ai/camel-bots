@@ -107,6 +107,7 @@ export const TIER_LIMIT_WORDS = {
   freePlan: "Free plan",
   upgrade: {
     plusOrPro: "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro for up to {pro}.",
+    plusOneOrPro: "Upgrade to camelBot Plus for 1, or camelBot Pro for up to {pro}.",
     plusOrProSame: "Upgrade to camelBot Plus or camelBot Pro for up to {limit}.",
     plusOrProNoLimit: "Upgrade to camelBot Plus or camelBot Pro to remove the limit.",
     plusThenProNoLimit: "Upgrade to camelBot Plus for up to {plus}, or camelBot Pro to remove the limit.",
@@ -227,7 +228,8 @@ function upgradeLine(resource: CountedResource, required: PaidTier, t: Translate
   if (required === "pro") return pro === null ? t(words.proNoLimit) : t(words.pro, { pro });
   if (plus === null) return t(words.plusOrProNoLimit);
   if (pro === null) return t(words.plusThenProNoLimit, { plus });
-  return plus === pro ? t(words.plusOrProSame, { limit: plus }) : t(words.plusOrPro, { plus, pro });
+  if (plus === pro) return t(words.plusOrProSame, { limit: plus });
+  return plus === 1 ? t(words.plusOneOrPro, { pro }) : t(words.plusOrPro, { plus, pro });
 }
 
 /**
