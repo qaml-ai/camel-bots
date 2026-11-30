@@ -946,3 +946,96 @@ test("/giveaway create and /ember create: two groups' commands of one name each 
   assert.ok(ownBadge.ok && "modal" in ownBadge);
   assert.equal((ownBadge.modal as { data: { custom_id: string } }).data.custom_id, "m:own2:badge:create");
 });
+
+test("streaming interaction body limit cancels oversized chunked bodies before Ed25519 verification and supports Request mocks", async () => {
+  const limited = createInteractionHandler({
+    publicKey: keys.publicKeyHex,
+    applicationId: APP,
+    directory,
+    rest,
+    dispatch: () => {},
+    maxBodyBytes: 80,
+    onError: () => {},
+    report: () => {},
+  });
+
+  // 1. Oversized chunked stream (no content-length): cancelled immediately upon crossing maxBodyBytes, returns 413 before sig check.
+  let pulled = 0;
+  let cancelled = false;
+  const oversizedStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled++;
+      controller.enqueue(new Uint8Array(50).fill(0x61));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }, { highWaterMark: 0 });
+  const oversizedReq = new Request("http://node/interactions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: oversizedStream,
+    duplex: "half",
+  } as RequestInit);
+  const oversizedRes = await limited(oversizedReq);
+  assert.equal(oversizedRes.status, 413);
+  assert.equal(await oversizedRes.text(), "too large");
+  assert.equal(pulled, 2, "must stop reading after crossing maxBodyBytes instead of buffering unbounded chunks");
+  assert.equal(cancelled, true, "must cancel the underlying stream on 413");
+
+  // 2. Declared content-length > maxBodyBytes rejects immediately without pulling from the stream.
+  let declaredPulled = 0;
+  const declaredStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      declaredPulled++;
+      controller.enqueue(new Uint8Array(10));
+      controller.close();
+    },
+  }, { highWaterMark: 0 });
+  const declaredRes = await limited(new Request("http://node/interactions", {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-length": "999999" },
+    body: declaredStream,
+    duplex: "half",
+  } as RequestInit));
+  assert.equal(declaredRes.status, 413);
+  assert.equal(declaredPulled, 0);
+
+  // 3. Valid chunked stream within maxBodyBytes verifies Ed25519 signature and answers PONG.
+  const ping = JSON.stringify({ id: "1", type: 1, token: "x", application_id: APP });
+  const pingBytes = new TextEncoder().encode(ping);
+  assert.ok(pingBytes.byteLength <= 80);
+  const sig = signRequest(keys.privateKey, ping);
+  const chunkedPing = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(pingBytes.subarray(0, 12));
+      controller.enqueue(pingBytes.subarray(12));
+      controller.close();
+    },
+  });
+  const validRes = await limited(new Request("http://node/interactions", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...sig },
+    body: chunkedPing,
+    duplex: "half",
+  } as RequestInit));
+  assert.equal(validRes.status, 200);
+  assert.deepEqual(await validRes.json(), { type: 1 });
+
+  // 4. Hand-rolled Request mock without `.body` (using `.text()`) stays compatible for both valid and oversized bodies.
+  const mockValid = {
+    method: "POST",
+    headers: new Headers({ "content-type": "application/json", ...sig }),
+    text: async () => ping,
+  } as unknown as Request;
+  const mockValidRes = await limited(mockValid);
+  assert.equal(mockValidRes.status, 200);
+  assert.deepEqual(await mockValidRes.json(), { type: 1 });
+
+  const mockBig = {
+    method: "POST",
+    headers: new Headers({ "content-type": "application/json" }),
+    text: async () => "x".repeat(81),
+  } as unknown as Request;
+  assert.equal((await limited(mockBig)).status, 413);
+});

@@ -1248,6 +1248,12 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
     if (url.endsWith("/agents/overlap/runs/run_v2_unknown")) {
       return new Response(null, { status: 404 });
     }
+    if (url.endsWith("/agents/overlap/runs/run_v2_500")) {
+      return new Response("upstream error", { status: 502 });
+    }
+    if (url.endsWith("/agents/overlap/runs/run_v2_neterr")) {
+      throw new Error("ECONNRESET");
+    }
     return fetch(input, init);
   };
   const handler = agentToolsHandler({
@@ -1266,8 +1272,7 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
     [BOT],
   );
 
-  const call = async (req?: string) => {
-    const before = events.length;
+  const invoke = async (req?: string) => {
     const token = await runtime.rt.token(
       { subject: `bot:${BOT}`, agent: "overlap", context: { bot: BOT, agent: "helper", key: "shared" }, tenant: "test" },
       toolsAudience("test", BOT, PUBLIC_URL),
@@ -1279,9 +1284,22 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: {} } }),
     }), BOT);
     assert.equal(response.status, 200);
-    await response.text();
+    return (await response.json()) as { result: { isError?: boolean; content: Array<{ type: string; text: string }> } };
+  };
+
+  const call = async (req?: string) => {
+    const before = events.length;
+    await invoke(req);
     assert.equal(events.length, before + 1);
     return events.at(-1)!;
+  };
+
+  const callRefused = async (req: string, label: string) => {
+    const before = events.length;
+    const { result } = await invoke(req);
+    assert.equal(events.length, before, `${label}: must not dispatch when requestId cannot be resolved`);
+    assert.equal(result.isError, true, `${label}: must return a tool error`);
+    assert.match(result.content[0]!.text, /retry/i, `${label}: error should be retryable`);
   };
 
   // 1) Direct turn ID in req binds to turn_second (Bo / guild 2), NOT older turn_first (Ada / guild 1).
@@ -1303,14 +1321,18 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
   assert.equal(byV2Run2.call.turn, "turn_second");
   assert.equal(v2RunLookups, 1, "second tool call in the same v2 run must reuse cached runId -> turnId mapping");
 
-  // 3) Unknown run ID (404) never steals an unrelated running turn's origin.
-  const unknown = await call("run_v2_unknown");
-  assert.equal(unknown.kind, "tool");
-  assert.equal(unknown.guild, null);
-  assert.equal(unknown.user, null);
-  assert.equal(unknown.call.turn, null);
+  // 3) Unresolvable signed requestId (404, 5xx, network error) returns a retryable error without dispatching.
+  await callRefused("run_v2_unknown", "404 unknown run");
+  await callRefused("run_v2_500", "5xx lookup with multiple running turns");
+  await callRefused("run_v2_neterr", "network error with multiple running turns");
 
-  // 4) Legacy token without req claim retains fallback to oldest running turn.
+  // 4) Even with only a SINGLE unrelated running turn, failed lookup must NOT steal that turn's authority.
+  await db.query("delete from bot_agent_turns where id = 'turn_second'");
+  await callRefused("run_v2_500", "5xx lookup with singleton running turn");
+  await callRefused("run_v2_neterr", "network error with singleton running turn");
+  await callRefused("run_v2_unknown", "404 lookup with singleton running turn");
+
+  // 5) Legacy token without req claim retains fallback to oldest running turn.
   const legacy = await call();
   assert.equal(legacy.kind, "tool");
   assert.equal(legacy.guild, "100000000000000001");

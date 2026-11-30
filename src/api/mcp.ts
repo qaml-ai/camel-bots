@@ -15,7 +15,7 @@ import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
 import type { Brief } from "./bot-managers.ts";
-import { ApiError } from "./http.ts";
+import { ApiError, readBodyBytes } from "./http.ts";
 import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import type { FirstBuild, OAuth } from "./oauth.ts";
 import { clientOfAgent } from "./oauth-counts.ts";
@@ -112,6 +112,11 @@ const TURN_DAYS = 30;
 const INSTALLS_DAYS = 90;
 /** Client names and versions, as logged (a client names itself). */
 const CLIENT_CHARS = 60;
+/** Per-account cap on bots created via MCP (matches MAX_BOTS in src/api/builder.ts). */
+const MAX_MCP_BOTS = 100;
+/** Max JSON-RPC POST payload size and JSON-RPC batch array length on /mcp. */
+const MAX_MCP_BODY_BYTES = 256 * 1024;
+const MAX_MCP_BATCH = 5;
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
   "access-control-allow-headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID",
@@ -669,7 +674,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
   /** A new bot made from what it should do (its name from `name`, else from the description), not built yet. */
   const makeBot = async (owner: Owner, description: string, name?: string, emoji?: string) => {
     if (containsToken(description)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
-    const taken = (await bots.list(owner.id)).map(bot => bot.name);
+    const existing = await bots.list(owner.id);
+    if (existing.length >= MAX_MCP_BOTS) {
+      throw new ToolError(`You already have ${MAX_MCP_BOTS} bots, the most an account can hold. Delete one before creating another.`, "bot_limit");
+    }
+    const taken = existing.map(bot => bot.name);
     // Asked for, a name may be refused (a popular bot's); made up from what it does, it never is.
     // Its summary is kept: never with a key in it (the turn hides them too, and says so).
     const described = maskSecrets(description, { discordTokens: false }).text;
@@ -720,9 +729,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       : { status: "not_started", idea, next: "camel-builder couldn't start on the bot the person asked for when they connected. Make it with create_bot, from their idea." };
   };
 
-  /** Start a turn (or answer camel-builder's question) and follow it a while. */
-  const turn = async (owner: Owner, text: string, botName?: string) => {
-    const { agent, requestId, team, secrets } = await send(owner, text, botName);
+  /** Follow an already-sent turn a while and record its delivery. */
+  const runSentTurn = async (owner: Owner, sent: Awaited<ReturnType<typeof send>>) => {
+    const { agent, requestId, team, secrets } = sent;
     console.log(JSON.stringify({ type: "mcp_builder_turn", owner: owner.id, request: requestId }));
     await turns.started(owner, agent, requestId);
     const followed = await follow(owner, agent, requestId, Date.now() + turnWaitMs);
@@ -731,6 +740,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     // The camel team's messages that went with it, to show the person as the team's (camel-builder knows of them).
     return team.length ? { ...result, teamMessages: team.map(message => ({ from: "camel team", text: message.text, report: message.report })) } : result;
   };
+
+  /** Start a turn (or answer camel-builder's question) and follow it a while. */
+  const turn = async (owner: Owner, text: string, botName?: string) => runSentTurn(owner, await send(owner, text, botName));
 
   // --- Tools ---
 
@@ -774,8 +786,23 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(owner, args) {
+      if (containsToken(args.description)) throw new ToolError(TOKEN_IN_MESSAGE, "token_in_message");
+      // Check ban, rate limit, and daily credits before creating a permanent draft bot (without consuming a send yet).
+      const agent = await builder.ensureAgent(owner.id);
+      const refused = await builder.admit(owner.id, agent, "mcp", false);
+      if (refused) throw new ToolError(refused.credit ? withStore(refused.text) : refused.text, refused.credit ? "credits" : "rate");
       const created = await makeBot(owner, args.description, args.name, args.emoji);
-      return { structured: { bot: view(created), builder: await turn(owner, buildIt(created, args.description)) } };
+      let sent: Awaited<ReturnType<typeof send>>;
+      try {
+        sent = await send(owner, buildIt(created, args.description));
+      } catch (error) {
+        // Turn never reached camel-builder: remove the newly created draft bot so failed attempts don't leak drafts.
+        await bots.remove(owner.id, created.id, "builder").catch(cleanup =>
+          console.error(JSON.stringify({ type: "mcp_bot_create_cleanup_failed", owner: owner.id, bot: created.id, error: (cleanup as Error).message })),
+        );
+        throw error;
+      }
+      return { structured: { bot: view(created), builder: await runSentTurn(owner, sent) } };
     },
   });
 
@@ -817,6 +844,9 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     async run(owner, args) {
       const bot = await botOf(owner, args.bot);
+      if (await builder.managerBusy(bot.id)) {
+        throw new ToolError("This bot's manager agent is working on a change. Publish once it has answered.", "busy");
+      }
       const version = await bots.release(bot.id, undefined, owner.id);
       console.log(JSON.stringify({ type: "mcp_bot_published", owner: owner.id, bot: bot.id, version: version.version }));
       const now = await bots.get(owner.id, bot.id);
@@ -1069,14 +1099,34 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     }
     // Stateless: no session, and no stream to open between requests.
     if (request.method !== "POST") return reply({ jsonrpc: "2.0", error: { code: -32000, message: "This server is stateless: POST each message" }, id: null }, 405, { allow: "POST" });
+    let rawBytes: Uint8Array;
+    try {
+      rawBytes = await readBodyBytes(request, MAX_MCP_BODY_BYTES, "mcp_body_too_large");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 413) {
+        return reply({ jsonrpc: "2.0", id: null, error: { code: -32600, message: error.message } }, 413);
+      }
+      return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+    }
     let body: any;
-    try { body = await request.json(); } catch { return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+    try { body = JSON.parse(new TextDecoder().decode(rawBytes)); } catch { return reply({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+    if (Array.isArray(body) && body.length > MAX_MCP_BATCH) {
+      return reply({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `Batch size exceeds limit of ${MAX_MCP_BATCH}` } }, 400);
+    }
     const { rows: [user] } = await db.query("select id, name from users where id = $1", [principal.owner]);
     if (!user) return reply({ error: "invalid_token", error_description: "The account no longer exists" }, 401);
     const owner = { id: user.id as string, name: user.name as string, client: clip(principal.client, CLIENT_CHARS) };
     const sweepDone = sweep().catch(error => console.error(JSON.stringify({ type: "mcp_turn_sweep_failed", error: (error as Error).message })));
     const messages = Array.isArray(body) ? body : [body];
-    const [rawAnswers] = await Promise.all([Promise.all(messages.map(message => answerMessage(owner, message))), sweepDone]);
+    // Execute batch messages sequentially so concurrent batched message_builder / create_bot calls cannot race past builder.admit.
+    const runMessages = async () => {
+      const out: Array<object | null> = [];
+      for (const message of messages) {
+        out.push(await answerMessage(owner, message));
+      }
+      return out;
+    };
+    const [rawAnswers] = await Promise.all([runMessages(), sweepDone]);
     const answers = rawAnswers.filter(answer => answer !== null);
     if (!answers.length) return reply(null, 202);
     return reply(Array.isArray(body) ? answers : answers[0]);

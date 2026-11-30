@@ -390,7 +390,7 @@ test("native execution returns crossings on successful writes, guest errors and 
       const insert = 'await tools.sql_exec({sql:"insert into data values (1)"})';
       for (const directWrites of ["0", "1"]) {
         const shard = "soft-" + directWrites;
-        const first = await execute(shard, { directWrites, maxStorageBytes: "1" }, create);
+        const first = await execute(shard, { directWrites, enforceCaps: "0", maxStorageBytes: "1" }, create);
         check(first.result?.sqlWrote && first.result.capsObserved?.some(o => o.cap === "storage_bytes" && !o.enforced), first);
         const next = await execute(shard, { directWrites, enforceCaps: "0", maxStorageBytes: "1" }, insert);
         check(next.result?.sqlWrote && !next.result.capsObserved, next);
