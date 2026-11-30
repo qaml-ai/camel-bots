@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { CAMEL_BOT, meSchema } from "@/api/types";
@@ -13,6 +14,11 @@ import { AppStep } from "./app-step";
 vi.mock("@/api/queries", () => ({ useCamelBot: () => CAMEL_BOT }));
 vi.mock("@/lib/paywall", () => ({ openPaywall: vi.fn() }));
 vi.mock("./scene-carousel", () => ({ SceneCarousel: () => null }));
+// The comparison renders in place, open or not: its Use your own app is pressed without opening it first.
+vi.mock("@/components/ui/dialog", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/ui/dialog")>(),
+  DialogContent: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock("@/i18n", () => {
   const format = (key: string, values: Record<string, unknown> = {}) => key.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name]));
   return { translate: format, useI18n: () => ({ locale: "en", t: format }), T: ({ source }: { source: string }) => format(source) };
