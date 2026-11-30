@@ -2678,6 +2678,8 @@ export interface components {
             notifyTips: boolean;
             /** @description Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs */
             ops: boolean;
+            /** @description true for the three founders' accounts (src/app/founders.ts): no plan limits and no AI limit, so the web app shows no free AI amounts or plan limits. Absent for everyone else */
+            unlimited?: boolean;
             /** @description Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree */
             termsAgreed: boolean;
             /** @description Whether they agreed to an earlier version of the Terms and not to them as they are now (src/api/terms.ts termsChanged): the web app's dialog then says what changed (src/shared/legal.ts TERMS_CHANGES). False for someone who never agreed */

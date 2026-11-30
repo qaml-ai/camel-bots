@@ -18,6 +18,7 @@ import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import { activeOwnerTier } from "./creator-sql.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
+import { isFounder } from "./founders.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor, type WorkerdScopeOptions } from "../runtime/index.ts";
 import { refusalWords } from "../runtime/run.ts";
@@ -962,7 +963,8 @@ export class Dispatcher {
       }
       ({ owner, tier } = entry);
       const mode = this.options.tierCapacity ?? parseRolloutMode(typeof process !== "undefined" ? process.env?.TIER_CAPACITY : undefined, "off");
-      enforceCaps = tierCapacityEnforced(mode, owner, this.options.team ?? OPS_MCP_USERS);
+      // Even where TIER_CAPACITY enforces the caps, the founders' bots have none (src/app/founders.ts).
+      enforceCaps = !isFounder(owner) && tierCapacityEnforced(mode, owner, this.options.team ?? OPS_MCP_USERS);
     } catch (error) {
       tier = "free";
       console.error(JSON.stringify({ type: "bot_capacity_lookup_failed", bot, error: error instanceof Error ? error.message : String(error) }));

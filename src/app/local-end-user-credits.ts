@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import type { PlanTier, TierRolloutMode } from "../shared/tiers.ts";
+import { isFounder } from "./founders.ts";
 import { activeOwnerTier, hasPurchasesSchema } from "./creator-sql.ts";
 
 export const MONTHLY_POOL_KEY = "monthly";
@@ -16,9 +17,15 @@ export const LOCAL_CREDIT_TENANT = "camel-bots";
 const MAX_LOT_MS = 400 * 86_400_000;
 export const MICROS = 1_000_000;
 export const MONTHLY_FREE_ALLOWANCE_MICROS = Math.round(FREE_TIER.monthlyUsd * MICROS);
-export const TEAM_DAILY_USD = 1_000;
-export const TEAM_ALLOWANCE_MICROS = TEAM_DAILY_USD * MICROS;
 const MAX_AMOUNT = 1_000_000 * MICROS;
+/**
+ * The founders' AI allowance (src/app/founders.ts), for each bucket a day and for the monthly pool: $1,000,000, the
+ * most an allowance can be, so in effect none. Their spend is still recorded, as free AI, and never charged.
+ */
+export const FOUNDERS_AI_MICROS = MAX_AMOUNT;
+export const FOUNDERS_AI_USD = FOUNDERS_AI_MICROS / MICROS;
+/** The most one run of theirs may spend (its spendLimitUsd), about what one could before: a stop for a run gone wrong, not a budget. */
+export const FOUNDERS_RUN_USD = 1_000;
 const BUCKET_NAME = /^[A-Za-z0-9_.:@/-]{1,100}$/;
 const ALLOWANCE_KEY = /^(?:[A-Za-z0-9_.:@/-]{1,100}\*?|\*)$/;
 const END_USER_ID = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && value.length <= 200;
@@ -231,24 +238,20 @@ type Room = {
   bucketLimit: number | null;
 };
 
-function allowanceScope(settings: LocalEndUserSettings, user: any, bucket: string, team?: ReadonlySet<string>, monthly?: number) {
+function allowanceScope(settings: LocalEndUserSettings, user: any, bucket: string, monthly?: number) {
   if (monthly !== undefined) {
     if (isUserAiBucket(bucket)) return { key: MONTHLY_POOL_KEY, allowance: monthly, includes: isUserAiBucket };
     if (!bucket.startsWith("decide:") && bucket !== "triage" && bucket !== "heal") {
       return { key: null, allowance: 0, includes: (other: string) => other === bucket };
     }
   }
-  const isTeam = !!user?.id && !!team?.has(user.id);
+  if (isFounder(user?.id)) {
+    if (bucket.startsWith("bot:")) return { key: "bot:*", allowance: FOUNDERS_AI_MICROS, includes: (other: string) => other.startsWith("bot:") };
+    if (bucket === "builder" || bucket.startsWith("decide:")) return { key: null, allowance: FOUNDERS_AI_MICROS, includes: (other: string) => other === bucket };
+  }
   const shared = { ...settings.sharedAllowances, ...user?.shared_allowances };
-  if (isTeam) shared["bot:*"] = Math.max(shared["bot:*"] ?? 0, TEAM_ALLOWANCE_MICROS);
   const key = monthly === undefined ? keyFor(shared, bucket) : undefined;
-  const own = isTeam
-    ? {
-        ...(user?.allowances ?? {}),
-        builder: Math.max(user?.allowances?.builder ?? 0, TEAM_ALLOWANCE_MICROS),
-        "decide:*": Math.max(user?.allowances?.["decide:*"] ?? 0, TEAM_ALLOWANCE_MICROS),
-      }
-    : (user?.allowances ?? {});
+  const own = user?.allowances ?? {};
   return {
     key: key ?? null,
     allowance: key === undefined ? allowanceFor(settings.allowances, own, bucket) : shared[key]!,
@@ -440,9 +443,9 @@ function paidLimitFor(settings: LocalEndUserSettings, own: Allowances, bucket: s
   return monthly && !isUserAiBucket(bucket) ? 0 : bucketLimitFor(settings.bucketLimits, own, bucket);
 }
 
-async function room(sql: Sql | Db, tenant: string, user: any, settings: LocalEndUserSettings, bucket: string, day: string, team: ReadonlySet<string>, monthly?: number): Promise<Room> {
+async function room(sql: Sql | Db, tenant: string, user: any, settings: LocalEndUserSettings, bucket: string, day: string, monthly?: number): Promise<Room> {
   const days = await spendByBucket(sql, tenant, user.id, day, monthly !== undefined && isUserAiBucket(bucket));
-  const scope = allowanceScope(settings, user, bucket, team, monthly);
+  const scope = allowanceScope(settings, user, bucket, monthly);
   const totals = allowanceTotals(scope, days);
   const paidToday = days.reduce((total, row) => total + Number(row.paid_spent), 0);
   const dailyLimit = user.daily_limit !== null && user.daily_limit !== undefined ? Number(user.daily_limit) : settings.dailyLimit;
@@ -510,11 +513,11 @@ export class LocalEndUserCredits {
   private async monthlyAllowance(sql: Db | Sql, id: string, user: { shared_allowances?: Allowances } | undefined, now: number, bucket?: string) {
     if (!this.monthlyCovered(id)) return undefined;
     if (bucket !== undefined && !isUserAiBucket(bucket)) return 0;
+    if (isFounder(id)) return FOUNDERS_AI_MICROS;
     const at = new Date(now);
     const tier = this.resolvePlanTier ? await this.resolvePlanTier(id, at)
       : await activeOwnerTier(sql, id, at, await hasPurchasesSchema(this.db, sql));
     const allowance = Number(user?.shared_allowances?.[MONTHLY_POOL_KEY] ?? MONTHLY_FREE_ALLOWANCE_MICROS);
-    if (this.team.has(id)) return Math.max(allowance, TEAM_ALLOWANCE_MICROS);
     return tier === "free" ? allowance : 0;
   }
 
@@ -614,7 +617,7 @@ export class LocalEndUserCredits {
     const monthly = await this.monthlyAllowance(this.db, id, user, now);
     const own: Allowances = user?.allowances ?? {}, ownLimits: Allowances = user?.bucket_limits ?? {};
     const shared = { ...settings.sharedAllowances, ...user?.shared_allowances };
-    if (this.team.has(id)) shared["bot:*"] = Math.max(shared["bot:*"] ?? 0, TEAM_ALLOWANCE_MICROS);
+    if (isFounder(id)) shared["bot:*"] = FOUNDERS_AI_MICROS;
     const configured = { ...settings.allowances, ...own, ...(monthly === undefined ? shared : {}), ...settings.bucketLimits, ...ownLimits };
     const spentByName = new Map(days.map(row => [row.bucket, row]));
     const names = new Set<string>([
@@ -635,7 +638,7 @@ export class LocalEndUserCredits {
     const scopedUser = user ?? { id };
     const today: BucketDay[] = [...names].sort().map(bucket => {
       const spent = spentByName.get(bucket);
-      const scope = allowanceScope(settings, scopedUser, bucket, this.team, monthly);
+      const scope = allowanceScope(settings, scopedUser, bucket, monthly);
       const pool = scope.key === null ? null : pools.find(p => p.key === scope.key)!;
       const totals = pool ?? allowanceTotals(scope, spent ? [spent] : []);
       return {
@@ -976,7 +979,7 @@ export class LocalEndUserCredits {
       [this.tenant, endUser, now],
     )).rows[0] ?? { id: endUser, balance: 0, allowances: {}, shared_allowances: {}, bucket_limits: {}, daily_limit: null };
     const monthly = await this.monthlyAllowance(this.db, endUser, user, now, bucket);
-    const left = await room(this.db, this.tenant, user, settings, bucket, utcDay(now), this.team, monthly);
+    const left = await room(this.db, this.tenant, user, settings, bucket, utcDay(now), monthly);
     if (left.allowanceLeft <= 0 && left.paidRoom <= 0) {
       return { enabled: true, allowed: false, rawUsd: 0, refusal: refusalMessage(endUser, bucket, left) };
     }
@@ -1003,7 +1006,7 @@ export class LocalEndUserCredits {
       const user = await lockEndUser(sql, this.tenant, endUser, now);
       const settings = await this.settings(sql);
       const monthly = await this.monthlyAllowance(sql, endUser, user, now, bucket);
-      const left = await room(sql, this.tenant, user, settings, bucket, day, this.team, monthly);
+      const left = await room(sql, this.tenant, user, settings, bucket, day, monthly);
       const covered = Math.min(raw, left.allowanceLeft);
       const uncovered = raw - covered;
       const charged = marked(uncovered, settings.markupBps);

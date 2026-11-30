@@ -68,6 +68,7 @@ export const Me = z.object({
   referrals: z.boolean().optional().describe("Whether referrals are open to them (REFERRALS covers them): the account menu shows Invite friends and asks GET /api/referrals only then"),
   notifyTips: z.boolean().describe("Whether they get tips for getting their bots used (\"Tips for getting my bots used\", src/ops/first-user-notices.ts): a bot's day-3 follow-up and its first user besides them. A tip's Stop these turns it off"),
   ops: z.boolean().describe("Whether they're on the camelBots team (OPS_MCP_USERS): the /ops dashboard is theirs"),
+  unlimited: z.boolean().optional().describe("true for the three founders' accounts (src/app/founders.ts): no plan limits and no AI limit, so the web app shows no free AI amounts or plan limits. Absent for everyone else"),
   termsAgreed: z.boolean().describe("Whether they agreed to the Terms of Service and Privacy Policy as they are now (src/shared/legal.ts TERMS_VERSION): on the sign-in page, in the web app's dialog (POST /api/me/terms), on the MCP consent page or on the card in camelBot's DMs. While false, the web app asks them to agree"),
   termsChanged: z.boolean().describe("Whether they agreed to an earlier version of the Terms and not to them as they are now (src/api/terms.ts termsChanged): the web app's dialog then says what changed (src/shared/legal.ts TERMS_CHANGES). False for someone who never agreed"),
   communityCard: z.object({

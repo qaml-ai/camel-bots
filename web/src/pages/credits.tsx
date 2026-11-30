@@ -77,6 +77,7 @@ export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
       bots={bots}
       tier={me?.credits?.plan?.tier ?? me?.tier ?? "free"}
       credits={me?.credits ?? null}
+      unlimited={me?.unlimited === true}
       offerFree={offerFree}
       older={pages}
       onOlder={next => setPages(list => [...list, next])}
@@ -94,6 +95,7 @@ export function CreditsView({
   bots = [],
   tier = "free",
   credits = null,
+  unlimited = false,
   offerFree = false,
   older,
   onOlder,
@@ -107,6 +109,8 @@ export function CreditsView({
   bots?: readonly Bot[];
   tier?: PlanTier;
   credits?: MeCredits;
+  /** One of the founders' accounts (/api/me's `unlimited`): no plan limits and no AI limit. */
+  unlimited?: boolean;
   offerFree?: boolean;
   older: number[];
   onOlder(next: number): void;
@@ -157,8 +161,8 @@ export function CreditsView({
         )}
       </p>
       <Balance ledger={ledger} tier={tier} monthly={monthly} offerFree={offerFree} />
-      <PlanAndPricing tier={tier} credits={credits} />
-      <Today ledger={ledger} today={today} faces={faces} now={now} monthly={monthly} />
+      <PlanAndPricing tier={tier} credits={credits} unlimited={unlimited} />
+      <Today ledger={ledger} today={today} faces={faces} now={now} monthly={monthly} unlimited={unlimited} />
       <LastSevenDays ledger={ledger} faces={faces} now={now} />
       <HistoryList ledger={ledger} older={older} onOlder={onOlder} />
     </>
@@ -247,8 +251,11 @@ function Balance({ ledger, tier, monthly, offerFree }: { ledger: CreditLedger; t
   );
 }
 
-/** Compact current-plan summary with progressive disclosure for limits; keeps AI usage front and center above the fold. */
-function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits }) {
+/**
+ * Compact current-plan summary with progressive disclosure for limits; keeps AI usage front and center above the fold.
+ * `unlimited` (a founder's account): no limits to list and nothing to upgrade to.
+ */
+function PlanAndPricing({ tier, credits, unlimited = false }: { tier: PlanTier; credits: MeCredits; unlimited?: boolean }) {
   const { locale } = useI18n();
   const id = useId();
   const limitsId = useId();
@@ -259,7 +266,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
   const limits = TIER_LIMITS[tier];
   const plan = credits?.plan ?? null;
   const canManageStripe = plan?.provider === "stripe" || (billing.hasPortal && billing.subscriptionProvider === "stripe");
-  const planStatus = plan?.renewsAt
+  const planStatus = unlimited ? null : plan?.renewsAt
     ? `Renews ${shortDate(plan.renewsAt, locale)}`
     : plan?.endsAt
       ? `Ends ${shortDate(plan.endsAt, locale)}`
@@ -281,7 +288,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
   const botsText = limits.maxLiveBots === 1 ? "1 live bot" : `Up to ${limits.maxLiveBots} live bots`;
   const serversText = limits.maxServersPerBot === null ? "Unlimited servers" : `Up to ${limits.maxServersPerBot} servers per bot`;
   const capacityText = tier === "pro" ? "Scale (25×)" : tier === "plus" ? "High (5×)" : "Standard";
-  const summaryLine = `${botsText} · ${serversText} · ${limits.capacityLabel} bot capacity`;
+  const summaryLine = unlimited ? "No limits on bots, servers or AI." : `${botsText} · ${serversText} · ${limits.capacityLabel} bot capacity`;
 
   const specs = [
     { label: "Live bots", value: limits.maxLiveBots === 1 ? "1" : `Up to ${limits.maxLiveBots}` },
@@ -293,7 +300,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
   ];
 
   // Consistent icons across the entire app: Zap for Plus, Sparkles for Pro, Gauge for Free.
-  const TierIcon = tier === "pro" ? Sparkles : tier === "plus" ? Zap : Gauge;
+  const TierIcon = unlimited || tier === "pro" ? Sparkles : tier === "plus" ? Zap : Gauge;
 
   return (
     <Card labelId={id} className="gap-3 px-5 py-4 max-md:px-4">
@@ -304,7 +311,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
             <span
               className={cn(
                 "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold",
-                tier === "pro"
+                unlimited || tier === "pro"
                   ? "bg-gold-soft text-gold"
                   : tier === "plus"
                     ? "bg-brand/15 text-dc-blurple-text"
@@ -312,13 +319,13 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               )}
             >
               <TierIcon aria-hidden className="size-3.5" />
-              {limits.name}
+              {unlimited ? "Unlimited" : limits.name}
             </span>
             {planStatus ? <span className="text-xs text-muted-foreground">{planStatus}</span> : null}
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug text-dc-subtle">
             <span>{summaryLine}</span>
-            <button
+            {unlimited ? null : <button
               type="button"
               aria-expanded={showLimits}
               aria-controls={limitsId}
@@ -327,7 +334,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
             >
               {showLimits ? "Hide limits" : "See all limits"}
               <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", showLimits && "rotate-180")} />
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -344,7 +351,7 @@ function PlanAndPricing({ tier, credits }: { tier: PlanTier; credits: MeCredits 
               {portalBusy ? "Opening…" : "Manage subscription"}
             </Button>
           ) : null}
-          {tier === "free" ? (
+          {unlimited ? null : tier === "free" ? (
             <Button
               ref={upgradeRef}
               type="button"
@@ -410,7 +417,7 @@ function Face({ pool, size, faces }: { pool: string; size: keyof typeof FACE; fa
   return <span aria-hidden className={cn("grid flex-none place-items-center rounded-full bg-secondary text-muted-foreground", FACE[size])}><BotIcon className="size-[58%]" /></span>;
 }
 
-function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number; monthly: boolean }) {
+function Today({ ledger, today, faces, now, monthly, unlimited }: { ledger: CreditLedger; today: CreditsToday | null; faces: { bots: readonly Bot[]; ledger: CreditLedger }; now: number; monthly: boolean; unlimited: boolean }) {
   const { t, locale } = useI18n();
   const id = useId();
   const day = ledger.today;
@@ -435,7 +442,7 @@ function Today({ ledger, today, faces, now, monthly }: { ledger: CreditLedger; t
       {!day ? <p className="px-1.5 pb-3 text-[13px] text-muted-foreground">{t("Today's free AI couldn't be read just now.")}</p> : (
         <ul className="grid grid-cols-[16px_34px_140px_minmax(0,1fr)_max-content] gap-x-3 max-md:grid-cols-[16px_34px_minmax(0,1fr)_max-content]">
           {rows.map(entry => (
-            <PoolRow key={entry.row.pool} ledger={ledger} entry={entry} faces={faces} open={open === entry.row.pool} onToggle={() => setOpened(open === entry.row.pool ? null : entry.row.pool)} />
+            <PoolRow key={entry.row.pool} ledger={ledger} entry={entry} faces={faces} unlimited={unlimited} open={open === entry.row.pool} onToggle={() => setOpened(open === entry.row.pool ? null : entry.row.pool)} />
           ))}
           {today?.botsPool ? <BotsPoolRow today={today} bots={faces.bots} ledger={ledger} now={now} open={open === "bot:*"} onToggle={() => setOpened(open === "bot:*" ? null : "bot:*")} /> : null}
         </ul>
@@ -485,14 +492,16 @@ function BotsPoolRow({ today, bots, ledger, now, open, onToggle }: { today: Cred
 
 type TodayRow = NonNullable<CreditLedger["today"]>["pools"][number];
 
-function PoolRow({ ledger, entry, faces, open, onToggle }: { ledger: CreditLedger; entry: { row: TodayRow; name: string; usage: Usage | null; used: number }; faces: { bots: readonly Bot[]; ledger: CreditLedger }; open: boolean; onToggle(): void }) {
+/** `unlimited` (a founder's account): its free amount is no limit, so the row says so instead of a number. */
+function PoolRow({ ledger, entry, faces, unlimited, open, onToggle }: { ledger: CreditLedger; entry: { row: TodayRow; name: string; usage: Usage | null; used: number }; faces: { bots: readonly Bot[]; ledger: CreditLedger }; unlimited: boolean; open: boolean; onToggle(): void }) {
   const { t, locale } = useI18n();
   const id = useId();
   const { row, name, usage, used } = entry;
   const n = (value: number) => whole(value, locale);
   const freeTotal = n(row.freeCredits);
   const middle =
-    usage?.state === "credits" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-gold">{t("{paid} from your credits.", { paid: n(row.paidCredits) })}</span></>
+    unlimited ? t("Unlimited")
+    : usage?.state === "credits" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-gold">{t("{paid} from your credits.", { paid: n(row.paidCredits) })}</span></>
     : usage?.state === "out" ? <>{t("0 of {free} left.", { free: freeTotal })} <span className="text-dc-red-soft">{t("Out of credits.")}</span></>
     : t("{left} of {free} left", { left: n(row.leftCredits), free: freeTotal });
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -513,18 +522,18 @@ function PoolRow({ ledger, entry, faces, open, onToggle }: { ledger: CreditLedge
         <span data-slot="usage-middle" className="min-w-0 text-[13px] text-dc-subtle tabular-nums max-md:col-start-3 max-md:row-start-2">{middle}</span>
         <span className="text-right text-[13px] whitespace-nowrap text-dc-subtle tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used) })}</span>
       </button>
-      {open ? <PoolDetail id={id} ledger={ledger} row={row} usage={usage} used={used} /> : <div id={id} hidden />}
+      {open ? <PoolDetail id={id} ledger={ledger} row={row} usage={usage} used={used} unlimited={unlimited} /> : <div id={id} hidden />}
     </li>
   );
 }
 
 /** An open row: what its pool used today by kind, how much was free and how much came from the credits, and the pace. */
-function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledger: CreditLedger; row: TodayRow; usage: Usage | null; used: number }) {
+function PoolDetail({ id, ledger, row, usage, used, unlimited }: { id: string; ledger: CreditLedger; row: TodayRow; usage: Usage | null; used: number; unlimited: boolean }) {
   const { t, locale } = useI18n();
   const n = (value: number) => whole(value, locale);
   const kinds = todaysKinds(ledger, row.pool);
   const most = Math.max(1, ...kinds.map(kind => kind.credits));
-  const sum = row.paidCredits > 0
+  const sum = row.paidCredits > 0 && !unlimited
     ? t("{total} in all. The first {free} were free. Then {paid} came from your credits.", { total: n(used), free: n(row.freeCredits), paid: n(row.paidCredits) })
     : t("{total} in all.", { total: n(used) });
   const pace = usage?.state !== "credits" || usage.lasts === null ? null
@@ -549,7 +558,7 @@ function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledger: Cred
         </>
       ) : null}
       <p className="pt-0.5 text-xs leading-[17px] text-dc-subtle">{pace ? `${sum} ${pace}` : sum}</p>
-      {row.decide && row.decide.usedCredits > 0 ? (
+      {row.decide && row.decide.usedCredits > 0 && !unlimited ? (
         <p className="text-xs leading-[17px] text-muted-foreground">{t("Decisions (ctx.decide) get their own {total} credits of free AI a day. {left} left.", { total: decimal(Math.round(row.decide.freeCredits), locale), left: decimal(Math.round(row.decide.leftCredits), locale) })}</p>
       ) : null}
     </div>

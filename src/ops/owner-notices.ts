@@ -1,7 +1,8 @@
 import { lockOwnerNotice } from "../app/transfer-schema.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
-import { LOCAL_CREDIT_TENANT, TEAM_DAILY_USD } from "../app/local-end-user-credits.ts";
+import { FOUNDER_IDS, isFounder } from "../app/founders.ts";
+import { LOCAL_CREDIT_TENANT, FOUNDERS_AI_USD } from "../app/local-end-user-credits.ts";
 import { OPS_MCP_USERS } from "./mcp.ts";
 import { activeOwnerTier, dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql, monthlyCoveredSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
@@ -1272,7 +1273,8 @@ export class OwnerNotices {
       order by (i.kind = $1) desc, i.first_at`, [BOT_CAPACITY_LIMIT, BOT_CAPACITY_WARNING]);
     const due = [];
     for (const row of rows) {
-      if (!tierCapacityEnforced(tierCapacity.mode, row.owner, tierCapacity.team)) continue;
+      // As the caps themselves (src/app/dispatcher.ts): only where they're enforced, never a founder's bot.
+      if (isFounder(row.owner) || !tierCapacityEnforced(tierCapacity.mode, row.owner, tierCapacity.team)) continue;
       const tier = resolvePlanTier ? await resolvePlanTier(row.owner) : await activeOwnerTier(db, row.owner);
       due.push({
         bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
@@ -1449,6 +1451,7 @@ export class OwnerNotices {
     let rows: Spend[] = [];
     const mode = this.monthlyMode, team = [...(this.options.team ?? OPS_MCP_USERS)];
     if (mode !== "on") {
+      const allowance = `case when u.id = any($3::text[]) then ${FOUNDERS_AI_USD} else ${dailyAllowanceSql("u", "$1")} end`;
       const daily = await db.query<Spend>(`
       with spent as (
         select b.owner, min(s.bot) as bot, s.day, sum(s.usd - s.decide_usd) as usd
@@ -1456,15 +1459,15 @@ export class OwnerNotices {
         where s.day = (now() at time zone 'utc')::date group by b.owner, s.day
       ) select s.bot, s.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
       from spent s join users u on u.id=s.owner join discord_bots d on d.bot=s.bot
-      where ${dailyAllowanceSql("u", "$1")} > 0
-        and round(s.usd * 1000000) >= round((${dailyAllowanceSql("u", "$1")}) * 1000000)
-        ${mode === "team" ? `and not ${monthlyCoveredSql("s.owner", "$3", "$4")}` : ""}
+      where (${allowance}) > 0
+        and round(s.usd * 1000000) >= round((${allowance}) * 1000000)
+        ${mode === "team" ? `and not ${monthlyCoveredSql("s.owner", "$4", "$5")}` : ""}
         and not exists (select 1 from permission_notices n where n.user_id=s.owner and n.kind=$2 and n.incident=to_char(s.day, 'YYYY-MM-DD'))
-      order by s.owner`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_USED, ...(mode === "team" ? [mode, team] : [])]);
+      order by s.owner`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_USED, FOUNDER_IDS, ...(mode === "team" ? [mode, team] : [])]);
       rows = daily.rows;
     }
     if (mode !== "off") {
-      const allowance = monthlyAllowanceSql("u", "now()", await hasPurchasesSchema(db));
+      const allowance = `case when u.id = any($5::text[]) then ${FOUNDERS_AI_USD} else ${monthlyAllowanceSql("u", "now()", await hasPurchasesSchema(db))} end`;
       const result = await db.query<Spend>(`with spent as (
         select end_user as owner, sum(allowance_spent) as used from end_user_days
         where tenant=$1 and day >= date_trunc('month', now() at time zone 'utc')::date
@@ -1477,10 +1480,10 @@ export class OwnerNotices {
           select a.bot, d.name from app_bots a join discord_bots d using(bot)
           where a.owner=u.id order by a.paused, a.bot limit 1
         ) b on true
-        where (${allowance}) > 0 and s.used >= round(greatest(${allowance}, case when u.id=any($4::text[]) then ${TEAM_DAILY_USD} end) * 1000000)
+        where (${allowance}) > 0 and s.used >= round((${allowance}) * 1000000)
           and not exists (select 1 from permission_notices n where n.user_id=u.id and n.kind=$2
             and n.incident=to_char(now() at time zone 'utc', 'YYYY-MM'))
-        order by s.owner`, [LOCAL_CREDIT_TENANT, FREE_AI_USED, mode, team]);
+        order by s.owner`, [LOCAL_CREDIT_TENANT, FREE_AI_USED, mode, team, FOUNDER_IDS]);
       rows = rows.concat(result.rows);
     }
     const due = [];

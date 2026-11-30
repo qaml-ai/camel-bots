@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { FOUNDER_IDS } from "../src/app/founders.ts";
 import { migrate } from "../src/db.ts";
 import {
   BUILDER_BUCKET,
   DEFAULT_GPT_COST_MULTIPLIER,
   EndUserCredits,
+  FOUNDERS_AI_MICROS,
   LocalCreditError,
   V2_RUN_BILLING_CUTOFF_MS,
   botBucket,
@@ -425,40 +427,37 @@ test("local credits: remaining settles an ended run, reads the balance again, th
   assert.equal(fakeFetch.mock.callCount(), calls);
 });
 
-test("local credits: team accounts automatically get $1,000/day allowances even with null ai_daily_usd or after resets", async () => {
-  const adminInDb = "team-admin-db";
-  const adminFresh = "team-admin-fresh";
-  const regular = "regular-user-cap";
-  await db.query("insert into users (id, name, ai_daily_usd) values ($1, 'Admin', null), ($2, 'Regular', null) on conflict (id) do nothing", [adminInDb, regular]);
-
-  const credits = makeCredits({ team: [adminInDb, adminFresh] });
+test("concurrent founder runs each have their own $1,000 ceiling", async () => {
+  const credits = makeCredits({ gptCostMultiplier: 0.5 });
+  const owner = FOUNDER_IDS[0];
   await credits.configure();
+  for (const id of ["first-founder-run", "second-founder-run"]) await credits.trackV2Run(id, "agt_builder", owner, BUILDER_BUCKET);
+  credits.useV2Runtime("https://v2.invalid", "key", async () => Response.json({ status: "running", usage: { costUsd: 600 } }));
+  const left = await credits.remaining(owner, BUILDER_BUCKET);
+  assert.equal(left.rawUsd, 1_000);
+  assert.equal(credits.gptSpendLimitUsd(left.rawUsd), 1_000);
+});
 
-  // Both DB-backed and fresh team accounts get $1,000/day overrides on configure.
-  for (const admin of [adminInDb, adminFresh]) {
-    const view = await credits.get(admin, [BUILDER_BUCKET, botBucket("b1"), decideBucket("b1")]);
-    assert.equal(view.overrides.allowances[BUILDER_BUCKET], microUsd(1_000));
-    assert.equal(view.overrides.allowances["decide:*"], microUsd(1_000));
-    assert.equal(view.overrides.sharedAllowances["bot:*"], microUsd(1_000));
-    assert.equal((await credits.remaining(admin, BUILDER_BUCKET)).rawUsd, 1_000);
-    assert.equal((await credits.remaining(admin, botBucket("b1"))).rawUsd, 1_000);
-    assert.equal((await credits.remaining(admin, decideBucket("b1"))).rawUsd, 1_000);
+test("only founders get the daily floor, including fresh accounts and after a budget reset", async () => {
+  const [owner, fresh] = FOUNDER_IDS;
+  const regular = "regular-user-cap";
+  await db.query("insert into users (id, name) values ($1, 'Founder'), ($2, 'Regular')", [owner, regular]);
+  const credits = makeCredits({ team: [regular] });
+  await credits.configure();
+  await credits.applyAllowances(owner);
+  const buckets = [BUILDER_BUCKET, botBucket("b1"), decideBucket("b1")];
+  for (const id of [owner, fresh]) {
+    const { overrides } = await credits.get(id, buckets);
+    assert.equal(overrides.allowances[BUILDER_BUCKET], FOUNDERS_AI_MICROS);
+    assert.equal(overrides.allowances["decide:*"], FOUNDERS_AI_MICROS);
+    assert.equal(overrides.sharedAllowances["bot:*"], FOUNDERS_AI_MICROS);
   }
-
-  // Re-applying allowances (e.g. after ops/budget reset or free-tier sync) preserves the $1,000/day floor.
-  await credits.applyAllowances(adminInDb);
-  assert.equal((await credits.remaining(adminInDb, BUILDER_BUCKET)).rawUsd, 1_000);
-  assert.equal((await credits.remaining(adminInDb, botBucket("b1"))).rawUsd, 1_000);
-
-  // Even if end_users overrides are wiped manually, LocalEndUserCredits still protects team accounts.
-  await db.query("delete from end_users where id = $1", [adminFresh]);
-  assert.equal((await credits.remaining(adminFresh, BUILDER_BUCKET)).rawUsd, 1_000);
-  assert.equal((await credits.remaining(adminFresh, botBucket("b1"))).rawUsd, 1_000);
-  assert.equal((await credits.remaining(adminFresh, decideBucket("b1"))).rawUsd, 1_000);
-
-  // Regular users remain capped at normal daily allowances.
+  await db.query("delete from end_users where id = $1", [fresh]);
+  for (const bucket of buckets) assert.equal((await credits.remaining(fresh, bucket)).rawUsd, 1_000);
   assert.equal((await credits.remaining(regular, BUILDER_BUCKET)).rawUsd, 0.6);
   assert.equal((await credits.remaining(regular, botBucket("b1"))).rawUsd, 0.45);
+  await credits.debit(regular, decideBucket("b1"), 0.25);
+  assert.equal((await credits.remaining(regular, decideBucket("b1"))).allowed, false);
 });
 
 test("local credits: gptCostMultiplier discounts GPT response/decision calls, scales spendLimitUsd and in-flight holds, leaves voice/images full price, and skips pre-cutoff v2 runs", async () => {
@@ -663,12 +662,12 @@ test("sweepV2Runs retains & rotates >24h active running runs until terminal, set
 test("configure isolates per-user applyAllowances failures, still applies remaining users, and throws AggregateError", async t => {
   const uFail = "cfg-u1-fail";
   const uOk = "cfg-u2-ok";
-  const teamOk = "cfg-team-ok";
+  const founder = FOUNDER_IDS[2];
   await db.query(
     "insert into users (id, name, ai_daily_usd) values ($1, 'Fail', 5), ($2, 'Ok', 5) on conflict (id) do update set ai_daily_usd = excluded.ai_daily_usd",
     [uFail, uOk],
   );
-  const credits = makeCredits({ team: [teamOk] });
+  const credits = makeCredits();
   const origApply = credits.applyAllowances.bind(credits);
   const applied: string[] = [];
   t.mock.method(console, "error", () => {});
@@ -688,7 +687,7 @@ test("configure isolates per-user applyAllowances failures, still applies remain
     },
   );
   assert.ok(applied.includes(uOk), "subsequent DB user still got overrides applied");
-  assert.ok(applied.includes(teamOk), "subsequent team user still got overrides applied");
+  assert.ok(applied.includes(founder), "founder still got overrides applied");
   assert.equal((await credits.remaining(uOk, botBucket("b1"))).rawUsd, 5);
-  assert.equal((await credits.remaining(teamOk, BUILDER_BUCKET)).rawUsd, 1_000);
+  assert.equal((await credits.remaining(founder, BUILDER_BUCKET)).rawUsd, 1_000);
 });

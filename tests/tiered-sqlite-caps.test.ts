@@ -11,7 +11,7 @@ import { productOptionsFromEnv } from "../src/app/product-env.ts";
 import { migrate, type Db } from "../src/db.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
-import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
+import { FOUNDER_IDS } from "../src/app/founders.ts";
 import { BOT_CAPACITY_LIMIT, BOT_CAPACITY_WARNING, OwnerNotices, botCapacityNotice } from "../src/ops/owner-notices.ts";
 import { CfWorkerdExec } from "../src/runtime/cf-workerd-client.ts";
 import { execWebSocketUrl, type WorkerdScopeOptions } from "../src/runtime/workerd-exec.ts";
@@ -212,9 +212,10 @@ function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, res
 test("live dispatch resolves the tier and rollout for the execution pool", async () => {
   const cases: Array<[PlanTier, TierRolloutMode, string, boolean, string[]?]> = [
     ["free", "on", "ordinary", true],
-    ["free", "off", OPS_MCP_USERS[0], false], ["plus", "team", "ordinary", false], ["pro", "on", "ordinary", true],
-    ["pro", "team", OPS_MCP_USERS[0], true], ["free", "team", "pw_team", true], ["plus", "team", "pwXteam", false],
-    ["plus", "team", "custom", true, ["custom"]], ["free", "team", OPS_MCP_USERS[0], false, []],
+    ["free", "off", FOUNDER_IDS[0], false], ["plus", "team", "ordinary", false], ["pro", "on", "ordinary", true],
+    ["free", "team", "pw_team", true], ["plus", "team", "pwXteam", false], ["plus", "team", "custom", true, ["custom"]],
+    // The founders' bots are never capped (src/app/founders.ts), even in the team or with caps on for everyone.
+    ["pro", "team", FOUNDER_IDS[0], false], ["free", "team", FOUNDER_IDS[1], false, [FOUNDER_IDS[1]]], ["plus", "on", FOUNDER_IDS[2], false],
   ];
   for (const [tier, mode, owner, enforce, team] of cases) {
     const { dispatch, db, executor } = dispatcherFixture(owner, mode, async id => { assert.equal(id, owner); return tier; }, team);
@@ -307,7 +308,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
   setCapWarningSink(null);
 
   const dms: string[] = [], emails: string[] = [];
-  const team = ["Birch", "Quiet", "Paused"];
+  const team = ["Birch", "Quiet", "Paused", FOUNDER_IDS[0]];
   const deliver = (mode: TierRolloutMode) => new OwnerNotices({ db, ownership: {} as never, publicUrl: "https://bots.example", send: true,
     tierCapacity: { mode, team },
     rest: { post: async (path: string, input: { body: { content: string } }) => {
@@ -342,6 +343,7 @@ test("capacity events, metrics and deliveries share incident identity across bot
     [{ detail: { ...observed, level: "limit" } }]);
   await addBot("Quiet", true);
   await addBot("Paused");
+  await addBot(FOUNDER_IDS[0]);
   await db.query("update app_bots set paused=true where bot='Paused'");
   for (const bot of team) {
     reportCapsObserved(bot, [], [warnings[3]], ctx);
