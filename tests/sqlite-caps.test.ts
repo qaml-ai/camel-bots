@@ -134,7 +134,7 @@ test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope wh
   const scope = new RequestScope("sqlite-caps-test");
   scope.defer(() => (db as { end(): Promise<void> }).end());
   const node = createWorkerNode(
-    { WORKERD: makeCapsWorkerdFetcher([{ cap: "daily_write", limit: 25_000, value: 31_000, day }]) },
+    { TIER_GATES: "on", WORKERD: makeCapsWorkerdFetcher([{ cap: "daily_write", limit: 25_000, value: 31_000, day }]) },
     { db, background: (work, label) => scope.fork(work, label) },
   );
   assert.ok(node.workerdExec);
@@ -153,6 +153,6 @@ test("WorkerNode records sqlite_cap_observed into ops_events via RequestScope wh
   assert.equal(inserts.length, 1);
   assert.equal(inserts[0]!.params[0], "sqlite_cap_observed");
   assert.equal(inserts[0]!.params[1], "bot-cf-worker");
-  assert.deepEqual(JSON.parse(String(inserts[0]!.params[2])), { cap: "daily_write", limit: 25_000, value: 31_000, day });
+  assert.deepEqual(JSON.parse(String(inserts[0]!.params[2])), { cap: "daily_write", limit: 25_000, value: 31_000, day, level: "limit" });
   await node.close();
 });

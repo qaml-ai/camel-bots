@@ -41,7 +41,11 @@ async function denied(call: () => Promise<unknown>, detail: TierLimitDetail) {
 
 test("rollout uses TIER_GATES and gates the team and pw_ accounts only in team mode", async () => {
   assert.equal(productOptionsFromEnv({}).tierGates, "off");
+  assert.equal(productOptionsFromEnv({ TIER_GATES: "on" }).tierCapacity, "off");
   for (const mode of ["off", "team", "on"] as const) {
+    const capacity = productOptionsFromEnv({ TIER_CAPACITY: mode });
+    assert.equal(capacity.tierCapacity, mode);
+    assert.equal(capacity.tierGates, "off");
     const gates = new TierGates({ db: {} as Db, mode: productOptionsFromEnv({ TIER_GATES: mode }).tierGates,
       team: ["teammate"], resolveTier: async () => "free" });
     for (const owner of ["teammate", "pw_test", "regular"]) {

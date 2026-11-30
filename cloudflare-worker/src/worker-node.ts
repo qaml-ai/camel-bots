@@ -606,6 +606,7 @@ export interface WorkerEnv {
   MONTHLY_FREE_TIER?: string;
   MONTHLY_FREE_TIER_CUTOFF?: string;
   TIER_GATES?: string;
+  TIER_CAPACITY?: string;
   STRIPE_CHECKOUT?: string;
   STRIPE_PRICES?: string;
   STRIPE_PORTAL_CONFIGURATION?: string;
@@ -1693,7 +1694,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           db,
           "sqlite_cap_observed",
           bot,
-          { cap: o.cap, limit: o.limit, value: o.value, day: o.day },
+          { ...o },
           WORKER_NODE_NAME,
         );
         if (options.background) options.background(work, "sqlite_cap_observed");
@@ -1864,8 +1865,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let stripeMode: TierRolloutMode = "off";
   let monthlyFreeTier: TierRolloutMode = "off";
   let tierGatesMode: TierRolloutMode = "off";
+  let tierCapacity: TierRolloutMode = "off";
   try { monthlyFreeTier = parseRolloutMode(env.MONTHLY_FREE_TIER, "off"); } catch { console.error("Invalid MONTHLY_FREE_TIER"); }
   try { tierGatesMode = parseRolloutMode(env.TIER_GATES, "off"); } catch { console.error("Invalid TIER_GATES"); }
+  try { tierCapacity = parseRolloutMode(env.TIER_CAPACITY, "off"); } catch { console.error("Invalid TIER_CAPACITY"); }
   if (env.STRIPE_SECRET_KEY) {
     try { stripePrices = parseStripePrices(env.STRIPE_PRICES); } catch { console.error("Invalid STRIPE_PRICES"); }
     try { stripeMode = parseRolloutMode(env.STRIPE_CHECKOUT, "off"); } catch { console.error("Invalid STRIPE_CHECKOUT"); }
@@ -2601,7 +2604,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }, { state: isolateBotLimitsState, ...(internalSecret ? { secret: internalSecret } : {}) })
         : undefined;
       dispatcher = new Dispatcher({
-        tierGates: tierGatesMode,
+        tierCapacity,
         team,
         copies,
         imageAssets,
@@ -3347,6 +3350,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         send: noticeSettings.send, tips, sendTips: noticeSettings.tips,
         referrals: referralsMode === "on",
         monthlyFreeTier,
+        tierCapacity: { mode: tierCapacity, team },
         team,
         ...(mailer ? { mail: mailer } : {}),
         ...(paidCredits ? { paidCredits, creditLedger, botDailyUsd: dailyUsd } : {}),

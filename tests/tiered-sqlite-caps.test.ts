@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { workerdAvailable, workerdBinary, workerdDistDir } from "../src/runtime/workerd-local.ts";
 import { PGlite } from "@electric-sql/pglite";
 import { Dispatcher, type DispatcherOptions } from "../src/app/dispatcher.ts";
+import { productOptionsFromEnv } from "../src/app/product-env.ts";
 import { migrate, type Db } from "../src/db.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -112,8 +113,9 @@ test("the platform ceiling still refuses writes with rollout off and allows read
     const scope = quotaScope("pro", enforceCaps);
     checkStorageCeiling(hard - 1, hard, false, scope);
     checkStorageCeiling(hard, hard, true, scope);
-    assert.throws(() => checkStorageCeiling(hard, hard, false, scope), /database storage capacity \(Scale\)/);
-    assert.throws(() => checkStorageCeiling(hard + 1, hard, true, scope), /database storage capacity/);
+    const message = enforceCaps ? /database storage capacity \(Scale\)/ : { message: `The database is full (${hard} bytes at most)` };
+    assert.throws(() => checkStorageCeiling(hard, hard, false, scope), message);
+    assert.throws(() => checkStorageCeiling(hard + 1, hard, true, scope), message);
   }
   assert.throws(() => checkStorageCeiling(hard, hard, false), /The database is full/);
   let creates = 0, rollbacks = 0;
@@ -193,7 +195,7 @@ function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, res
   const store = { open: async (bot: string) => ({ bot, backlog: 0, queued: 0, waitingIn: () => 0, sql: {},
     migrate: async () => {}, beginEvent: async () => {}, commitEvent: async () => ({ wrote: false }), abortEvent() {} }) };
   const manifest = serverStorage ? { storage: "server" } : {};
-  const dispatcher = new Dispatcher({ db, store, node: "test-node", tierGates: mode, team, resolvePlanTier,
+  const dispatcher = new Dispatcher({ db, store, node: "test-node", tierCapacity: mode, team, resolvePlanTier,
     pool: { scoped: (scope: WorkerdScopeOptions) => { scopes.push(scope); return executor.scoped(scope); } },
     versions: { releasedMetadata: async () => ({ version: 1, ...manifest }), shared: async () => ({ bot: "bot", version: 1, script: "", manifest }) },
     discord: { rest: new DiscordRest({ token: "test" }), directory: { bot: async () => null } },
@@ -209,6 +211,7 @@ function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, res
 
 test("live dispatch resolves the tier and rollout for the execution pool", async () => {
   const cases: Array<[PlanTier, TierRolloutMode, string, boolean, string[]?]> = [
+    ["free", "on", "ordinary", true],
     ["free", "off", OPS_MCP_USERS[0], false], ["plus", "team", "ordinary", false], ["pro", "on", "ordinary", true],
     ["pro", "team", OPS_MCP_USERS[0], true], ["free", "team", "pw_team", true], ["plus", "team", "pwXteam", false],
     ["plus", "team", "custom", true, ["custom"]], ["free", "team", OPS_MCP_USERS[0], false, []],
@@ -220,16 +223,19 @@ test("live dispatch resolves the tier and rollout for the execution pool", async
   }
 });
 
-test("server-specific dispatch uses the environment rollout and reports on the owning bot", async t => {
-  const previous = process.env.TIER_GATES;
-  t.after(() => { if (previous === undefined) delete process.env.TIER_GATES; else process.env.TIER_GATES = previous; });
-  const { dispatch, db, executor } = dispatcherFixture("pw_owner", undefined, async () => "plus", undefined, true);
+test("with TIER_GATES on, server dispatch observes Free caps until TIER_CAPACITY covers the owner", async t => {
+  for (const key of ["TIER_GATES", "TIER_CAPACITY"]) {
+    const previous = process.env[key];
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
+  process.env.TIER_GATES = "on";
+  delete process.env.TIER_CAPACITY;
+  const { dispatch, db, executor } = dispatcherFixture("pw_owner", undefined, async () => "free", undefined, true);
   t.after(() => executor.close());
-  delete process.env.TIER_GATES;
-  assert.equal((await dispatch())?.enforceCaps, false);
-  process.env.TIER_GATES = "team";
-  assert.deepEqual(await dispatch(), { ...quotaScope("plus", true), shard: "bot--g123", nativeSql: true,
-    capReport: { bot: "bot", owner: "pw_owner", db, node: "test-node" } });
+  const expected = { shard: "bot--g123", nativeSql: true, capReport: { bot: "bot", owner: "pw_owner", db, node: "test-node" } };
+  assert.deepEqual(await dispatch(), { ...expected, ...quotaScope("free", false) });
+  process.env.TIER_CAPACITY = "team";
+  assert.deepEqual(await dispatch(), { ...expected, ...quotaScope("free", true) });
 });
 
 test("tier lookup failure allows dispatch and retries; a cached tier refreshes after 60 seconds", async t => {
@@ -259,7 +265,8 @@ test("each tier and cap has plain owner copy and accurate upgrade or cleanup gui
       assert.match(notice.text, new RegExp(level === "warning" ? "80%" : "100%"));
       assert.ok(notice.text.includes(TIER_LIMITS[tier].capacityLabel));
       assert.ok(notice.text.includes("https://bots.example/bots/a"));
-      assert.match(notice.text, tier === "pro" ? /optimize/ : cap === "storage_bytes" ? /4× storage/ : /5×/);
+      if (enforced) assert.match(notice.text, tier === "pro" ? /optimize/ : cap === "storage_bytes" ? /4× storage/ : /5×/);
+      else assert.doesNotMatch(notice.text, /upgrade|optimize/i);
       assert.equal(/are paused|could not finish/.test(notice.text), level === "limit" && enforced);
     }
   }
@@ -300,13 +307,15 @@ test("capacity events, metrics and deliveries share incident identity across bot
   setCapWarningSink(null);
 
   const dms: string[] = [], emails: string[] = [];
-  const notices = new OwnerNotices({ db, ownership: {} as never, publicUrl: "https://bots.example", send: true,
+  const team = ["Birch", "Quiet", "Paused"];
+  const deliver = (mode: TierRolloutMode) => new OwnerNotices({ db, ownership: {} as never, publicUrl: "https://bots.example", send: true,
+    tierCapacity: { mode, team },
     rest: { post: async (path: string, input: { body: { content: string } }) => {
       if (path === "/users/@me/channels") return { id: "test-channel" };
       dms.push(input.body.content); return {};
     } } as unknown as DiscordRest,
     mail: { from: "camel@example.org", mailer: { send: async message => { emails.push(message.text); } } },
-  });
+  }).deliverCapacityNotices();
   async function addBot(bot: string, optOut = false) {
     await db.query("insert into users(id,name,email,notify_offline) values($1,$1,$2,$3)", [bot, bot + "@example.org", !optOut]);
     await db.query("insert into discord_bots(bot,name,manifest) values($1,$1,'{}')", [bot]);
@@ -314,30 +323,37 @@ test("capacity events, metrics and deliveries share incident identity across bot
   }
   await addBot("Maple");
   reportCapsObserved("Maple--g123", [], [warnings[0]], { ...ctx, bot: "Maple" });
-  assert.equal(await notices.deliverCapacityNotices(), 2);
-  assert.equal(await notices.deliverCapacityNotices(), 0);
+  assert.equal(await deliver("off"), 0, "observe-only warnings stay internal");
+  assert.equal(await deliver("on"), 2);
+  assert.equal(await deliver("on"), 0);
   assert.match(dms[0], /Maple reached 80% of its daily database activity capacity/);
   reportCapsObserved("Maple--g456", [rows[0]], [], { ...ctx, bot: "Maple" });
-  assert.equal(await notices.deliverCapacityNotices(), 2);
+  assert.equal(await deliver("off"), 0, "a queued enforced limit stays silent after rollback");
+  assert.equal(await deliver("on"), 2);
   assert.match(dms[1], /new database actions are paused until midnight UTC/);
   assert.deepEqual(emails.map(s => s.trimEnd()), dms);
-  assert.equal(await notices.deliverCapacityNotices(), 0);
+  assert.equal(await deliver("on"), 0);
 
   await addBot("Birch");
+  await addBot("Oak");
+  const observed = { cap: "daily_write", limit: 100, value: 101, day };
+  reportCapsObserved("Oak", [observed], [], ctx);
+  assert.deepEqual((await db.query("select detail from ops_events where kind='sqlite_cap_observed' and subject='Oak'")).rows,
+    [{ detail: { ...observed, level: "limit" } }]);
   await addBot("Quiet", true);
   await addBot("Paused");
   await db.query("update app_bots set paused=true where bot='Paused'");
-  for (const bot of ["Birch", "Quiet", "Paused"]) {
+  for (const bot of team) {
     reportCapsObserved(bot, [], [warnings[3]], ctx);
     // Previous hosts wrote limit events without level, day or enforcement metadata.
     await db.query("insert into ops_events(kind,subject,detail) values('sqlite_cap_observed',$1,$2)", [bot, { cap: "storage_bytes" }]);
   }
-  assert.equal(await notices.deliverCapacityNotices(), 2);
+  assert.equal(await deliver("team"), 2);
   assert.match(dms[2], /Birch reached 100% of its database storage capacity/);
-  assert.doesNotMatch(dms[2], /paused/);
+  assert.doesNotMatch(dms[2], /paused|upgrade/i);
   await db.query("delete from ops_events where subject='Birch' and not detail ? 'level'");
   await db.query("update permission_notices set at=now()-interval '7 hours'");
-  assert.equal(await notices.deliverCapacityNotices(), 0, "a delivered limit supersedes the remaining warning");
+  assert.equal(await deliver("team"), 0, "a delivered limit supersedes the remaining warning");
   const history = await db.query("select bot, kind, incident, result from permission_notices where via='dm' order by bot, id");
   assert.deepEqual(history.rows, [
     { bot: "Birch", kind: BOT_CAPACITY_LIMIT, incident: day + ":storage_bytes", result: "sent" },
@@ -352,6 +368,11 @@ test("capacity events, metrics and deliveries share incident identity across bot
 test("native execution returns crossings on successful writes, guest errors and commit rollback", {
   skip: !workerdAvailable({ WORKERD_BIN: process.env.WORKERD_BIN }) ? "requires a built workerd bundle and binary" : false,
 }, async t => {
+  const { dispatch, executor } = dispatcherFixture("owner", productOptionsFromEnv({ TIER_GATES: "on" }).tierCapacity, async () => "free");
+  t.after(() => executor.close());
+  const scope = await dispatch();
+  assert.ok(scope);
+  const freeParams = Object.fromEntries(new URL(execWebSocketUrl("https://runtime.test", scope)).searchParams);
   const dir = await mkdtemp(join(tmpdir(), "tiered-sqlite-"));
   t.after(() => rm(dir, { force: true, recursive: true }));
   await mkdir(join(dir, "storage"));
@@ -390,10 +411,20 @@ test("native execution returns crossings on successful writes, guest errors and 
       const insert = 'await tools.sql_exec({sql:"insert into data values (1)"})';
       for (const directWrites of ["0", "1"]) {
         const shard = "soft-" + directWrites;
-        const first = await execute(shard, { directWrites, enforceCaps: "0", maxStorageBytes: "1" }, create);
+        // Use the dispatched Free scope with small limits so a few rows cross them.
+        const params = { ...${JSON.stringify(freeParams)}, shard, directWrites, maxStorageBytes: "1", maxDailyRowsWritten: "1",
+          maxDailyRowsRead: "1", maxEventRowsRead: "1" };
+        const first = await execute(shard, params, create);
         check(first.result?.sqlWrote && first.result.capsObserved?.some(o => o.cap === "storage_bytes" && !o.enforced), first);
-        const next = await execute(shard, { directWrites, enforceCaps: "0", maxStorageBytes: "1" }, insert);
-        check(next.result?.sqlWrote && !next.result.capsObserved, next);
+        const next = await execute(shard, params, 'return await tools.sql_exec({sql:"insert into data values (1),(2)"})');
+        check(next.result?.sqlWrote, next);
+        const read = await execute(shard, params, 'return await tools.sql_query({sql:"select n from data order by n"})');
+        check(JSON.parse(read.result.output[read.result.returned.index]).length === 2, read);
+        const removed = await execute(shard, params, 'return await tools.sql_exec({sql:"delete from data"})');
+        check(removed.result?.sqlWrote && JSON.parse(removed.result.output[removed.result.returned.index]).changes === 2, removed);
+        const observed = [first, next, read, removed].flatMap(msg => msg.result.capsObserved ?? []);
+        check(observed.length === 4 && observed.every(o => !o.enforced) &&
+          ["storage_bytes", "daily_write", "daily_read", "event_read"].every(cap => observed.some(o => o.cap === cap)), observed);
         const hard = await execute("gated-" + directWrites, { directWrites, enforceCaps: "1", capacityLabel: "Standard", maxStorageBytes: "1" }, create);
         check(hard.error?.includes("database storage capacity (Standard)") && hard.capsObserved?.[0].enforced, hard);
       }

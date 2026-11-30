@@ -1,6 +1,6 @@
 import { lockOwnerNotice } from "../app/transfer-schema.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
-import { TIER_LIMITS, parseRolloutMode, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import { LOCAL_CREDIT_TENANT, TEAM_DAILY_USD } from "../app/local-end-user-credits.ts";
 import { OPS_MCP_USERS } from "./mcp.ts";
 import { activeOwnerTier, dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql, monthlyCoveredSql } from "../app/creator-sql.ts";
@@ -442,7 +442,7 @@ export function botCapacityNotice(input: {
     ? `${bot} ${warning ? "is nearing" : "hit"} its ${activity}`
     : `${bot} reached ${warning ? "80% of " : ""}its ${activity}`;
   const reached = `Your bot ${bot} reached ${warning ? 80 : 100}% of its ${capacity} (${TIER_LIMITS[input.tier].capacityLabel})`;
-  let words = `${reached}. ${upgrade}`;
+  let words = input.enforced ? `${reached}. ${upgrade}` : `${reached}.`;
   if (!warning && input.enforced) {
     const consequence = storage ? "new saves are paused until space is freed or capacity increases"
       : perEvent ? "a heavy action could not finish" : "new database actions are paused until midnight UTC";
@@ -921,6 +921,7 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
 
 export interface OwnerNoticesOptions {
   monthlyFreeTier?: TierRolloutMode;
+  tierCapacity?: { mode: TierRolloutMode; team: readonly string[] };
   team?: readonly string[];
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   db: Db;
@@ -1251,7 +1252,8 @@ export class OwnerNotices {
   }
 
   private async dueCapacityNotices(): Promise<Array<BotNoticeDue & { kind: CapacityKind }>> {
-    const { db, publicUrl, resolvePlanTier } = this.options;
+    const { db, publicUrl, resolvePlanTier, tierCapacity } = this.options;
+    if (!tierCapacity || tierCapacity.mode === "off") return [];
     const { rows } = await db.query<{
       bot: string; owner: string; bot_name: string; cap: CapacityCap; day: string; kind: CapacityKind; enforced: boolean; first_at: Date;
     }>(`
@@ -1270,12 +1272,13 @@ export class OwnerNotices {
       order by (i.kind = $1) desc, i.first_at`, [BOT_CAPACITY_LIMIT, BOT_CAPACITY_WARNING]);
     const due = [];
     for (const row of rows) {
+      if (!tierCapacityEnforced(tierCapacity.mode, row.owner, tierCapacity.team)) continue;
       const tier = resolvePlanTier ? await resolvePlanTier(row.owner) : await activeOwnerTier(db, row.owner);
       due.push({
         bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
         firstAt: row.first_at, channels: [], permission: null, kind: row.kind, incident: `${row.day}:${row.cap}`,
         notice: botCapacityNotice({ bot: row.bot, botName: row.bot_name, cap: row.cap, tier,
-          level: row.kind === BOT_CAPACITY_LIMIT ? "limit" : "warning", enforced: row.enforced }, publicUrl),
+          level: row.kind === BOT_CAPACITY_LIMIT ? "limit" : "warning", enforced: row.kind === BOT_CAPACITY_WARNING || row.enforced }, publicUrl),
       });
     }
     return due;

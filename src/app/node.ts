@@ -1,5 +1,5 @@
 import { TierGates } from "./tier-gates.ts";
-import type { TierRolloutMode } from "../shared/tiers.ts";
+import { parseRolloutMode, type TierRolloutMode } from "../shared/tiers.ts";
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
@@ -341,6 +341,7 @@ export interface NodeConfig {
   publicLinks?: "on" | "off";
   templateStarts?: TemplateStartsMode;
   tierGates?: TierRolloutMode;
+  tierCapacity?: TierRolloutMode;
   /** Referral rollout and the program-wide UTC monthly budget. */
   referrals?: { mode: ReferralMode; monthlyUsd: number };
   rewards?: RewardsSettings;
@@ -860,7 +861,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     db, erlc: roblox.erlc, secret: (bot, name) => secrets.valueForHost(bot, name, "api.erlc.gg").catch(() => undefined), deliver: (key, events) => inbox.accept(key, events),
   }) : undefined;
   const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
+  const tierCapacity = config.tierCapacity ?? parseRolloutMode(process.env.TIER_CAPACITY, "off");
+  const capacityTeam = config.ops?.mcpUsers ?? OPS_MCP_USERS;
   const dispatcher = new Dispatcher({
+    tierCapacity, team: capacityTeam,
     copies, imageAssets, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(analytics ? { analytics } : {}),
@@ -1251,6 +1255,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     winBack: config.ownerNotices?.winBack === true,
   }) : undefined;
   const ownerNotices = apps && config.web ? new OwnerNotices({
+    tierCapacity: { mode: tierCapacity, team: capacityTeam },
     db, ownership, rest, referrals: config.referrals?.mode === "on", publicUrl: config.web.publicUrl, send: config.ownerNotices?.send ?? false,
     ...(mailer && from ? { mail: { mailer, from } } : {}),
     ...(config.ownerNotices?.intervalMs ? { intervalMs: config.ownerNotices.intervalMs } : {}),
