@@ -394,7 +394,7 @@ const GUEST_SETUP_JS = `(function __setup__(
         __proto__: null,
         next() {
           const step = fnCall(innerNext, inner);
-          if (step == null || typeof step !== "object") return step;
+          if (step == null || (typeof step !== "object" && typeof step !== "function")) return step;
           const done = !!step.done;
           if (done) return { __proto__: null, done: true, value: undefined };
           seen++;
@@ -460,7 +460,7 @@ const GUEST_SETUP_JS = `(function __setup__(
         let guardedSource = source;
         if (typeof source === "string") {
           if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
-        } else if (source != null && typeof source === "object") {
+        } else if (source != null && (typeof source === "object" || typeof source === "function")) {
           guardedSource = guardTypedArraySource(source, bpe);
         }
         return arguments.length > 2 ? fnCall(origTaFrom, this, guardedSource, mapfn, thisArg)

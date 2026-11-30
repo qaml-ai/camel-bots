@@ -454,3 +454,97 @@ test("QuickJS memory guard blocks iterable-path OOM growth and checks padStart/p
     /Codemode memory limit exceeded/,
   );
 });
+
+test("QuickJS memory guard blocks callable IteratorResult and callable iterable bypasses", () => {
+  const { ctx } = createGuardedContext(256 * 1024);
+
+  // Callable IteratorResult (typeof step === "function") in new Float64Array(...) cannot bypass seen/hostCheckMem
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const iterable = {
+        [Symbol.iterator]() {
+          return {
+            next() {
+              const step = () => {};
+              step.done = false;
+              step.value = 1;
+              return step;
+            },
+          };
+        },
+      };
+      return new Float64Array(iterable);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Callable IteratorResult .done TOCTOU getter is coerced once, and finite callable IteratorResults still work
+  const callableStepSanity = vm.runInContext(`(() => {
+    const toctou = {
+      [Symbol.iterator]() {
+        return {
+          next() {
+            let reads = 0;
+            const step = () => {};
+            Object.defineProperty(step, "done", { get() { return reads++ === 0; } });
+            step.value = 42;
+            return step;
+          },
+        };
+      },
+    };
+    const finite = {
+      [Symbol.iterator]() {
+        let i = 0;
+        return {
+          next() {
+            const step = () => {};
+            if (i < 3) {
+              step.done = false;
+              step.value = ++i * 1.5;
+            } else {
+              step.done = true;
+            }
+            return step;
+          },
+        };
+      },
+    };
+    return {
+      toctouLen: new Float64Array(toctou).length,
+      finiteVals: Array.from(new Float64Array(finite)),
+    };
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(callableStepSanity)), {
+    toctouLen: 0,
+    finiteVals: [1.5, 3, 4.5],
+  });
+
+  // Callable iterable (typeof source === "function") in Uint8Array.from(...) must go through guardTypedArraySource
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const fn = () => {};
+      fn[Symbol.iterator] = function* () { while (true) yield 1; };
+      return Uint8Array.from(fn);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Callable array-like (function with huge length and no Symbol.iterator) in Uint8Array.from(...)
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const fn = () => {};
+      Object.defineProperty(fn, "length", { value: 1e9 });
+      return Uint8Array.from(fn);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+
+  // Legitimate finite callable iterable in Uint8Array.from(...) continues to work
+  const callableFrom = vm.runInContext(`(() => {
+    const fn = () => {};
+    fn[Symbol.iterator] = function* () { yield 10; yield 20; yield 30; };
+    return Array.from(Uint8Array.from(fn));
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(callableFrom)), [10, 20, 30]);
+});

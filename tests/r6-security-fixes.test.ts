@@ -278,6 +278,145 @@ describe("Round 6 verified fixes (non-DB unit tests)", () => {
     assert.deepEqual([listCalls, createCalls, rotateCalls, removeCalls], [1, 1, 1, 1]);
   });
 
+  it("Item 3 (R7): Dispatcher refuses ctx.webhooks.* when running version was released by a non-owner even with no active collaborators", async () => {
+    const OWNER = "owner-1";
+    let currentVersion = 7;
+    const releasedByByVersion: Record<number, string | null> = {
+      7: "former-collab-2",
+      8: OWNER,
+      9: null,
+    };
+    const seenChecks: Array<{ sql: string; params: unknown[] }> = [];
+    let webhookCalls = 0;
+
+    const db = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql.includes("from bot_collaborators where bot = $1")) {
+          seenChecks.push({ sql, params });
+          assert.match(sql, /from bot_versions v join app_bots b using \(bot\)/);
+          assert.match(sql, /v\.released_by is not null and v\.released_by <> b\.owner/);
+          const ver = params[1] as number;
+          const releasedBy = releasedByByVersion[ver] ?? null;
+          const blocked = releasedBy !== null && releasedBy !== OWNER;
+          return { rows: blocked ? [{ "?column?": 1 }] : [], rowCount: blocked ? 1 : 0 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+    };
+
+    const script = `
+      var __bot = {
+        default: {
+          manifest: {},
+          async schedule(_event, ctx) {
+            const out = {};
+            for (const [k, fn] of [
+              ["list", () => ctx.webhooks.list()],
+              ["create", () => ctx.webhooks.create("gh")],
+              ["rotate", () => ctx.webhooks.rotate("gh")],
+              ["remove", () => ctx.webhooks.remove("gh")],
+            ]) {
+              try { out[k] = { ok: true, value: await fn() }; }
+              catch (e) { out[k] = { ok: false, error: String(e?.message ?? e) }; }
+            }
+            ctx.log(JSON.stringify(out));
+          },
+        },
+      };
+    `;
+
+    const dispatcher = new Dispatcher({
+      db: db as any,
+      node: "test-node",
+      versions: {
+        releasedMetadata: async () => ({ version: currentVersion, hasOtherServers: false, publicBlocked: false }),
+        shared: async () => ({ version: currentVersion, script, manifest: {}, handlers: ["schedule"] }),
+        get: async () => ({ version: currentVersion, script, manifest: {}, handlers: ["schedule"] }),
+      } as any,
+      store: {
+        open: async () => ({
+          bot: "shared-bot",
+          sql: async () => [],
+          beginEvent: async () => {},
+          commitEvent: async () => ({ wrote: false }),
+          rollbackEvent: async () => {},
+          endEvent: async () => {},
+          abortEvent: () => {},
+          backlog: 0,
+          waitingIn: () => 0,
+        }),
+        sharedSql: () => async () => [],
+      } as any,
+      schedules: {
+        take: async () => true,
+        done: async () => {},
+        retry: async () => false,
+        release: async () => false,
+        every: async () => {},
+        at: async () => {},
+        cancel: async () => false,
+      } as any,
+      webhooks: {
+        list: async () => { webhookCalls++; return []; },
+        create: async (_b: string, name: string) => { webhookCalls++; return { name, url: "https://bots.example/h" }; },
+        rotate: async (_b: string, name: string) => { webhookCalls++; return { name, url: "https://bots.example/h2" }; },
+        remove: async () => { webhookCalls++; },
+      } as any,
+      feeds: { host: () => ({}) } as any,
+      outbound: { fetch: async () => ({}) } as any,
+      ai: { run: async () => ({}), transcribe: async () => ({}), image: async () => ({}), decide: async () => ({}) } as any,
+      agents: {} as any,
+      discord: {
+        directory: { bot: async () => ({ name: "TestBot", app: null, prefix: "!" }) },
+        rest: new DiscordRest({ token: "test" }),
+        applicationId: "100000000000000001",
+        limiter: new SendLimiter(),
+      } as any,
+    } as any);
+
+    const runOnce = async () => {
+      const dispatched = await dispatcher.dispatch({
+        kind: "schedule",
+        bot: "shared-bot",
+        guild: null,
+        channel: null,
+        user: null,
+        at: Date.now(),
+        name: "tick",
+        scheduledAt: Date.now(),
+        firedAt: Date.now(),
+      } as any);
+      assert.equal(dispatched.ran, true);
+      assert.equal(dispatched.outcome?.ok, true, dispatched.outcome?.error);
+      return JSON.parse(dispatched.outcome!.logs.at(-1)!.message) as Record<string, { ok: boolean; error?: string }>;
+    };
+
+    // Version 7 released by a former collaborator (collaborators table empty): blocked!
+    const formerCollabResult = await runOnce();
+    for (const op of ["list", "create", "rotate", "remove"]) {
+      assert.equal(formerCollabResult[op]?.ok, false, `ctx.webhooks.${op} must fail when running version was released by non-owner`);
+      assert.match(formerCollabResult[op]?.error ?? "", /shared bots/i);
+    }
+    assert.equal(webhookCalls, 0);
+    assert.deepEqual(seenChecks[0]?.params, ["shared-bot", 7]);
+
+    // Version 8 released by the current owner: allowed!
+    currentVersion = 8;
+    const ownerResult = await runOnce();
+    for (const op of ["list", "create", "rotate", "remove"]) {
+      assert.equal(ownerResult[op]?.ok, true, `ctx.webhooks.${op} must succeed on owner-released version: ${ownerResult[op]?.error}`);
+    }
+    assert.equal(webhookCalls, 4);
+
+    // Version 9 with legacy null released_by and no collaborators: allowed!
+    currentVersion = 9;
+    const legacyResult = await runOnce();
+    for (const op of ["list", "create", "rotate", "remove"]) {
+      assert.equal(legacyResult[op]?.ok, true, `ctx.webhooks.${op} must succeed when released_by is null: ${legacyResult[op]?.error}`);
+    }
+    assert.equal(webhookCalls, 8);
+  });
+
   it("Item 4: BotSecrets.valueForHost and robloxHost enforce bot_secrets.hosts allowlist for ER:LC and Roblox Open Cloud", async () => {
     let vaultOpens = 0;
     const rowsByName: Record<string, { sealed: string; hosts: string[] | null }> = {
