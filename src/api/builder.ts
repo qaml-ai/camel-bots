@@ -8,7 +8,7 @@ import { InputRequired, schema, tool, type AgentInput, type EndUser, type Tool, 
 import { createAgentHandler, serveTools, type AgentHandler, type RuntimeIdentity, type SendEvent } from "@camelai/run/server";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
-import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
+import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, DiscordApiError, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference, searchSdkReference } from "./sdk-reference.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
@@ -48,7 +48,7 @@ import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { TemplateStarts } from "./template-starts.ts";
 import { isEnglishLocale } from "../shared/template-starts.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
-import { TEMPLATE, filePath, type Bots, type DeletedBot } from "./bots.ts";
+import { TEMPLATE, channelsError, filePath, type Bots, type DeletedBot } from "./bots.ts";
 import type { Auth } from "./auth.ts";
 import { discordLocale, localeLanguage } from "./signup-context.ts";
 import * as S from "./schemas.ts";
@@ -3718,14 +3718,33 @@ export class Builder {
   /** A bot of the owner's under its own app, for list_channels and add_channel; a bot on the camel app is an error. */
   private async ownAppBot(owner: string, ref: string, guild?: string) {
     const found = await this.botFor(owner, ref);
+    await this.ownerOnly(owner, found, "manage its Discord app's channels");
     await this.requireOwnServer(found.id, guild);
     const listed = await this.config.bots.get(owner, found.id);
     if (!listed.app) {
       throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server (then its channel on the bot's page), or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
     }
     if (listed.app.status !== "ready") throw new Error(`${listed.app.name} needs a new bot token first (request_bot_token with app ${listed.app.id})`);
-    // A shared bot's own app is its owner's: Discord is asked about it as theirs.
-    return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings, banned: listed.banned, sharing: listed.sharing, appOwner: listed.sharing?.owner ?? owner };
+    return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings, banned: listed.banned, sharing: listed.sharing };
+  }
+
+  /** Verify the caller manages `guild` (Manage Server or Administrator) before enumerating or binding channels there. */
+  private async requireManagedInstallServer(owner: string, found: { id: string; app: { id: string; name: string } }, guild: string): Promise<void> {
+    let manages: boolean;
+    try {
+      manages = await this.config.bots.managesInstallServer(owner, found.app.id, guild, found.id);
+    } catch (error) {
+      if (error instanceof DiscordApiError && error.status === 404 && error.code === 10007) {
+        manages = false;
+      } else {
+        const failure = error instanceof ApiError ? error : channelsError(error, true);
+        if (failure.code === "app_not_installed") {
+          throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
+        }
+        throw failure;
+      }
+    }
+    if (!manages) throw new Error("You need Manage Server or Administrator in that server");
   }
 
   /** A token request's page, which its url input opens: `<publicUrl>/connect/<id>`. */
@@ -4671,8 +4690,9 @@ export class Builder {
           const found = await this.ownAppBot(owner, args.bot, guild);
           const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
-          if (guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: (await this.appsOn().botGuilds(found.appOwner, found.app.id)).filter(server => !found.bindings.some(binding => binding.other && binding.guildId === server.id)), ...otherServersOf(this.config.publicUrl, found) };
+          if (guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: (await this.appsOn().botGuilds(owner, found.app.id)).filter(server => !found.bindings.some(binding => binding.other && binding.guildId === server.id)), ...otherServersOf(this.config.publicUrl, found) };
           if (!/^\d{15,21}$/.test(guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
+          await this.requireManagedInstallServer(owner, found, guild);
           const here = found.bindings.filter(binding => binding.guildId === guild);
           const all = here.some(binding => binding.allChannels);
           const bound = new Set(here.map(binding => binding.channelId));
@@ -4696,12 +4716,15 @@ export class Builder {
           channel: schema.Optional(schema.String({ description: "One channel's id (or channels)" })),
         }),
         execute: async (args, context) => {
-          const { owner } = await this.caller(context.identity);
+          const caller = await this.caller(context.identity);
+          const { owner } = caller;
+          await this.notFromManager(context.identity, caller, "add channels");
           const found = await this.ownAppBot(owner, args.bot, args.guild);
           if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_channel`);
           const channels = [...new Set([...args.channels ?? [], ...args.channel === undefined ? [] : [args.channel]])];
           if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
           if (!/^\d{15,21}$/.test(args.guild) || channels.some(channel => !/^\d{15,21}$/.test(channel))) throw new Error("guild and channels: Discord ids (list_channels)");
+          await this.requireManagedInstallServer(owner, found, args.guild);
           let after: Awaited<ReturnType<Bots["bind"]>>;
           try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true, by: owner }); }
           catch (error) {
@@ -4720,10 +4743,12 @@ export class Builder {
         needsApproval: true,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
+          await this.notFromManager(context.identity, caller, "add channels");
           const found = await this.ownAppBot(caller.owner, args.bot, args.guild);
           return this.once(context, caller, "add_all_channels", async () => {
             if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_all_channels`);
             if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels)");
+            await this.requireManagedInstallServer(caller.owner, found, args.guild);
             let after: Awaited<ReturnType<Bots["bind"]>>;
             try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS, { by: caller.owner }); }
             catch (error) {
@@ -5044,6 +5069,8 @@ export class Builder {
       execute: async (args, context) => {
         const caller = await this.approvedCaller(context.identity);
         const found = await this.botById(caller.owner, args.bot);
+        // Never release half-written CamelFS HEAD while its manager agent is working on a brief.
+        await this.notHeld({}, found);
         const label = optionalText(args.label);
         const healRequest = await this.healRequestId(context.identity, caller, found.id);
         return this.once(context, caller, "publish_bot",
@@ -5063,7 +5090,8 @@ export class Builder {
           // Released: what follows only describes it, and never fails the call (no unsavedDraft when it can't be told).
           async kept => {
             await recordHealPublish(this.config.db, caller.agent, healRequest, kept.bot.id, kept.version);
-            const webhooks = await bots.webhooks.list(kept.bot.id);
+            const access = await botAccess(this.config.db, caller.owner, kept.bot.id);
+            const webhooks = access?.role === "owner" ? await bots.webhooks.list(kept.bot.id) : [];
             return {
               bot: kept.bot, ...(webhooks.length ? { webhooks } : {}), version: await this.versionOf(kept.bot.id, kept.version), unsavedDraft: await this.drafts.unsaved(kept.bot.id).catch(() => null),
               ...(kept.warnings ? { warnings: kept.warnings } : {}), ...(await this.placement(caller.owner, kept.bot.id, context.identity?.requestId)),

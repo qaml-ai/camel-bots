@@ -112,6 +112,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: user === "ana", permissions: user === "ana" ? "8" : "0" }] };
+    if (req.method === "GET" && req.path === `/guilds/${GUILD}`) return { body: { id: GUILD, owner_id: USERS.ana.id, roles: [] } };
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: LOUNGE, name: "Lounge", type: 2, position: 2 }] };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
     return undefined;
@@ -138,20 +139,27 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   const tools = `${publicUrl}/builder/mcp/v2`;
   const mcp = camelRun.recorded(request => fetch(`${base}${new URL(request.url).pathname}`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
   const identity = { subject: USERS.ana.id, context: { builder: "user" }, agent: (await api(ana, "POST", "/api/builder/session")).body.agentId as string };
-  const call = async (name: string, args: Record<string, unknown>, options: { as?: typeof identity; key?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
+  const call = async (name: string, args: Record<string, unknown>, options: { as?: typeof identity; key?: string; request?: string; approvedBy?: Record<string, unknown>; answer?: { action: "accept" | "decline" } } = {}) => {
     const message = {
       jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}), ...(options.answer ? { inputResponses: { input_1: options.answer } } : {}) },
     };
-    const request = options.approvedBy
-      ? new Request(tools, {
-        method: "POST", body: JSON.stringify(message),
-        headers: {
-          "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } })}`,
-        },
-      })
-      : await camelRun.runtime.request(tools, message, options.as ?? identity);
+    const as = options.as ?? identity;
+    const reqId = options.request ?? "run_test";
+    const fakeAgent = camelRun.agent(as.agent);
+    if (fakeAgent && !fakeAgent.requests.has(reqId)) {
+      fakeAgent.requests.set(reqId, { id: reqId, state: "running", text: "" });
+    }
+    const request = new Request(tools, {
+      method: "POST", body: JSON.stringify(message),
+      headers: {
+        "content-type": "application/json", accept: "application/json, text/event-stream",
+        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: {
+          req: reqId,
+          ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } : {}),
+        } })}`,
+      },
+    });
     const result = (await (await mcp(request)).json()).result;
     if (result.resultType === "input_required") return { asked: (result.inputRequests.input_1?.params ?? Object.values(result.inputRequests)[0]) as { mode?: string; url?: string; message: string }, value: null as any };
     const text = (result.content[0] as { text: string }).text;
@@ -294,7 +302,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   for (const channel of [GENERAL, PLAYGROUND]) assert.equal((await call("add_channel", { bot: tally, guild: GUILD, channel })).error, false);
   own.guilds = [];
   const handler = discord.handler;
-  discord.handler = req => req.path === "/guilds/100000000000000077/channels" ? { status: 403, body: { code: 50001, message: "Missing Access" } } : handler(req);
+  discord.handler = req => (req.path === "/guilds/100000000000000077/channels" || req.path === "/guilds/100000000000000077") ? { status: 403, body: { code: 50001, message: "Missing Access" } } : handler(req);
   assert.match(String((await call("add_channel", { bot: tally, guild: "100000000000000077", channel: GENERAL })).value), new RegExp(`isn't in that server: share https://discord\\.com/oauth2/authorize\\?client_id=${own.id}`));
   assert.match(String((await call("list_channels", { bot: "dice" })).value), /Camel's app: request_install .* \/camel add bot:dice/);
 
@@ -500,6 +508,53 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     assert.equal(collaborator.onlyOwner, "Ana");
     assert.equal(collaborator.inDiscord.setupUrl, undefined);
     assert.equal((await call("open_bot", { bot: tally }, { as: boIdentity })).value.inDiscord.onlyOwner, collaborator.inDiscord.onlyOwner);
+
+    // Collaborator cannot enumerate or bind the owner's own-app servers/channels.
+    const beforeCollabDiscord = discord.requests.length;
+    for (const [name, args, approvedBy] of [
+      ["list_channels", { bot: tally }, undefined],
+      ["list_channels", { bot: tally, guild: GUILD }, undefined],
+      ["add_channel", { bot: tally, guild: GUILD, channel: GENERAL }, undefined],
+      ["add_all_channels", { bot: tally, guild: GUILD }, { via: "api", from: USERS.bo.id }],
+    ] as const) {
+      const refused = await call(name, args, { as: boIdentity, key: `collab-${name}-${"guild" in args ? args.guild : "all"}`, ...(approvedBy ? { approvedBy } : {}) });
+      assert.equal(refused.error, true, `${name}: ${JSON.stringify(refused)}`);
+      assert.match(String(refused.value), /Only tally's owner/, name);
+    }
+    assert.equal(discord.requests.length, beforeCollabDiscord, "collaborator own-app channel refusals never contact Discord");
+
+    // Owner cannot enumerate or bind channels in a server they don't manage (even if their app is installed there).
+    const UNMANAGED = "100000000000000088";
+    const prevHandler = discord.handler;
+    discord.handler = req => {
+      if (req.method === "GET" && req.path === `/guilds/${UNMANAGED}`) return { body: { id: UNMANAGED, owner_id: USERS.bo.id, roles: [] } };
+      if (req.method === "GET" && req.path === `/guilds/${UNMANAGED}/members/${USERS.ana.id}`) return { body: { roles: [] } };
+      return prevHandler(req);
+    };
+    try {
+      for (const [name, args, approvedBy] of [
+        ["list_channels", { bot: tally, guild: UNMANAGED }, undefined],
+        ["add_channel", { bot: tally, guild: UNMANAGED, channel: GENERAL }, undefined],
+        ["add_all_channels", { bot: tally, guild: UNMANAGED }, { via: "api", from: USERS.ana.id }],
+      ] as const) {
+        const refused = await call(name, args, { key: `unmanaged-${name}`, ...(approvedBy ? { approvedBy } : {}) });
+        assert.equal(refused.error, true, `${name}: ${JSON.stringify(refused)}`);
+        assert.match(String(refused.value), /Manage Server or Administrator/, name);
+      }
+      assert.equal(discord.requests.some(req => req.path === `/guilds/${UNMANAGED}/channels`), false, "unmanaged server channels are never fetched");
+    } finally {
+      discord.handler = prevHandler;
+    }
+
+    // add_channel and add_all_channels are refused in a turn answering a manager agent's notice.
+    await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt)
+      values ('chan-notice-brief', $1, 'manager', $2, $3, 'req-chan', 'chan-manager-notice', 'task', 'prompt')`, [tally, USERS.ana.id, identity.agent]);
+    try {
+      assert.match(String((await call("add_channel", { bot: tally, guild: GUILD, channel: GENERAL }, { request: "chan-manager-notice" })).value), /answers a manager agent's answer/);
+      assert.match(String((await call("add_all_channels", { bot: tally, guild: GUILD }, { key: "all-notice", request: "chan-manager-notice", approvedBy: { via: "api", from: USERS.ana.id } })).value), /answers a manager agent's answer/);
+    } finally {
+      await db.query("delete from manager_briefs where id = 'chan-notice-brief'");
+    }
 
     await db.query("update discord_apps set entry_point_command = null, oauth_redirect = 'none', activity_seen_at = null where application_id = $1", [own.id]);
     const url = `${publicUrl}/bots/${tally}?tab=dashboard&setup=discord`;

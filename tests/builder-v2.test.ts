@@ -9,6 +9,7 @@ import { BuilderV2, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_R
 import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
+import { DiscordApiError } from "../src/discord/rest.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -1580,4 +1581,208 @@ test("BuilderV2.upload() lazily provisions a workspace repo when GET /agents/:id
     (err: unknown) => (err as { status?: number; code?: string }).status === 503
       && (err as { code?: string }).code === "workspace_missing",
   );
+});
+
+test("v2 publish_bot hides owner webhooks from collaborators and waits while manager is busy; own-app channel tools enforce owner, server-management, and notFromManager", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const runtime = await testRuntime({ url: BUILDER_V2_RUNTIME });
+  const bot = "b0000000000000101";
+  const appId = "1558517178225918099";
+  const managedGuild = "1548747155605299251";
+  const unmanagedGuild = "1548747155605299252";
+  const unknownMemberGuild = "1548747155605299253";
+  const uninstalledGuild = "1548747155605299254";
+  const channelId = "2548747155605299251";
+  const collabAgent = "agt_v2_collab";
+  const secretWebhooks = [{ name: "stripe", url: "https://bots.example/hooks/b0000000000000101/stripe/super-secret-token" }];
+
+  let releaseCount = 0;
+  let webhookListCalls = 0;
+  let botGuildsCalls = 0;
+  let channelListCalls = 0;
+  let bindCalls = 0;
+  const manageCalls: string[] = [];
+
+  const fetchRuntime: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/.well-known/jwks.json")) return runtime.fetch(input, init);
+    const runMatch = /^\/v2\/agents\/([^/]+)\/runs\/([^/]+)$/.exec(url.pathname);
+    if (runMatch) {
+      const [, agentId, runId] = runMatch;
+      return Response.json({ id: runId, idempotencyKey: runId, agentId, status: "running" });
+    }
+    throw new Error(`Unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
+  };
+
+  const builder = new Builder({
+    db,
+    bots: {
+      release: async () => ({ version: ++releaseCount }),
+      listVersions: async () => Array.from({ length: releaseCount }, (_, i) => ({ version: i + 1, released: i + 1 === releaseCount })),
+      webhooks: {
+        list: async () => {
+          webhookListCalls++;
+          return secretWebhooks;
+        },
+      },
+      get: async (who: string) => ({
+        id: bot, name: "tally", status: "live", avatarEmoji: "🎲", description: "Tallies", voice: "rachel",
+        releasedVersion: 1, bindings: [],
+        app: { id: appId, name: "TallyApp", status: "ready" },
+        ...(who === other.owner ? { sharing: { role: "collaborator", owner: config.owner, ownerName: "Owner" } } : {}),
+      }),
+      permissions: async () => 0n,
+      channels: async () => {
+        channelListCalls++;
+        return [{ id: channelId, name: "general", category: null }];
+      },
+      bind: async (_botId: string, guild: string, channels: string[] | "all") => {
+        bindCalls++;
+        return {
+          bindings: channels === "all"
+            ? [{ guildId: guild, guildName: "Managed", channelId: null, channelName: null, allChannels: true }]
+            : channels.map(id => ({ guildId: guild, guildName: "Managed", channelId: id, channelName: "general" })),
+        };
+      },
+      managesInstallServer: async (_person: string, _app: string | null, guild: string) => {
+        manageCalls.push(guild);
+        if (guild === managedGuild) return true;
+        if (guild === unmanagedGuild) return false;
+        if (guild === unknownMemberGuild) throw new DiscordApiError("GET", `/guilds/${guild}/members/${config.owner}`, 404, { code: 10007, message: "Unknown Member" });
+        if (guild === uninstalledGuild) throw new DiscordApiError("GET", `/guilds/${guild}`, 403, { code: 50001, message: "Missing Access" });
+        return false;
+      },
+    } as never,
+    apps: {
+      botGuilds: async () => {
+        botGuildsCalls++;
+        return [{ id: managedGuild, name: "Managed" }];
+      },
+    } as never,
+    auth: {} as never,
+    credits: {} as never,
+    publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchRuntime },
+    v2Tenant: config,
+  });
+
+  await db.query("insert into users (id, name) values ($1, 'Owner'), ($2, 'Collaborator')", [config.owner, other.owner]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'tally')", [bot]);
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, config.owner]);
+  await db.query("insert into bot_shares (bot) values ($1)", [bot]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, other.owner]);
+  await db.query(
+    "insert into builder_agents (owner, agent, setup, runtime, v2_agent, open_bot) values ($1, $2, '', 'v2', $2, $4), ($3, $5, '', 'v2', $5, $4)",
+    [config.owner, config.agentId, other.owner, bot, collabAgent],
+  );
+
+  const callTool = async (
+    who: { owner: string; agent: string },
+    name: string,
+    args: Record<string, unknown>,
+    opts: { key?: string; req?: string; approved?: boolean } = {},
+  ) => {
+    const claims: Record<string, unknown> = { req: opts.req ?? "run_user" };
+    if (opts.approved) claims.approval = { input: "in_ok", by: { id: who.owner }, at: Date.now() };
+    const token = await runtime.token({
+      agent: who.agent, subject: who.owner, actor: who.owner,
+      tenant: config.tenantId, context: { builder: "user" },
+    }, toolsUrl, { claims });
+    const response = await builder.toolServerV2(new Request(toolsUrl, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name, arguments: args, ...(opts.key ? { _meta: { "agent-runtime/idempotencyKey": opts.key } } : {}) },
+      }),
+    }));
+    const payload = await response.json() as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    const text = payload.result.content[0]!.text;
+    return { isError: payload.result.isError === true, value: payload.result.isError ? text : JSON.parse(text) };
+  };
+
+  const ownerActor = { owner: config.owner, agent: config.agentId };
+  const collabActor = { owner: other.owner, agent: collabAgent };
+
+  // 1. publish_bot: collaborator does NOT receive owner's secret inbound webhook URLs/tokens; owner DOES.
+  const collabPub = await callTool(collabActor, "publish_bot", { bot, summary: "Collab release", label: null }, { key: "pub-collab", approved: true });
+  assert.equal(collabPub.isError, false, String(collabPub.value));
+  assert.equal(collabPub.value.webhooks, undefined);
+  assert.equal(webhookListCalls, 0);
+  assert.ok(!JSON.stringify(collabPub.value).includes("super-secret-token"));
+
+  const ownerPub = await callTool(ownerActor, "publish_bot", { bot, summary: "Owner release", label: null }, { key: "pub-owner", approved: true });
+  assert.equal(ownerPub.isError, false, String(ownerPub.value));
+  assert.deepEqual(ownerPub.value.webhooks, secretWebhooks);
+  assert.equal(webhookListCalls, 1);
+
+  // 2. publish_bot omits nothing on notHeld: refused while manager agent is actively working on a brief.
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ($1, 'agt_mgr', 'agt_mgr')", [bot]);
+  await db.query(
+    `insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state)
+     values ('brief_busy', $1, 'agt_mgr', $2, $3, 'run_user', 'notice_busy', 'Edit bot', 'Edit bot', 'sent')`,
+    [bot, config.owner, config.agentId],
+  );
+  const releasesBeforeBusy = releaseCount;
+  const busyPub = await callTool(ownerActor, "publish_bot", { bot, summary: "During brief", label: null }, { key: "pub-busy", approved: true });
+  assert.equal(busyPub.isError, true);
+  assert.match(String(busyPub.value), /manager agent is working on a brief/);
+  assert.equal(releaseCount, releasesBeforeBusy);
+
+  // Once the brief is delivered, publish_bot proceeds cleanly.
+  await db.query("update manager_briefs set state = 'delivered' where id = 'brief_busy'");
+  const afterBusyPub = await callTool(ownerActor, "publish_bot", { bot, summary: "After brief", label: null }, { key: "pub-after-busy", approved: true });
+  assert.equal(afterBusyPub.isError, false, String(afterBusyPub.value));
+  assert.equal(releaseCount, releasesBeforeBusy + 1);
+
+  // 3. Collaborator cannot call list_channels (with or without guild), add_channel, or add_all_channels.
+  for (const [name, args, approved] of [
+    ["list_channels", { bot, guild: null }, false],
+    ["list_channels", { bot, guild: managedGuild }, false],
+    ["add_channel", { bot, guild: managedGuild, channel: channelId }, false],
+    ["add_all_channels", { bot, guild: managedGuild }, true],
+  ] as const) {
+    const res = await callTool(collabActor, name, args, { key: `collab-${name}-${String(args.guild)}`, approved });
+    assert.equal(res.isError, true, name);
+    assert.match(String(res.value), /Only tally's owner/, name);
+  }
+  assert.deepEqual([botGuildsCalls, manageCalls.length, channelListCalls, bindCalls], [0, 0, 0, 0]);
+
+  // 4. Owner cannot list or bind channels in a server they don't manage (false or 404/10007 Unknown Member).
+  for (const badGuild of [unmanagedGuild, unknownMemberGuild]) {
+    for (const [name, args, approved] of [
+      ["list_channels", { bot, guild: badGuild }, false],
+      ["add_channel", { bot, guild: badGuild, channel: channelId }, false],
+      ["add_all_channels", { bot, guild: badGuild }, true],
+    ] as const) {
+      const res = await callTool(ownerActor, name, args, { key: `unmanaged-${badGuild}-${name}`, approved });
+      assert.equal(res.isError, true, `${name} ${badGuild}`);
+      assert.match(String(res.value), /Manage Server or Administrator/, `${name} ${badGuild}`);
+    }
+  }
+  assert.deepEqual([channelListCalls, bindCalls], [0, 0]);
+
+  // 5. Missing Access (403/50001) on managesInstallServer surfaces the app invite link cleanly.
+  const notInstalled = await callTool(ownerActor, "add_channel", { bot, guild: uninstalledGuild, channel: channelId });
+  assert.equal(notInstalled.isError, true);
+  assert.match(String(notInstalled.value), new RegExp(`isn't in that server: share https://discord\\.com/oauth2/authorize\\?client_id=${appId}`));
+
+  // 6. add_channel and add_all_channels are blocked in a turn answering a manager agent's notice.
+  const noticeAdd = await callTool(ownerActor, "add_channel", { bot, guild: managedGuild, channel: channelId }, { req: "notice_busy" });
+  assert.equal(noticeAdd.isError, true);
+  assert.match(String(noticeAdd.value), /answers a manager agent's answer/);
+  const noticeAll = await callTool(ownerActor, "add_all_channels", { bot, guild: managedGuild }, { key: "all-notice", req: "notice_busy", approved: true });
+  assert.equal(noticeAll.isError, true);
+  assert.match(String(noticeAll.value), /answers a manager agent's answer/);
+
+  // 7. Owner on a managed server in a normal user turn succeeds for list_channels, add_channel, and add_all_channels.
+  const okList = await callTool(ownerActor, "list_channels", { bot, guild: managedGuild });
+  assert.equal(okList.isError, false, String(okList.value));
+  assert.equal(okList.value.channels.length, 1);
+  const okAdd = await callTool(ownerActor, "add_channel", { bot, guild: managedGuild, channel: channelId });
+  assert.equal(okAdd.isError, false, String(okAdd.value));
+  const okAll = await callTool(ownerActor, "add_all_channels", { bot, guild: managedGuild }, { key: "all-ok", approved: true });
+  assert.equal(okAll.isError, false, String(okAll.value));
+  assert.deepEqual([channelListCalls, bindCalls], [1, 2]);
 });

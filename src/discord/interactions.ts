@@ -164,6 +164,45 @@ export function createAppInteractionHandler(options: AppInteractionsOptions): (r
   };
 }
 
+/** Read a request body as UTF-8 without buffering more than `maxBody` bytes (including chunked requests). */
+async function readInteractionBody(request: Request, maxBody: number): Promise<string | null> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null) {
+    const length = Number(declared);
+    if (Number.isFinite(length) && length > maxBody) return null;
+  }
+  if (request.body === undefined && typeof request.text === "function") {
+    const body = await request.text();
+    return Buffer.byteLength(body) > maxBody ? null : body;
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBody) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /** Verify, answer PING, route within the time budget, and ack: shared by the shared app's endpoint and the apps'. */
 function responder(options: Omit<InteractionsOptions, "publicKey" | "applicationId">) {
   const budget = options.routeBudgetMs ?? 1500;
@@ -231,10 +270,8 @@ function responder(options: Omit<InteractionsOptions, "publicKey" | "application
 
   async function answer(request: Request, target: Target, seen: { interaction?: RawInteraction; form?: string }): Promise<Response> {
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
-    const length = Number(request.headers.get("content-length") ?? 0);
-    if (length > maxBody) return new Response("too large", { status: 413 });
-    const body = await request.text();
-    if (Buffer.byteLength(body) > maxBody) return new Response("too large", { status: 413 });
+    const body = await readInteractionBody(request, maxBody);
+    if (body === null) return new Response("too large", { status: 413 });
     if (!verifyInteraction(target.key, request.headers.get("x-signature-ed25519"), request.headers.get("x-signature-timestamp"), body)) {
       return new Response("invalid request signature", { status: 401 });
     }
