@@ -1977,6 +1977,8 @@ describe("Cloudflare Workers pure control plane", () => {
 
     const voiceCalls: Array<{ path: string; body: any }> = [];
     const gatewayCommands: Array<{ name: string; body: any }> = [];
+    const occupantQueries: Array<{ name: string; body: any }> = [];
+    const occupants = [{ userId: "777777777777777777", channelId: "222222222222222222", name: "Alice", bot: false }];
     const endedCamelRun: Array<{ session: string; reason: string }> = [];
     let storedCall: any = null;
 
@@ -2046,8 +2048,18 @@ describe("Cloudflare Workers pure control plane", () => {
         },
         get(id) {
           return {
-            async fetch(_input, init) {
-              gatewayCommands.push({ name: id.toString(), body: JSON.parse(String(init?.body ?? "{}")) });
+            async fetch(input, init) {
+              const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+              const path = new URL(url).pathname;
+              const body = JSON.parse(String(init?.body ?? "{}"));
+              if (path === "/voice/occupants") {
+                assert.equal(storedCall?.state, "joining", "occupancy is reconciled after claiming the call");
+                assert.equal(voiceCalls.at(-1)?.path, "/voice/v2/sessions", "the container session exists before reconciliation");
+                occupantQueries.push({ name: id.toString(), body });
+                return Response.json({ ok: true, complete: true, occupants });
+              }
+              assert.equal(path, "/command");
+              gatewayCommands.push({ name: id.toString(), body });
               return new Response(JSON.stringify({ ok: true }), { status: 200 });
             },
           };
@@ -2136,8 +2148,15 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(storedCall?.session, "cr_vc_99");
     assert.deepEqual(
       voiceCalls.map((c) => (c.path === "/voice/v2/sessions" ? "start" : c.body?.command?.op)),
-      ["start", "offer", "identify", "answer", "wait_connect"],
+      ["start", "sync_occupants", "offer", "identify", "answer", "wait_connect"],
     );
+    assert.deepEqual(occupantQueries, [{
+      name: "shared-shard-0",
+      body: { guild: "111111111111111111", channel: "222222222222222222" },
+    }]);
+    assert.deepEqual(voiceCalls.find((c) => c.body?.command?.op === "sync_occupants")?.body.command, {
+      op: "sync_occupants", occupants, occupantsComplete: true,
+    });
     assert.equal(gatewayCommands.length, 1);
     assert.equal(gatewayCommands[0]!.body.op, 4);
     assert.equal(gatewayCommands[0]!.body.d.channel_id, "222222222222222222");
