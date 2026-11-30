@@ -32,7 +32,7 @@ function envReads(source: string): string[] {
 
 test("classify every env name the node, the Worker and their helpers read", () => {
   for (const dir of [src, join(workerDir, "src")]) {
-    for (const path of readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".ts"))) {
+    for (const path of readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".ts") && path !== "generated-embedded-assets.ts")) {
       const names = envReads(readFileSync(join(dir, path), "utf8"));
       for (const name of names) {
         assert.ok(Object.hasOwn(ENV_NAMES, name), `${join(dir, path)} reads ${name}: classify it in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`);
@@ -145,7 +145,7 @@ test("the recorded product settings build the production models, budgets and fla
   assert.equal(options.camelRun.dailyUsd, FREE_TIER.botDailyUsd);
   assert.equal(options.camelRun.builderLimits.dailyUsd, FREE_TIER.builderDailyUsd);
   assert.equal(options.camelRun.builderPrompt, "lean");
-  assert.equal(options.gptCostMultiplier, 1);
+  assert.equal(options.gptCostMultiplier, Number(profile.env.GPT_CREDIT_MULTIPLIER));
   assert.ok(options.voice);
   assert.equal(!!options.paid, !!profile.env.CREDIT_SKUS);
 });

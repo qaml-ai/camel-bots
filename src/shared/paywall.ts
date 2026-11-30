@@ -39,10 +39,10 @@ export const CREDIT_MARKUP_BPS = 7_500;
  */
 export const creditsOfCostUsd = (usd: number) => (usd * 100 * (10_000 + CREDIT_MARKUP_BPS)) / 10_000;
 
-/** About what a camel-builder message costs in paid credits: GPT-6 Luna at the paid markup. */
-export const CREDITS_PER_MESSAGE = 15;
+/** About what a camel-builder message costs in paid credits: GPT-6 Luna at the paid markup (with 0.7× GPT multiplier). */
+export const CREDITS_PER_MESSAGE = 10;
 
-/** The camel-builder messages some credits buy, rounded down to a 5: 500 credits are "about 30". */
+/** The camel-builder messages some credits buy, rounded down to a 5: 500 credits are "about 50". */
 export const aboutMessages = (credits: number) => Math.floor(credits / CREDITS_PER_MESSAGE / 5) * 5;
 
 /**

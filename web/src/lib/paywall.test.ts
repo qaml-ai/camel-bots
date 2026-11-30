@@ -104,9 +104,12 @@ describe("paywallOffers and tier pricing", () => {
       const allCopy = [...plans, ...packs].flatMap(offer => [offer.name, offer.button, ...offer.points]).join(" ");
       expect(allCopy).not.toMatch(/durable object|sqlite|shard|entitlement|\bbyob\b/i);
     }
-    const { plans } = paywallOffers("menu", "free");
+    const { plans, packs } = paywallOffers("menu", "free");
     expect(plans[0]!.points.join(" ")).toContain("High bot capacity");
+    expect(plans[0]!.points.join(" ")).toContain("~100 builds");
     expect(plans[1]!.points.join(" ")).toContain("Scale bot capacity");
+    expect(plans[1]!.points.join(" ")).toContain("~220 builds");
+    expect(packs.map(p => p.messages)).toEqual([50, 105, 265]);
   });
 
   it("marks hard paywalls separately from gift and referrals", () => {
@@ -208,10 +211,11 @@ describe("automatic opening", () => {
 });
 
 describe("the bar's words", () => {
-  it("counts the messages left at 15 credits per message, at least one", () => {
-    // 0.2 USD remaining * 175 cr/USD = 35 cr -> 35 / 15 = 2.33 -> 2 messages
-    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.8 })).toBe(2);
-    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.85 })).toBe(2);
+  it("counts the messages left at 10 credits per message, at least one", () => {
+    // 0.25 USD remaining * 175 cr/USD = 43.75 cr -> 4.375 -> 4; 0.2 USD -> 34.99999999999999 cr (IEEE 754) -> 3; 0.15 USD -> 26.25 cr -> 3
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.75 })).toBe(4);
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.8 })).toBe(3);
+    expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.85 })).toBe(3);
     expect(messagesLeft({ dailyUsd: 1, spentUsd: 0.99 })).toBe(1);
   });
   it("says them, one message or many, and when it comes back", () => {
