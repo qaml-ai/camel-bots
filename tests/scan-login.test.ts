@@ -146,7 +146,7 @@ test("scan login at the edge and on the app node", async t => {
     assert.equal(await refused(await scan(node, expired), expired), body);
   });
 
-  await t.test("a valid token needs the allowed IP and the edge signature, then works once", async t => {
+  await t.test("a valid token needs the allowed IP and the edge signature, then stays usable until it expires", async t => {
     const logs: string[] = [];
     for (const level of ["log", "error", "warn"] as const) t.mock.method(console, level, (...args: unknown[]) => logs.push(args.map(String).join(" ")));
     const token = await mint();
@@ -177,7 +177,11 @@ test("scan login at the edge and on the app node", async t => {
     const me = await fetch(`${node.url}/api/me`, { headers: { cookie: session } });
     assert.equal(me.status, 200);
     assert.equal((await me.json()).id, user);
-    assert.equal(await refused(await scan(node, token), token), forbidden);
+    // A scanner may spend its first request on a client that drops the cookie (a fingerprint pass before the crawl).
+    // The token must therefore still redeem until it expires, from the allowed IP only.
+    const again = await scan(node, token);
+    assert.equal(again.status, 303);
+    await noToken(again, token);
 
     const { rows: [spent] } = await db.query("select used_at from scan_login_tokens where token_hash = $1", [hash]);
     assert.ok(spent.used_at instanceof Date);
@@ -192,16 +196,17 @@ test("scan login at the edge and on the app node", async t => {
     assert.ok(logs.every(line => !line.includes(token) && !line.includes(SECRET)), "logs exclude the token and secret");
   });
 
-  await t.test("simultaneous redemption by two nodes creates only one session", async () => {
+  await t.test("simultaneous redemption by two nodes serializes on the token row", async () => {
     const other = await start("scan-login-other", enabled);
     const token = await mint();
     const headers = { "cf-connecting-ip": EXACT_IP };
+    const { rows: [before] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
     const responses = await Promise.all([scan(node, token, headers), scan(other, token, headers)]);
     await Promise.all(responses.map(response => noToken(response, token)));
-    assert.deepEqual(responses.map(response => response.status).sort(), [303, 403]);
-    assert.equal(responses.filter(response => sessionOf(response)).length, 1);
-    const { rows: [sessions] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
-    assert.equal(sessions.count, 2);
+    assert.deepEqual(responses.map(response => response.status).sort(), [303, 303]);
+    assert.equal(responses.filter(response => sessionOf(response)).length, 2);
+    const { rows: [after] } = await db.query("select count(*)::int as count from sessions where user_id = $1", [user]);
+    assert.equal(after.count - before.count, 2);
   });
 
   await t.test("rate limiting is per IP and does not spend the token", async t => {
