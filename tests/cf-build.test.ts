@@ -45,6 +45,26 @@ test("generated-ts-libs contains bot-sdk.d.ts and ES2023 libs only (no DOM, no N
   assert.equal(normalizePosix("/bot/../../etc/passwd"), "/etc/passwd");
 });
 
+// The Worker has no filesystem: its typecheck and SDK_STAMP read these copies, so a change to bot-sdk.d.ts that isn't
+// regenerated never reaches production builders, and Deploy doesn't regenerate it.
+test("generated-ts-libs matches bot-sdk.d.ts and TypeScript's libs (run node scripts/generate-ts-libs-bundle.mjs)", () => {
+  const regenerate = "src/runtime/generated-ts-libs.ts is stale: run node scripts/generate-ts-libs-bundle.mjs and commit it";
+  assert.ok(BOT_SDK_DTS === readFileSync(new URL("../src/runtime/bot-sdk.d.ts", import.meta.url), "utf8"), regenerate);
+  const libs = new URL("../node_modules/typescript/lib/", import.meta.url);
+  // The libs lib.es2023.d.ts references, transitively, as the generator collects them.
+  const wanted = new Set<string>(), queue = ["lib.es2023.d.ts"];
+  for (let name; (name = queue.shift());) {
+    if (wanted.has(name)) continue;
+    wanted.add(name);
+    const text = readFileSync(new URL(name, libs), "utf8");
+    assert.ok(TS_LIB_FILES[name] === text, `${name}: ${regenerate}`);
+    for (const [, kind, target] of text.matchAll(/\/\/\/\s*<reference\s+(lib|path)=["']([^"']+)["']\s*\/>/g)) {
+      queue.push(kind === "lib" ? `lib.${target!.toLowerCase()}.d.ts` : target!);
+    }
+  }
+  assert.deepEqual(Object.keys(TS_LIB_FILES).sort(), [...wanted].sort(), regenerate);
+});
+
 test("cf-typecheck.ts and cf-build.ts have zero node:* / esbuild / createRequire imports", () => {
   for (const rel of ["src/runtime/cf-typecheck.ts", "src/runtime/cf-build.ts", "src/runtime/generated-ts-libs.ts"]) {
     const src = readFileSync(new URL(`../${rel}`, import.meta.url), "utf8");
