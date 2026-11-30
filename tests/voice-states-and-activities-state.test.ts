@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import {
   GatewayOp,
   SharedGatewayController,
+  SharedGatewayDO,
   WS_OPEN,
   type DurableObjectStorageLike,
   type GatewayDispatchEnvelope,
@@ -12,7 +13,7 @@ import {
   type WebSocketLike,
   type WebSocketMessageEventLike,
 } from "../cloudflare-worker/src/gateway-do.ts";
-import { AppGatewayPoolController } from "../cloudflare-worker/src/app-gateway-pool-do.ts";
+import { AppGatewayPoolController, AppGatewayPoolDO } from "../cloudflare-worker/src/app-gateway-pool-do.ts";
 import { handleWorkerRequest, type WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
 import { createApi, createApiState } from "../src/api/api.ts";
 import { Auth } from "../src/api/auth.ts";
@@ -297,6 +298,103 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
       [ANA],
       "AppGatewayPoolController attaches complete channelOccupants when guild is seeded by GUILD_CREATE",
     );
+    assert.deepEqual(
+      pool.channelOccupants(OWN_APP, GUILD, LOUNGE).occupants?.map((o) => o.userId),
+      [ANA],
+      "AppGatewayPoolController.channelOccupants returns live reconciled snapshot",
+    );
+  });
+
+  it("SharedGatewayDO and AppGatewayPoolDO expose POST /voice/occupants for post-insert autojoin reconciliation", async () => {
+    const sharedStorage = new MemoryStorage();
+    let sharedWs!: FakeWebSocket;
+    const sharedDo = new SharedGatewayDO(
+      { storage: sharedStorage, waitUntil: () => {}, id: { name: "shared-shard-0" } },
+      { INTERNAL_SECRET: "sec-occ", DISCORD_TOKEN: "tok" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        createWebSocket: () => (sharedWs = new FakeWebSocket()),
+        onDispatch: () => {},
+      },
+    );
+    await sharedDo.controller.start({ shardId: 0, totalShards: 1, token: "tok" });
+    sharedWs.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sharedWs.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s-occ", resume_gateway_url: "wss://resume.discord.gg" } });
+
+    // Before GUILD_CREATE: complete=false
+    const unseededRes = await sharedDo.fetch(
+      new Request("https://gateway.internal/voice/occupants", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-occ" },
+        body: JSON.stringify({ guild: GUILD, channel: LOUNGE }),
+      }),
+    );
+    assert.equal(unseededRes.status, 200);
+    assert.deepEqual(await unseededRes.json(), { ok: true, complete: false });
+
+    // After GUILD_CREATE + mid-autojoin VOICE_STATE_UPDATE: complete=true with both occupants
+    sharedWs.receive({
+      op: GatewayOp.DISPATCH,
+      s: 2,
+      t: "GUILD_CREATE",
+      d: { id: GUILD, name: "Occ Guild", voice_states: [{ user_id: ANA, channel_id: LOUNGE }] },
+    });
+    sharedWs.receive({
+      op: GatewayOp.DISPATCH,
+      s: 3,
+      t: "VOICE_STATE_UPDATE",
+      d: voiceState(BO, LOUNGE),
+    });
+    const seededRes = await sharedDo.fetch(
+      new Request("https://gateway.internal/voice/occupants", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-occ" },
+        body: JSON.stringify({ guild: GUILD, channel: LOUNGE }),
+      }),
+    );
+    assert.equal(seededRes.status, 200);
+    const seededBody = (await seededRes.json()) as { ok: boolean; complete: boolean; occupants: Array<{ userId: string }> };
+    assert.equal(seededBody.ok, true);
+    assert.equal(seededBody.complete, true);
+    assert.deepEqual(seededBody.occupants.map((o) => o.userId), [ANA, BO]);
+
+    // AppGatewayPoolDO /voice/occupants
+    const poolStorage = new MemoryStorage();
+    let appWs!: FakeWebSocket;
+    const poolDo = new AppGatewayPoolDO(
+      { storage: poolStorage, waitUntil: () => {}, id: { name: "app-pool-0" } },
+      { INTERNAL_SECRET: "sec-occ" },
+      {
+        poolIndex: 0,
+        poolCount: 1,
+        useInternalTimers: false,
+        jitter: false,
+        createWebSocket: () => (appWs = new FakeWebSocket()),
+        onDispatch: () => {},
+      },
+    );
+    await poolDo.controller.reconcile([{ applicationId: OWN_APP, token: "app-tok", generation: 1, botUserId: OWN_BOT_USER }]);
+    appWs.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    appWs.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "as-occ", resume_gateway_url: "wss://resume.discord.gg", user: { id: OWN_BOT_USER } } });
+    appWs.receive({
+      op: GatewayOp.DISPATCH,
+      s: 2,
+      t: "GUILD_CREATE",
+      d: { id: GUILD, name: "App Occ Guild", voice_states: [{ user_id: BO, channel_id: LOUNGE }] },
+    });
+    const appRes = await poolDo.fetch(
+      new Request("https://gateway.internal/voice/occupants", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-occ" },
+        body: JSON.stringify({ applicationId: OWN_APP, guild: GUILD, channel: LOUNGE }),
+      }),
+    );
+    assert.equal(appRes.status, 200);
+    const appBody = (await appRes.json()) as { ok: boolean; complete: boolean; occupants: Array<{ userId: string }> };
+    assert.equal(appBody.ok, true);
+    assert.equal(appBody.complete, true);
+    assert.deepEqual(appBody.occupants.map((o) => o.userId), [BO]);
   });
 
   it("handleWorkerRequest routes DO-observed VOICE_STATE_UPDATE envelopes accurately for shared and BYO apps (no spurious joins)", async () => {

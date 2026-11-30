@@ -28,8 +28,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { activeDiscordPlan } from "./discord-plan.ts";
 import { tierLimits } from "../shared/tiers.ts";
 import { CREDIT_OFFERS, isPlanProduct, tierOfProduct, type PlanProduct } from "../shared/paywall.ts";
-import pg from "pg";
-import type { Db, Sql } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
 import { clip, opsEvent } from "../ops/events.ts";
@@ -247,6 +246,26 @@ export class Purchases implements PaidCredits {
     if (!rowCount) {
       this.markLeaseLost(lease, "lease row missing, expired, or taken by another worker");
       throw new PurchasesLeaseLostError("lease row missing, expired, or taken by another worker");
+    }
+  }
+
+  /**
+   * Re-verifies the `ops_state` serialization lease INSIDE an open Postgres transaction and holds a `FOR SHARE`
+   * lock on the lease row until commit/rollback so another worker cannot take over mid-transaction.
+   */
+  private async assertLeaseInTx(sql: Sql, reason: string): Promise<void> {
+    this.assertLeaseHeld();
+    const lease = this.activeLease;
+    if (!lease) return;
+    const { rowCount } = await sql.query(
+      `select 1 from ops_state
+       where key = $1 and value = $2 and updated_at >= now() - make_interval(secs => $3)
+       for share`,
+      [PURCHASES_LEASE_KEY, lease.token, lease.leaseSeconds],
+    );
+    if (!rowCount) {
+      this.markLeaseLost(lease, reason);
+      throw new PurchasesLeaseLostError(reason);
     }
   }
 
@@ -473,50 +492,46 @@ export class Purchases implements PaidCredits {
   /** Write what Discord says of an entitlement (deleted stays deleted; a subscription once known is kept); the row. */
   private async record(e: Entitlement, product: CreditProduct): Promise<PurchaseRow> {
     await this.verifyLeaseHeld();
-    const { rows: [row] } = await this.options.db.query(`
-      insert into credit_purchases (entitlement, owner, sku, product, type, test, subscription, starts_at, ends_at, deleted, deleted_at, consumed_at)
-      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, case when $10 then now() end, case when $11 then now() end)
-      on conflict (entitlement) do update set
-        starts_at = coalesce(excluded.starts_at, credit_purchases.starts_at), ends_at = excluded.ends_at,
-        subscription = coalesce(credit_purchases.subscription, excluded.subscription),
-        deleted = credit_purchases.deleted or excluded.deleted, deleted_at = coalesce(credit_purchases.deleted_at, excluded.deleted_at),
-        consumed_at = coalesce(credit_purchases.consumed_at, excluded.consumed_at)
-      returning *`,
-    [e.id, e.user_id, e.sku_id, product, e.type, e.type === TEST_MODE, e.subscription_id ?? null, iso(e.starts_at), iso(e.ends_at), e.deleted === true, e.consumed === true]);
-    return row;
+    return transaction(this.options.db, async (sql) => {
+      await this.assertLeaseInTx(sql, "lease lost before recording entitlement");
+      const { rows: [row] } = await sql.query(`
+        insert into credit_purchases (entitlement, owner, sku, product, type, test, subscription, starts_at, ends_at, deleted, deleted_at, consumed_at)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, case when $10 then now() end, case when $11 then now() end)
+        on conflict (entitlement) do update set
+          starts_at = coalesce(excluded.starts_at, credit_purchases.starts_at), ends_at = excluded.ends_at,
+          subscription = coalesce(credit_purchases.subscription, excluded.subscription),
+          deleted = credit_purchases.deleted or excluded.deleted, deleted_at = coalesce(credit_purchases.deleted_at, excluded.deleted_at),
+          consumed_at = coalesce(credit_purchases.consumed_at, excluded.consumed_at)
+        returning *`,
+      [e.id, e.user_id, e.sku_id, product, e.type, e.type === TEST_MODE, e.subscription_id ?? null, iso(e.starts_at), iso(e.ends_at), e.deleted === true, e.consumed === true]);
+      return row;
+    });
   }
 
-  /** A pack's credits, once (key `discord:<entitlement>`). */
+  /** A pack's credits, once (key `discord:<entitlement>`), posted atomically with `granted_at` under row + lease fencing. */
   private async grantPack(row: PurchaseRow): Promise<void> {
     if (row.granted_at) return;
     await this.verifyLeaseHeld();
-    const lease = this.activeLease;
-    const { rows: [fence] } = await this.options.db.query<{
-      deleted: boolean;
-      granted_at: Date | null;
-      clawed_back_at: Date | null;
-      lease_ok: boolean;
-    }>(
-      `select p.deleted, p.granted_at, p.clawed_back_at,
-         ($2::text is null or exists (
-           select 1 from ops_state
-           where key = $3 and value = $2 and updated_at >= now() - make_interval(secs => $4)
-         )) as lease_ok
-       from credit_purchases p
-       where p.entitlement = $1`,
-      [row.entitlement, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
-    );
-    if (lease && !fence?.lease_ok) {
-      this.markLeaseLost(lease, "lease lost before pack grant");
-      throw new PurchasesLeaseLostError("lease lost before pack grant");
-    }
-    if (!fence || fence.deleted || fence.granted_at || fence.clawed_back_at) return;
     const credits = PRODUCT_CREDITS[row.product];
-    await this.options.credits.grant(row.owner, {
-      amount: microOfCredits(credits), key: `discord:${row.entitlement}`, reference: `${credits} credits bought in Discord${row.test ? " (test)" : ""}`,
-      metadata: { entitlement: row.entitlement, sku: row.sku, product: row.product, test: row.test },
+    const granted = await transaction(this.options.db, async (sql) => {
+      await this.assertLeaseInTx(sql, "lease lost before pack grant");
+      const { rows: [fence] } = await sql.query<{
+        deleted: boolean;
+        granted_at: Date | null;
+        clawed_back_at: Date | null;
+      }>(
+        "select deleted, granted_at, clawed_back_at from credit_purchases where entitlement = $1 for update",
+        [row.entitlement],
+      );
+      if (!fence || fence.deleted || fence.granted_at || fence.clawed_back_at) return false;
+      await this.options.credits.grant(row.owner, {
+        amount: microOfCredits(credits), key: `discord:${row.entitlement}`, reference: `${credits} credits bought in Discord${row.test ? " (test)" : ""}`,
+        metadata: { entitlement: row.entitlement, sku: row.sku, product: row.product, test: row.test },
+      }, sql);
+      await sql.query("update credit_purchases set granted_at = now(), credits = $2 where entitlement = $1 and granted_at is null", [row.entitlement, credits]);
+      return true;
     });
-    await this.options.db.query("update credit_purchases set granted_at = now(), credits = $2 where entitlement = $1 and granted_at is null", [row.entitlement, credits]);
+    if (!granted) return;
     row.granted_at = new Date();
     console.log(JSON.stringify({ type: "purchase_granted", owner: row.owner, entitlement: row.entitlement, product: row.product, credits, test: row.test }));
   }
@@ -649,74 +664,87 @@ export class Purchases implements PaidCredits {
     const tier = tierOfProduct(planProduct);
     const label = tierLimits(tier).name;
     const amount = PRODUCT_CREDITS[planProduct];
-    if (end && month?.granted_at && month.period_end?.toISOString() !== end) {
-      await db.query("update credit_plan_months set period_end = $3 where subscription = $1 and period_start = $2", [s.id, start, end]);
-    }
-    const upgrade = month && planProduct === "pro" && month.credits < amount;
+    const initialUpgrade = Boolean(month && planProduct === "pro" && month.credits < amount);
     // Discord can end or refund the previous entitlement before delivering the replacement.
-    const replacement = upgrade && entitlement.entitlement !== month.entitlement;
-    if ((month?.expired_at && !replacement) || (month?.granted_at && !upgrade)) return;
+    const initialReplacement = Boolean(initialUpgrade && entitlement.entitlement !== month?.entitlement);
+    if (month?.granted_at && !initialUpgrade) {
+      if (end && month.period_end?.toISOString() !== end) {
+        await transaction(db, async (sql) => {
+          await this.assertLeaseInTx(sql, "lease lost before updating plan month end");
+          await sql.query("update credit_plan_months set period_end = $3 where subscription = $1 and period_start = $2", [s.id, start, end]);
+        });
+      }
+      return;
+    }
+    if (month?.expired_at && !initialReplacement) return;
     if (!(endsAt > Date.now() + (month?.granted_at ? 0 : 60_000))) {
       console.error(JSON.stringify({ type: "plan_month_over", owner: s.user_id, subscription: s.id, periodStart: start, periodEnd: end, reason: "its period is over: nothing granted" }));
       return;
     }
-    if (!month?.granted_at) {
-      const { rows: open } = await db.query(`
-        select * from credit_plan_months where owner = $1 and granted_at is not null and expired_at is null and not (subscription = $2 and period_start = $3)`,
-      [s.user_id, s.id, start]);
-      for (const earlier of open as MonthRow[]) await this.expireMonth(earlier);
-      await this.verifyLeaseHeld();
-      const lease = this.activeLease;
-      const { rows: [fence] } = await db.query<{
+    const outcome = await transaction(db, async (sql) => {
+      await this.assertLeaseInTx(sql, "lease lost before plan month grant");
+      const { rows: [fence] } = await sql.query<{
         deleted: boolean;
         ended_at: Date | null;
         clawed_back_at: Date | null;
-        month_granted: boolean;
-        lease_ok: boolean;
       }>(
-        `select p.deleted, p.ended_at, p.clawed_back_at,
-           exists (select 1 from credit_plan_months m where m.subscription = $2 and m.period_start = $3 and m.granted_at is not null) as month_granted,
-           ($4::text is null or exists (
-             select 1 from ops_state
-             where key = $5 and value = $4 and updated_at >= now() - make_interval(secs => $6)
-           )) as lease_ok
-         from credit_purchases p
-         where p.entitlement = $1`,
-        [entitlement.entitlement, s.id, start, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
+        "select deleted, ended_at, clawed_back_at from credit_purchases where entitlement = $1 for update",
+        [entitlement.entitlement],
       );
-      if (lease && !fence?.lease_ok) {
-        this.markLeaseLost(lease, "lease lost before plan month grant");
-        throw new PurchasesLeaseLostError("lease lost before plan month grant");
+      if (!fence || fence.deleted || fence.ended_at || fence.clawed_back_at) return null;
+      const { rows: [current] } = await sql.query<MonthRow>(
+        "select * from credit_plan_months where subscription = $1 and period_start = $2 for update",
+        [s.id, start],
+      );
+      if (end && current?.granted_at && current.period_end?.toISOString() !== end) {
+        await sql.query("update credit_plan_months set period_end = $3 where subscription = $1 and period_start = $2", [s.id, start, end]);
       }
-      if (!fence || fence.deleted || fence.ended_at || fence.clawed_back_at || fence.month_granted) return;
-      await db.query(`
-        insert into credit_plan_months (subscription, period_start, owner, entitlement, test, period_end, credits, tier) values ($1, $2, $3, $4, $5, $6, $7, $8)
-        on conflict (subscription, period_start) do update set period_end = coalesce(excluded.period_end, credit_plan_months.period_end)`,
-      [s.id, start, s.user_id, entitlement.entitlement, entitlement.test, end, amount, tier]);
-      // Replay the recorded grant before topping it up. A lost receipt may belong to the old Plus price or tier.
-      const baseAmount = month?.credits ?? amount;
-      const baseLabel = month ? tierLimits(month.tier ?? "plus").name : label;
-      const baseTest = month?.test ?? entitlement.test;
-      await credits.grant(s.user_id, {
-        amount: microOfCredits(baseAmount), key: `discord-plan:${s.id}:${start}`, reference: `${baseLabel}: ${baseAmount} credits for the month from ${start.slice(0, 10)}${baseTest ? " (test)" : ""}`,
-        description: `${baseLabel}: ${baseAmount} credits for the month`, expiresAt: Math.min(endsAt, Date.now() + 399 * DAY_MS),
-        metadata: { subscription: s.id, entitlement: month?.entitlement ?? entitlement.entitlement, periodStart: start, test: baseTest },
-      });
-      await db.query("update credit_plan_months set granted_at = now(), lot = true where subscription = $1 and period_start = $2 and granted_at is null", [s.id, start]);
-      console.log(JSON.stringify({ type: "plan_month_granted", owner: s.user_id, subscription: s.id, periodStart: start, credits: baseAmount, test: baseTest }));
+      const upgrade = Boolean(current && planProduct === "pro" && current.credits < amount);
+      const replacement = Boolean(upgrade && entitlement.entitlement !== current?.entitlement);
+      if ((current?.expired_at && !replacement) || (current?.granted_at && !upgrade)) return null;
+      let grantedBase = false;
+      let baseAmount = current?.credits ?? amount;
+      let baseTest = current?.test ?? entitlement.test;
+      if (!current?.granted_at) {
+        await sql.query(`
+          insert into credit_plan_months (subscription, period_start, owner, entitlement, test, period_end, credits, tier) values ($1, $2, $3, $4, $5, $6, $7, $8)
+          on conflict (subscription, period_start) do update set period_end = coalesce(excluded.period_end, credit_plan_months.period_end)`,
+        [s.id, start, s.user_id, entitlement.entitlement, entitlement.test, end, amount, tier]);
+        await sql.query(
+          `update credit_plan_months set expired_at = now()
+           where owner = $1 and granted_at is not null and expired_at is null and not (subscription = $2 and period_start = $3)`,
+          [s.user_id, s.id, start],
+        );
+        // Replay the recorded grant before topping it up. A lost receipt may belong to the old Plus price or tier.
+        baseAmount = current?.credits ?? amount;
+        const baseLabel = current ? tierLimits(current.tier ?? "plus").name : label;
+        baseTest = current?.test ?? entitlement.test;
+        await credits.grant(s.user_id, {
+          amount: microOfCredits(baseAmount), key: `discord-plan:${s.id}:${start}`, reference: `${baseLabel}: ${baseAmount} credits for the month from ${start.slice(0, 10)}${baseTest ? " (test)" : ""}`,
+          description: `${baseLabel}: ${baseAmount} credits for the month`, expiresAt: Math.min(endsAt, Date.now() + 399 * DAY_MS),
+          metadata: { subscription: s.id, entitlement: current?.entitlement ?? entitlement.entitlement, periodStart: start, test: baseTest },
+        }, sql);
+        await sql.query("update credit_plan_months set granted_at = now(), lot = true where subscription = $1 and period_start = $2 and granted_at is null", [s.id, start]);
+        grantedBase = true;
+      }
+      if (upgrade && current) {
+        const delta = amount - (current.clawed_back ? 0 : current.credits);
+        await credits.grant(s.user_id, {
+          amount: microOfCredits(delta), key: upgradeKey(s.id, start), expiresAt: endsAt,
+          reference: `${label}: ${delta} upgrade credits for the month from ${start.slice(0, 10)}`,
+          metadata: { subscription: s.id, entitlement: entitlement.entitlement, periodStart: start, test: entitlement.test },
+        }, sql);
+        await sql.query(`update credit_plan_months set credits = $3, tier = 'pro', entitlement = $4, expired_at = null, expired = null, clawed_back = false
+          where subscription = $1 and period_start = $2`,
+          [s.id, start, amount, entitlement.entitlement]);
+      }
+      return { grantedBase, baseAmount, baseTest };
+    });
+    if (!outcome) return;
+    if (outcome.grantedBase) {
+      console.log(JSON.stringify({ type: "plan_month_granted", owner: s.user_id, subscription: s.id, periodStart: start, credits: outcome.baseAmount, test: outcome.baseTest }));
     }
-    if (upgrade) {
-      await this.verifyLeaseHeld();
-      const delta = amount - (month.clawed_back ? 0 : month.credits);
-      await credits.grant(s.user_id, {
-        amount: microOfCredits(delta), key: upgradeKey(s.id, start), expiresAt: endsAt,
-        reference: `${label}: ${delta} upgrade credits for the month from ${start.slice(0, 10)}`,
-        metadata: { subscription: s.id, entitlement: entitlement.entitlement, periodStart: start, test: entitlement.test },
-      });
-      await db.query(`update credit_plan_months set credits = $3, tier = 'pro', entitlement = $4, expired_at = null, expired = null, clawed_back = false
-        where subscription = $1 and period_start = $2`,
-        [s.id, start, amount, entitlement.entitlement]);
-    }
+    if (credits.isMonthlyCovered?.(s.user_id)) await credits.applyAllowances(s.user_id).catch(() => {});
     this.onPlan?.(s.user_id);
   }
 
@@ -728,25 +756,44 @@ export class Purchases implements PaidCredits {
     return lotsOf(person).reduce((sum, lot) => sum + (lot.key === base || lot.key === upgrade ? lot.remaining : 0), 0);
   }
 
-  /** A plan month over (the next came, or the plan ended): recorded. camelRun takes what is left of its lot away at its end. */
-  private async expireMonth(month: MonthRow): Promise<void> {
-    await this.verifyLeaseHeld();
-    await this.options.db.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
-  }
-
   /** A plan that ended (its entitlement's ends_at passed): what is left of its last month taken away, once. */
   private async endPlan(row: PurchaseRow): Promise<void> {
     if (row.ended_at) return;
     this.hold(row.product);
     await this.verifyLeaseHeld();
     const { db } = this.options;
-    const { rows } = await db.query(`select * from credit_plan_months where owner = $1
-      and (entitlement = $2 or (entitlement is null and subscription = $3))
-      and granted_at is not null and expired_at is null`, [row.owner, row.entitlement, row.subscription]);
-    for (const month of rows as MonthRow[]) await this.expireMonth(month);
-    await this.verifyLeaseHeld();
-    await db.query("update credit_purchases set ended_at = now() where entitlement = $1 and ended_at is null", [row.entitlement]);
-    console.log(JSON.stringify({ type: "plan_ended", owner: row.owner, entitlement: row.entitlement, months: rows.length, test: row.test }));
+    const endedMonths = await transaction(db, async (sql) => {
+      await this.assertLeaseInTx(sql, "lease lost before ending plan");
+      const { rows: [current] } = await sql.query<PurchaseRow>(
+        "select * from credit_purchases where entitlement = $1 for update",
+        [row.entitlement],
+      );
+      if (!current || current.ended_at || current.deleted) return null;
+      // Match the ending entitlement first (so an ended Plus entitlement during an upgrade never expires Pro's month),
+      // falling back to legacy rows without `entitlement`.
+      const { rows } = current.subscription
+        ? await sql.query<MonthRow>(
+            `select * from credit_plan_months where owner = $1
+             and (entitlement = $2 or (entitlement is null and subscription = $3))
+             and granted_at is not null and expired_at is null for update`,
+            [current.owner, current.entitlement, current.subscription],
+          )
+        : await sql.query<MonthRow>(
+            `select * from credit_plan_months where owner = $1
+             and (entitlement = $2 or (entitlement is null and period_start < $3))
+             and granted_at is not null and expired_at is null for update`,
+            [current.owner, current.entitlement, current.ends_at],
+          );
+      for (const month of rows) {
+        await sql.query("update credit_plan_months set expired_at = now() where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
+      }
+      await sql.query("update credit_purchases set ended_at = now() where entitlement = $1 and ended_at is null", [current.entitlement]);
+      return rows.length;
+    });
+    if (endedMonths === null) return;
+    row.ended_at = new Date();
+    console.log(JSON.stringify({ type: "plan_ended", owner: row.owner, entitlement: row.entitlement, months: endedMonths, test: row.test }));
+    if (this.options.credits.isMonthlyCovered?.(row.owner)) await this.options.credits.applyAllowances(row.owner).catch(() => {});
     this.onPlan?.(row.owner);
   }
 
@@ -756,88 +803,108 @@ export class Purchases implements PaidCredits {
    * flight don't hold). What it couldn't take (spent already) is owed: recorded (`unrecovered`), logged, and taken with a
    * negative adjustment (key `discord-refund-debt:<entitlement>`; camelRun checks no balance for one), so the balance
    * goes below zero and the person's next purchase repays it first. A pack never granted takes nothing.
+   *
+   * Serializes against `grantPack`/`grantMonth` via `credit_purchases FOR UPDATE` inside one transaction with lease
+   * validation so a refund can never observe an uncommitted grant or race a stale grant holder.
    */
   private async clawback(row: PurchaseRow): Promise<void> {
     if (row.clawed_back_at) return;
     await this.verifyLeaseHeld();
     const { db, credits } = this.options;
-    let months: MonthRow[] = [];
-    let total = 0;
-    if (isPlanProduct(row.product)) {
-      const { rows } = await db.query(`select * from credit_plan_months where owner = $1
-        and (entitlement = $2 or (entitlement is null and subscription = $3))
-        and granted_at is not null and expired_at is null`, [row.owner, row.entitlement, row.subscription]);
-      months = rows;
-      total = months.reduce((sum, month) => sum + microOfCredits(month.credits), 0);
-    } else if (row.granted_at) total = microOfCredits(row.credits ?? PRODUCT_CREDITS[row.product]);
-    // What to take, and what is owed, decided before camelRun is asked: a retry, or another node, asks the same.
-    await this.verifyLeaseHeld();
-    const lease = this.activeLease;
-    await db.query(
-      `update credit_purchases set clawback = $2
-       where entitlement = $1 and clawback is null and clawed_back_at is null
-         and ($3::text is null or exists (
-           select 1 from ops_state
-           where key = $4 and value = $3 and updated_at >= now() - make_interval(secs => $5)
-         ))`,
-      [row.entitlement, total, lease?.token ?? null, PURCHASES_LEASE_KEY, lease?.leaseSeconds ?? PURCHASES_LEASE_SECONDS],
-    );
-    await this.verifyLeaseHeld();
-    const { rows: [decided] } = await db.query("select clawback, unrecovered, clawed_back_at from credit_purchases where entitlement = $1", [row.entitlement]);
-    if (!decided || decided.clawed_back_at) return;
-    let amount = Number(decided.clawback);
-    let owed = Number(decided.unrecovered ?? 0);
-    const product = isPlanProduct(row.product) ? tierLimits(tierOfProduct(row.product)).name : `${row.credits ?? PRODUCT_CREDITS[row.product]} credits`;
-    const lotMonth = months.find(month => month.lot);
-    const upgrade = lotMonth && row.product === "pro" ? upgradeKey(lotMonth.subscription, lotMonth.period_start.toISOString()) : null;
-    // An upgraded period has two grants. Refund each named lot before taking unrelated pack credits.
-    // The original lot amount survives spends and retries, including a retry after just the first refund posted.
-    const upgradeAmount = upgrade ? Number((await db.query(
-      "select amount from end_user_lots where tenant = $1 and end_user = $2 and key = $3",
-      [LOCAL_CREDIT_TENANT, row.owner, `entry:${upgrade}`])).rows[0]?.amount ?? 0) : 0;
-    const refund = (part: number, key: string, lot?: string) => credits.refund(row.owner, {
-      amount: part, key, reference: `Refunded in Discord: ${product}`, description: `Refunded in Discord: ${product}`,
-      metadata: { entitlement: row.entitlement, product: row.product, test: row.test }, ...(lot ? { lot } : {}),
+    const result = await transaction(db, async (sql) => {
+      await this.assertLeaseInTx(sql, "lease lost before purchase clawback");
+      const { rows: [current] } = await sql.query<PurchaseRow & { unrecovered?: string | null }>(
+        "select * from credit_purchases where entitlement = $1 for update",
+        [row.entitlement],
+      );
+      if (!current || !current.deleted || current.clawed_back_at) return null;
+      let months: MonthRow[] = [];
+      let total = 0;
+      if (isPlanProduct(current.product)) {
+        const { rows } = current.subscription
+          ? await sql.query<MonthRow>(
+              `select * from credit_plan_months where owner = $1
+               and (entitlement = $2 or (entitlement is null and subscription = $3))
+               and granted_at is not null and expired_at is null for update`,
+              [current.owner, current.entitlement, current.subscription],
+            )
+          : await sql.query<MonthRow>(
+              `select * from credit_plan_months where owner = $1 and entitlement = $2
+               and granted_at is not null and expired_at is null for update`,
+              [current.owner, current.entitlement],
+            );
+        months = rows;
+        total = months.reduce((sum, month) => sum + microOfCredits(month.credits), 0);
+      } else if (current.granted_at) {
+        total = microOfCredits(current.credits ?? PRODUCT_CREDITS[current.product]);
+      }
+      let amount = current.clawback !== null ? Number(current.clawback) : total;
+      let owed = Number(current.unrecovered ?? 0);
+      if (current.clawback === null) {
+        await sql.query(
+          "update credit_purchases set clawback = $2 where entitlement = $1 and clawback is null and clawed_back_at is null",
+          [current.entitlement, amount],
+        );
+      }
+      const product = isPlanProduct(current.product) ? tierLimits(tierOfProduct(current.product)).name : `${current.credits ?? PRODUCT_CREDITS[current.product]} credits`;
+      const lotMonth = months.find(month => month.lot);
+      const upgrade = lotMonth && current.product === "pro" ? upgradeKey(lotMonth.subscription, lotMonth.period_start.toISOString()) : null;
+      // An upgraded period has two grants. Refund each named lot before taking unrelated pack credits.
+      const upgradeAmount = upgrade ? Number((await sql.query(
+        "select amount from end_user_lots where tenant = $1 and end_user = $2 and key = $3",
+        [LOCAL_CREDIT_TENANT, current.owner, `entry:${upgrade}`])).rows[0]?.amount ?? 0) : 0;
+      const refund = (part: number, key: string, lot?: string) => credits.refund(current.owner, {
+        amount: part, key, reference: `Refunded in Discord: ${product}`, description: `Refunded in Discord: ${product}`,
+        metadata: { entitlement: current.entitlement, product: current.product, test: current.test }, ...(lot ? { lot } : {}),
+      }, sql);
+      for (let attempt = 0; amount > 0; attempt++) {
+        const first = Math.min(amount, upgradeAmount);
+        let refunded = 0;
+        let available: number | undefined;
+        if (first && upgrade) {
+          const posted = await refund(first, `discord-refund-upgrade:${current.entitlement}`, upgrade);
+          if ("entry" in posted) refunded = first;
+          else available = posted.refundable;
+        }
+        if (available === undefined && amount > refunded) {
+          const posted = await refund(amount - refunded, `discord-refund:${current.entitlement}`, lotMonth && monthKey(lotMonth));
+          if (!("entry" in posted)) available = posted.refundable;
+        }
+        if (available === undefined) break;
+        if (attempt >= 2) throw new Error(`camelRun refused the refund of ${current.entitlement} three times (refundable ${available})`);
+        // Less there than was granted: take what there is (camelRun took nothing, so the key is still free); the rest is owed.
+        const less = Math.min(amount, refunded + available);
+        owed += amount - less;
+        amount = less;
+        await sql.query("update credit_purchases set clawback = $2, unrecovered = $3 where entitlement = $1", [current.entitlement, amount, owed]);
+      }
+      if (owed > 0) {
+        await credits.adjust(current.owner, {
+          amount: -owed, key: `discord-refund-debt:${current.entitlement}`, reference: `Refunded in Discord: ${product}, credits already spent`,
+          metadata: { entitlement: current.entitlement, product: current.product, test: current.test, owed: true },
+        }, sql);
+      }
+      await sql.query(
+        `update credit_purchases set clawback = $2, clawed_back_at = now(), clawed_back = $2, unrecovered = $3,
+           ended_at = case when product in ('plan', 'pro') then coalesce(ended_at, now()) end
+         where entitlement = $1 and clawed_back_at is null`,
+        [current.entitlement, amount, owed],
+      );
+      for (const month of months) {
+        await sql.query("update credit_plan_months set expired = 0, expired_at = now(), clawed_back = true where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
+      }
+      return { current, amount, owed };
     });
-    for (let attempt = 0; amount > 0; attempt++) {
-      await this.verifyLeaseHeld();
-      const first = Math.min(amount, upgradeAmount);
-      let refunded = 0;
-      let available: number | undefined;
-      if (first && upgrade) {
-        const posted = await refund(first, `discord-refund-upgrade:${row.entitlement}`, upgrade);
-        if ("entry" in posted) refunded = first;
-        else available = posted.refundable;
-      }
-      if (available === undefined && amount > refunded) {
-        const posted = await refund(amount - refunded, `discord-refund:${row.entitlement}`, lotMonth && monthKey(lotMonth));
-        if (!("entry" in posted)) available = posted.refundable;
-      }
-      if (available === undefined) break;
-      if (attempt >= 2) throw new Error(`camelRun refused the refund of ${row.entitlement} three times (refundable ${available})`);
-      const less = Math.min(amount, refunded + available);
-      owed += amount - less;
-      amount = less;
-      await this.verifyLeaseHeld();
-      await db.query("update credit_purchases set clawback = $2, unrecovered = $3 where entitlement = $1", [row.entitlement, amount, owed]);
-    }
-    if (owed > 0) {
-      await this.verifyLeaseHeld();
-      await credits.adjust(row.owner, {
-        amount: -owed, key: `discord-refund-debt:${row.entitlement}`, reference: `Refunded in Discord: ${product}, credits already spent`,
-        metadata: { entitlement: row.entitlement, product: row.product, test: row.test, owed: true },
-      });
-    }
-    await this.verifyLeaseHeld();
-    await db.query(`update credit_purchases set clawed_back_at = now(), clawed_back = $2, unrecovered = $3, ended_at = case when product in ('plan', 'pro') then coalesce(ended_at, now()) end
-      where entitlement = $1 and clawed_back_at is null`, [row.entitlement, amount, owed]);
-    for (const month of months) {
-      await db.query("update credit_plan_months set expired = 0, expired_at = now(), clawed_back = true where subscription = $1 and period_start = $2 and expired_at is null", [month.subscription, month.period_start]);
-    }
-    const line = { type: "purchase_refunded", owner: row.owner, entitlement: row.entitlement, product: row.product, test: row.test, credits: amount / CREDIT_MICRO_USD, unrecovered: owed / CREDIT_MICRO_USD };
+    if (!result) return;
+    const { current, amount, owed } = result;
+    row.clawed_back_at = new Date();
+    const line = { type: "purchase_refunded", owner: current.owner, entitlement: current.entitlement, product: current.product, test: current.test, credits: amount / CREDIT_MICRO_USD, unrecovered: owed / CREDIT_MICRO_USD };
     if (owed > 0) console.error(JSON.stringify({ ...line, reason: "the balance had less than was granted: the rest was spent, and is owed (the balance is below zero until a purchase repays it)" }));
     else console.log(JSON.stringify(line));
-    if (isPlanProduct(row.product)) this.onPlan?.(row.owner);
+    if (isPlanProduct(current.product)) {
+      if (credits.isMonthlyCovered?.(current.owner)) await credits.applyAllowances(current.owner).catch(() => {});
+      this.onPlan?.(current.owner);
+    }
   }
 
   /** One bounded, read-only Discord entitlement page for support; no event processing or grants. */

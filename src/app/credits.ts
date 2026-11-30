@@ -624,14 +624,16 @@ export class EndUserCredits {
    * `expiresAt` (epoch ms), a lot that expires then (a Plus month): spent after the day's free AI and before credit that never expires, and what is
    * left of it then leaves the balance (an `expiry` entry).
    */
-  async grant(owner: string, input: EntryInput & { expiresAt?: number }, now?: number): Promise<Posted> {
-    const posted = await this.local.post(owner, { kind: "grant", ...input, ...(now !== undefined ? { now } : {}) }) as unknown as Posted;
+  async grant(owner: string, input: EntryInput & { expiresAt?: number; now?: number }, sqlOrNow?: Sql | number): Promise<Posted> {
+    const sql = typeof sqlOrNow === "number" ? undefined : sqlOrNow;
+    const now = typeof sqlOrNow === "number" ? sqlOrNow : input.now;
+    const posted = await this.local.post(owner, { kind: "grant", ...input, ...(now !== undefined ? { now } : {}) }, sql) as unknown as Posted;
     if (this.isMonthlyCovered(owner) && (input.key.startsWith("discord-plan:") || input.key.startsWith("stripe-plan:")
         || input.metadata?.product === "plan" || input.metadata?.product === "pro")) {
       this.#welcomeChecked.delete(owner);
-      await this.applyAllowances(owner, new Date(now ?? Date.now())).catch(() => {});
+      if (!sql) await this.applyAllowances(owner, new Date(now ?? Date.now())).catch(() => {});
     }
-    await creditResumed(this.options.db, owner);
+    await creditResumed(sql ?? this.options.db, owner);
     return posted;
   }
 
@@ -657,9 +659,9 @@ export class EndUserCredits {
   }
 
   /** Move a balance by a signed amount, once per key. Checks no balance: a negative one can take it below zero. */
-  async adjust(owner: string, input: EndUserEntryInput): Promise<Posted> {
-    const posted = await this.local.post(owner, { kind: "adjustment", ...input }) as unknown as Posted;
-    if (input.amount > 0) await creditResumed(this.options.db, owner);
+  async adjust(owner: string, input: EndUserEntryInput, sql?: Sql): Promise<Posted> {
+    const posted = await this.local.post(owner, { kind: "adjustment", ...input }, sql) as unknown as Posted;
+    if (input.amount > 0) await creditResumed(sql ?? this.options.db, owner);
     return posted;
   }
 
@@ -667,9 +669,9 @@ export class EndUserCredits {
    * Take credit back, once per key: at most the available balance. Short of that takes nothing
    * (409 INSUFFICIENT_BALANCE) and this answers what it may take now (`refundable`).
    */
-  async refund(owner: string, input: EntryInput & { lot?: string }): Promise<Posted | { refundable: number }> {
+  async refund(owner: string, input: EntryInput & { lot?: string }, sql?: Sql): Promise<Posted | { refundable: number }> {
     try {
-      return await this.local.post(owner, { kind: "refund", ...input }) as unknown as Posted;
+      return await this.local.post(owner, { kind: "refund", ...input }, sql) as unknown as Posted;
     } catch (error) {
       if (error instanceof LocalCreditError && error.status === 409 && error.code === "INSUFFICIENT_BALANCE") {
         return { refundable: Math.max(0, error.available ?? error.refundable ?? 0) };

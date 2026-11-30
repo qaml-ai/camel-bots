@@ -367,8 +367,9 @@ class ManagedCallWorker {
   private readonly baseIgnore: string[];
   private readonly baseSpeakers: Record<string, string>;
   private readonly occupants = new Map<string, TrackedOccupant>();
+  private readonly observedUsers = new Set<string>();
   private readonly leftUsers = new Set<string>();
-  private readonly occupantsComplete: boolean;
+  private occupantsComplete: boolean;
   private lastPeopleKey = "";
   private emptyTimer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
@@ -603,6 +604,47 @@ class ManagedCallWorker {
     this.credentialsReady.reject(error);
   }
 
+  syncOccupants(occupants: VoiceOccupantInput[], occupantsComplete: boolean): void {
+    if (this.closed || this.leavingLocally) return;
+    const next = new Map<string, TrackedOccupant>();
+    for (const occ of occupants) {
+      if (!occ || typeof occ.userId !== "string" || !occ.userId) continue;
+      if (this.botUserId && occ.userId === this.botUserId) continue;
+      const occChannel = typeof occ.channelId === "string" && occ.channelId ? occ.channelId : this.channelId ?? "";
+      if (!occChannel) continue;
+      next.set(occ.userId, {
+        channelId: occChannel,
+        name: sanitizeSpeakerName(occ.name),
+        bot: occ.bot === true,
+      });
+    }
+    // Reconcile users that have not yet received a live VOICE_STATE_UPDATE since session start,
+    // while preserving live gateway observations for users already updated on this session.
+    for (const id of [...this.occupants.keys()]) {
+      if (!this.observedUsers.has(id) && !next.has(id)) {
+        this.occupants.delete(id);
+      }
+    }
+    for (const [id, entry] of next) {
+      if (this.observedUsers.has(id)) {
+        const live = this.occupants.get(id);
+        if (live && !live.name && entry.name) {
+          this.occupants.set(id, { ...live, name: entry.name });
+        }
+        continue;
+      }
+      this.occupants.set(id, entry);
+      if (this.channelId && entry.channelId === this.channelId) {
+        this.leftUsers.delete(id);
+      }
+    }
+    if (occupantsComplete) {
+      this.occupantsComplete = true;
+    }
+    this.pushPeopleUpdate(false);
+    this.scheduleEmptyCheck();
+  }
+
   onGatewayEvent(type: string, data: Record<string, unknown>): void {
     if (this.closed || this.leavingLocally) return;
     this.lastRpcAt = Date.now();
@@ -632,6 +674,7 @@ class ManagedCallWorker {
           this.credentials.sessionId = data.session_id;
         }
       } else {
+        this.observedUsers.add(userId);
         const before = this.occupants.get(userId);
         const member = data.member && typeof data.member === "object" ? (data.member as { user?: { bot?: unknown } }) : undefined;
         const isOtherBot = typeof member?.user?.bot === "boolean" ? member.user.bot : before?.bot ?? false;
@@ -1199,6 +1242,15 @@ export function createVoiceServer(options: VoiceServerOptions): VoiceServerHandl
           activeCalls: sessions.size,
         });
       }
+    }
+
+    if (op === "sync_occupants") {
+      const occupants = Array.isArray(decoded.command.occupants)
+        ? (decoded.command.occupants as VoiceOccupantInput[])
+        : [];
+      const complete = decoded.command.occupantsComplete === true;
+      held.syncOccupants(occupants, complete);
+      return { ok: true, occupantsComplete: complete };
     }
 
     if (op === "identify" && typeof decoded.command.session === "string" && decoded.command.session.trim()) {
