@@ -3408,4 +3408,51 @@ describe("AppGatewayPoolController & AppGatewayPoolDO", () => {
     assert.deepEqual(fetched, [[5, 16]], "surviving pool must use deployed poolCount=16, not stale persisted 32");
     assert.deepEqual(await survivingStorage.get("pool_config"), { poolIndex: 5, poolCount: 16 });
   });
+
+  it("honors APP_GATEWAY_POOLS env precedence over APP_POOL_COUNT and preserves persisted poolCount when env is unset", async () => {
+    // 1) APP_GATEWAY_POOLS takes precedence over APP_POOL_COUNT and overrides persisted pool_config.
+    const precedenceStorage = new MockDurableObjectStorage();
+    await precedenceStorage.put("pool_config", { poolIndex: 5, poolCount: 32 });
+
+    const precedenceFetched: Array<[number, number]> = [];
+    const precedenceDo = new AppGatewayPoolDO(
+      new MockDurableObjectState(undefined, precedenceStorage),
+      { APP_GATEWAY_POOLS: "16", APP_POOL_COUNT: "32" },
+      {
+        useInternalTimers: false,
+        jitter: false,
+        fetchApps: async (poolIndex, poolCount) => {
+          precedenceFetched.push([poolIndex, poolCount]);
+          return { apps: [], complete: true };
+        },
+      },
+    );
+
+    await precedenceDo.alarm();
+    assert.deepEqual(precedenceFetched, [[5, 16]], "APP_GATEWAY_POOLS must take precedence over APP_POOL_COUNT");
+    assert.deepEqual(await precedenceStorage.get("pool_config"), { poolIndex: 5, poolCount: 16 });
+
+    // 2) When neither APP_GATEWAY_POOLS nor APP_POOL_COUNT is set, wake/alarm must preserve persisted poolCount (e.g. 8).
+    const persistedStorage = new MockDurableObjectStorage();
+    await persistedStorage.put("pool_config", { poolIndex: 3, poolCount: 8 });
+
+    const persistedFetched: Array<[number, number]> = [];
+    const persistedDo = new AppGatewayPoolDO(
+      new MockDurableObjectState(undefined, persistedStorage),
+      {},
+      {
+        useInternalTimers: false,
+        jitter: false,
+        fetchApps: async (poolIndex, poolCount) => {
+          persistedFetched.push([poolIndex, poolCount]);
+          return { apps: [], complete: true };
+        },
+      },
+    );
+
+    await persistedDo.alarm();
+    assert.deepEqual(persistedFetched, [[3, 8]], "unset env must preserve persisted poolCount=8 instead of overwriting with default 16");
+    assert.equal(persistedDo.controller.status().poolCount, 8);
+    assert.deepEqual(await persistedStorage.get("pool_config"), { poolIndex: 3, poolCount: 8 });
+  });
 });

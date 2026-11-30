@@ -1850,6 +1850,7 @@ export class AppGatewayPoolController {
 }
 
 export interface AppGatewayPoolEnv {
+  APP_GATEWAY_POOLS?: string;
   APP_POOL_COUNT?: string;
   INTERNAL_SECRET?: string;
   WORKER_ORIGIN?: string;
@@ -1953,15 +1954,16 @@ export class AppGatewayPoolDO {
     this.#ctx = ctx;
     this.#env = env;
 
-    const parsedCount = env.APP_POOL_COUNT ? Number(env.APP_POOL_COUNT) : DEFAULT_POOL_COUNT;
-    const poolCount = Number.isInteger(parsedCount) && parsedCount >= 1 ? parsedCount : DEFAULT_POOL_COUNT;
+    const rawCount = env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT;
+    const parsedCount = rawCount ? Number(rawCount) : NaN;
+    const envPoolCount = Number.isInteger(parsedCount) && parsedCount >= 1 ? parsedCount : undefined;
+    const explicitCount = options?.poolCount ?? envPoolCount;
     const reportStatus = createAppStatusReporter(env);
 
     this.controller = new AppGatewayPoolController({
       storage: ctx.storage,
       waitUntil: (p) => ctx.waitUntil(p),
       poolIndex: options?.poolIndex ?? parsePoolIndexFromName(ctx.id?.name),
-      poolCount: options?.poolCount ?? poolCount,
       fetchApps: options?.fetchApps ?? createAppsFetcher(env),
       onDispatch: options?.onDispatch ?? createDispatchForwarder(env),
       onNeedsToken:
@@ -1980,6 +1982,7 @@ export class AppGatewayPoolDO {
           await reportStatus({ event: "gateway", ...event });
         }),
       ...options,
+      ...(explicitCount !== undefined ? { poolCount: explicitCount } : {}),
     });
   }
 

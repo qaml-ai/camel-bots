@@ -1076,7 +1076,17 @@ export class Dispatcher {
       ).then(({ rows: [row] }) => row!.others === true).catch(error => { probing = undefined; throw error; });
     };
     const assertUnsharedWebhooks = async () => {
-      const { rowCount } = await this.options.db.query("select 1 from bot_collaborators where bot = $1 limit 1", [event.bot]);
+      const runningVersion = version?.version;
+      const { rowCount } = runningVersion !== undefined
+        ? await this.options.db.query(
+            `select 1 from bot_collaborators where bot = $1
+             union all
+             select 1 from bot_versions v join app_bots b using (bot)
+             where v.bot = $1 and v.version = $2 and v.released_by is not null and v.released_by <> b.owner
+             limit 1`,
+            [event.bot, runningVersion],
+          )
+        : await this.options.db.query("select 1 from bot_collaborators where bot = $1 limit 1", [event.bot]);
       if (rowCount) throw new HostError("ctx.webhooks is not available on shared bots: only the bot's owner can manage webhooks from the bot's page");
     };
     const host: BotHost = {
