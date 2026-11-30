@@ -2508,13 +2508,15 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               }
             } finally {
               const stats = sqlSession.stats();
-              const bytes = this.ctx.storage.sql.databaseSize;
               if (this.quota.enabledFor(quotaLimits)) {
                 this.quota.recordEvent(
                   stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
                   stats.rowsRead,
                   quotaLimits,
                 );
+              }
+              const bytes = this.ctx.storage.sql.databaseSize;
+              if (this.quota.enabledFor(quotaLimits)) {
                 if (quotaLimits) {
                   this.quota.checkStorageBytes(bytes, maxStorageBytes, { ...quotaLimits, enforceCaps: false });
                 }
