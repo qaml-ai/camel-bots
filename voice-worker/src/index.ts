@@ -176,7 +176,12 @@ export async function resolveGuildRouting(
 
   const pathMatch = url.pathname.match(/^\/voice\/v2\/guilds\/([^/]+)(\/.*)?$/);
   if (pathMatch) {
-    const rawGuild = decodeURIComponent(pathMatch[1]!).trim();
+    let rawGuild: string;
+    try {
+      rawGuild = decodeURIComponent(pathMatch[1]!).trim();
+    } catch {
+      return { guildId: null, forwardRequest: request };
+    }
     if (!isValidGuildId(rawGuild)) {
       return { guildId: null, forwardRequest: request };
     }
@@ -216,6 +221,27 @@ export interface HealthProbe {
   activeCalls: number;
 }
 
+interface TrackedVoiceSession {
+  session: string;
+  app: string;
+  guild: string;
+  callbackUrl: string;
+}
+
+const MAX_TRACKED_SESSIONS = 16;
+const MAX_INSPECT_BODY_BYTES = 65_536;
+const LOST_CALLBACK_TIMEOUT_MS = 5_000;
+
+function isValidCallbackUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !value) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 function parsePositiveInt(raw: string | undefined, fallback: number, min = 1, max = 20): number {
   const n = Number(raw);
   return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
@@ -229,6 +255,9 @@ export class VoiceContainerDO {
   private guildId = "";
   private ready = false;
   private consecutiveNullProbes = 0;
+  private inFlightRequests = 0;
+  private healthProbeSeq = 0;
+  private readonly trackedSessions = new Map<string, TrackedVoiceSession>();
 
   constructor(ctx: VoiceDurableObjectStateLike, env: Env) {
     this.ctx = ctx;
@@ -270,10 +299,11 @@ export class VoiceContainerDO {
     }
 
     const url = new URL(request.url);
-    const isReadOnlyProbe = request.method === "GET" && (url.pathname === "/healthz" || url.pathname === "/metrics");
+    const isGatewayEvent =
+      url.pathname === "/voice/v2/gateway-event" || url.pathname === "/_internal/voice/gateway-event";
 
     // Never cold-start a sleeping container for a gateway signaling event when no call is running in this guild ($0 idle).
-    if (url.pathname === "/voice/v2/gateway-event" && !this.ctx.container?.running) {
+    if (isGatewayEvent && !this.ctx.container?.running) {
       return jsonResponse({ ok: true, ignored: true });
     }
 
@@ -298,16 +328,110 @@ export class VoiceContainerDO {
     headers.delete("host");
     headers.delete(INTERNAL_GUILD_HEADER);
 
-    const forwarded = buildForwardedRequest(containerUrl.toString(), request.method, headers, request.body);
+    const isSessionStart =
+      request.method === "POST" && (url.pathname === "/voice/v2/sessions" || url.pathname === "/voice/v2/start");
+    const isRpc =
+      request.method === "POST" && (url.pathname === "/voice/v2/rpc" || url.pathname === "/internal/voice-v2");
+    const contentType = request.headers.get("content-type") ?? "";
+    const contentLength = Number(request.headers.get("content-length") ?? "0");
+    const shouldInspectJson =
+      (isSessionStart || (isRpc && (!Number.isFinite(contentLength) || contentLength <= MAX_INSPECT_BODY_BYTES))) &&
+      contentType.includes("application/json");
 
-    const response = await container.getTcpPort(VOICE_CONTAINER_PORT).fetch(forwarded);
+    let parsedBody: Record<string, unknown> | null = null;
+    let forwardBody: BodyInit | null = request.body;
+    if (shouldInspectJson) {
+      const rawBytes = await request.arrayBuffer();
+      forwardBody = rawBytes;
+      if (rawBytes.byteLength <= MAX_INSPECT_BODY_BYTES) {
+        try {
+          const parsed = JSON.parse(new TextDecoder().decode(rawBytes)) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            parsedBody = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Malformed JSON will be rejected downstream by the container server.
+        }
+      }
+    }
+
+    const forwarded = buildForwardedRequest(containerUrl.toString(), request.method, headers, forwardBody);
+
+    this.inFlightRequests++;
+    let response: Response;
+    try {
+      response = await container.getTcpPort(VOICE_CONTAINER_PORT).fetch(forwarded);
+    } finally {
+      this.inFlightRequests--;
+    }
+
+    if (response.ok) {
+      this.updateTrackedSessions(request.method, url.pathname, parsedBody);
+    }
 
     // Update inactivity timeout & alarm keepalive schedule based on live health probe.
-    // A transient null health probe must NEVER immediately drop keepalive or delete the alarm.
+    // Never delete the keepalive alarm from fetch(): concurrent requests (e.g. a gateway-event
+    // arriving while startSession is in flight) could observe a stale activeCalls === 0 and
+    // cancel the active call's keepalive alarm. Periodic alarm() handles idle auto-sleep cleanly.
+    const probeSeq = ++this.healthProbeSeq;
     const health = await this.probeHealth(container);
-    await this.applyKeepalivePolicy(container, health, { deleteAlarmOnIdle: !isReadOnlyProbe });
+    if (probeSeq === this.healthProbeSeq) {
+      await this.applyKeepalivePolicy(container, health);
+    }
 
     return response;
+  }
+
+  private updateTrackedSessions(method: string, pathname: string, body: Record<string, unknown> | null): void {
+    if (method === "POST" && (pathname === "/voice/v2/sessions" || pathname === "/voice/v2/start") && body) {
+      const session = typeof body.session === "string" ? body.session.trim() : "";
+      const app = typeof body.app === "string" ? body.app.trim() : "";
+      const guild = typeof body.guild === "string" ? body.guild.trim() : this.guildId;
+      const callbackUrl = body.callbackUrl;
+      if (session && app && guild && isValidCallbackUrl(callbackUrl)) {
+        if (this.trackedSessions.size >= MAX_TRACKED_SESSIONS && !this.trackedSessions.has(session)) {
+          const oldestKey = this.trackedSessions.keys().next().value;
+          if (oldestKey !== undefined) this.trackedSessions.delete(oldestKey);
+        }
+        this.trackedSessions.set(session, { session, app, guild, callbackUrl });
+      }
+      return;
+    }
+
+    if (method === "POST" && (pathname === "/voice/v2/rpc" || pathname === "/internal/voice-v2") && body) {
+      const session = typeof body.session === "string" ? body.session.trim() : "";
+      const command =
+        body.command && typeof body.command === "object" && !Array.isArray(body.command)
+          ? (body.command as Record<string, unknown>)
+          : null;
+      const op = typeof command?.op === "string" ? command.op : "";
+      if (op === "identify" && session && typeof command?.session === "string") {
+        const nextSession = command.session.trim();
+        const existing = this.trackedSessions.get(session);
+        if (existing && nextSession && nextSession !== session) {
+          this.trackedSessions.delete(session);
+          this.trackedSessions.set(nextSession, { ...existing, session: nextSession });
+        }
+      } else if (op === "leave" && session) {
+        this.trackedSessions.delete(session);
+      }
+      return;
+    }
+
+    if (method === "DELETE" && pathname.startsWith("/voice/v2/sessions/")) {
+      const encoded = pathname.slice("/voice/v2/sessions/".length);
+      try {
+        const session = decodeURIComponent(encoded);
+        if (session) this.trackedSessions.delete(session);
+      } catch {
+        // Ignore malformed session id encoding.
+      }
+      return;
+    }
+
+    if (method === "POST" && pathname === "/voice/v2/drain") {
+      this.trackedSessions.clear();
+    }
   }
 
   /**
@@ -328,14 +452,16 @@ export class VoiceContainerDO {
       return;
     }
 
+    const probeSeq = ++this.healthProbeSeq;
     const health = await this.probeHealth(container);
-    await this.applyKeepalivePolicy(container, health, { deleteAlarmOnIdle: false });
+    if (probeSeq === this.healthProbeSeq) {
+      await this.applyKeepalivePolicy(container, health);
+    }
   }
 
   private async applyKeepalivePolicy(
     container: VoiceContainerLike,
     health: HealthProbe | null,
-    options: { deleteAlarmOnIdle: boolean },
   ): Promise<void> {
     if (health === null) {
       this.consecutiveNullProbes++;
@@ -361,9 +487,8 @@ export class VoiceContainerDO {
         }),
       );
       this.consecutiveNullProbes = 0;
-      await container.setInactivityTimeout(this.idleSleepMs);
-      if (options.deleteAlarmOnIdle) {
-        await this.ctx.storage.deleteAlarm();
+      if (this.inFlightRequests === 0) {
+        await container.setInactivityTimeout(this.idleSleepMs);
       }
       return;
     }
@@ -372,12 +497,11 @@ export class VoiceContainerDO {
     if (health.activeCalls > 0) {
       await container.setInactivityTimeout(this.activeKeepaliveMs);
       await this.ctx.storage.setAlarm(Date.now() + this.alarmIntervalMs);
-    } else {
+    } else if (this.inFlightRequests === 0) {
+      this.trackedSessions.clear();
       await container.setInactivityTimeout(this.idleSleepMs);
-      if (options.deleteAlarmOnIdle) {
-        await this.ctx.storage.deleteAlarm();
-      }
-      // Do NOT reschedule alarm — container auto-sleeps after IDLE_SLEEP_MS ($0 idle).
+      // Do NOT delete or reschedule alarm — any pending alarm will observe activeCalls === 0
+      // and stop rescheduling, allowing the container to auto-sleep after IDLE_SLEEP_MS ($0 idle).
     }
   }
 
@@ -432,12 +556,61 @@ export class VoiceContainerDO {
     );
   }
 
+  private async notifyLostSessions(
+    sessions: readonly TrackedVoiceSession[],
+    reason: "container_exited" | "container_crashed",
+  ): Promise<void> {
+    await Promise.allSettled(
+      sessions.map(async (entry) => {
+        try {
+          const res = await fetch(entry.callbackUrl, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              [INTERNAL_SECRET_HEADER]: this.env.INTERNAL_SECRET,
+            },
+            body: JSON.stringify({
+              type: "lost",
+              session: entry.session,
+              app: entry.app,
+              guild: entry.guild,
+              payload: { reason },
+            }),
+            signal: AbortSignal.timeout(LOST_CALLBACK_TIMEOUT_MS),
+          });
+          await res.arrayBuffer().catch(() => {});
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              type: "cf_voice_container_lost_callback_failed",
+              guild: entry.guild,
+              session: entry.session,
+              reason,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+        }
+      }),
+    );
+  }
+
   private observeExit(): void {
     if (this.monitoring || !this.ctx.container) return;
+    const handleSettle = (reason: "container_exited" | "container_crashed") => {
+      this.monitoring = undefined;
+      this.ready = false;
+      this.consecutiveNullProbes = 0;
+      const lost = [...this.trackedSessions.values()];
+      this.trackedSessions.clear();
+      if (lost.length > 0) {
+        this.ctx.waitUntil(this.notifyLostSessions(lost, reason));
+      }
+    };
     this.monitoring = this.ctx.container
       .monitor()
       .then(() => {
         console.log(JSON.stringify({ type: "cf_voice_container_exited", guild: this.guildId || null }));
+        handleSettle("container_exited");
       })
       .catch((error: unknown) => {
         console.error(
@@ -447,11 +620,7 @@ export class VoiceContainerDO {
             error: error instanceof Error ? error.message : String(error),
           }),
         );
-      })
-      .finally(() => {
-        this.monitoring = undefined;
-        this.ready = false;
-        this.consecutiveNullProbes = 0;
+        handleSettle("container_crashed");
       });
     this.ctx.waitUntil(this.monitoring);
   }

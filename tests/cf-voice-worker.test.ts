@@ -65,13 +65,16 @@ class FakeContainer {
   private remainingBootFailures: number;
   private readonly failHealthProbesRef?: { value: boolean };
   private readonly onForward?: (request: Request) => Promise<Response> | Response;
+  private readonly onHealthProbe?: () => Promise<Response> | Response;
   private monitorResolve?: () => void;
+  private monitorReject?: (error: unknown) => void;
 
-  constructor(options: FakeContainerOptions) {
+  constructor(options: FakeContainerOptions & { onHealthProbe?: () => Promise<Response> | Response }) {
     this.activeCallsRef = options.activeCallsRef;
     this.remainingBootFailures = options.bootDelayProbes ?? 0;
     this.failHealthProbesRef = options.failHealthProbesRef;
     this.onForward = options.onForward;
+    this.onHealthProbe = options.onHealthProbe;
   }
 
   start(opts?: { enableInternet?: boolean; env?: Record<string, string> }): void {
@@ -84,14 +87,20 @@ class FakeContainer {
   }
 
   monitor(): Promise<void> {
-    return new Promise<void>((resolve) => {
+    return new Promise<void>((resolve, reject) => {
       this.monitorResolve = resolve;
+      this.monitorReject = reject;
     });
   }
 
   simulateExit(): void {
     this.running = false;
     this.monitorResolve?.();
+  }
+
+  simulateCrash(error: Error = new Error("container OOM")): void {
+    this.running = false;
+    this.monitorReject?.(error);
   }
 
   getTcpPort(port: number) {
@@ -102,6 +111,9 @@ class FakeContainer {
         const url = new URL(req.url);
         if (req.method === "GET" && url.pathname === "/healthz") {
           this.healthProbes++;
+          if (this.onHealthProbe) {
+            return this.onHealthProbe();
+          }
           if (this.remainingBootFailures > 0) {
             this.remainingBootFailures--;
             throw new Error("ECONNREFUSED");
@@ -1727,4 +1739,198 @@ test("voice-worker/server.ts sync_occupants reconciles mid-autojoin users while 
   } finally {
     await handle.close();
   }
+});
+
+test("VoiceContainerDO does not delete keepalive alarm or clobber activeKeepaliveMs when gateway-event races with startSession", async () => {
+  const activeCallsRef = { value: 0 };
+  let releaseGatewayProbe!: () => void;
+  const gatewayProbeHeld = new Promise<void>((resolve) => { releaseGatewayProbe = resolve; });
+  let gatewayProbeStarted!: () => void;
+  const gatewayProbeEntered = new Promise<void>((resolve) => { gatewayProbeStarted = resolve; });
+  let probeCall = 0;
+
+  const container = new FakeContainer({
+    activeCallsRef,
+    onForward: async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/voice/v2/sessions") {
+        activeCallsRef.value = 1;
+        return new Response(JSON.stringify({ ok: true, activeCalls: 1 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+    onHealthProbe: async () => {
+      probeCall++;
+      // Probe 1 is container boot readiness during startAndWait().
+      // Probe 2 is from the racing /voice/v2/gateway-event: hold it returning stale activeCalls: 0
+      // until after /voice/v2/sessions finishes with activeCalls: 1!
+      if (probeCall === 2) {
+        gatewayProbeStarted();
+        await gatewayProbeHeld;
+        return new Response(JSON.stringify({ ok: true, activeCalls: 0 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, activeCalls: activeCallsRef.value }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  container.running = true; // Container is warm from a recently ended call.
+  const state = new FakeDurableObjectState(container);
+  const doInstance = new VoiceContainerDO(state, {
+    VOICE_CONTAINER: createMockNamespace().namespace,
+    INTERNAL_SECRET: "race-secret",
+  });
+
+  const headers = {
+    "content-type": "application/json",
+    "x-internal-secret": "race-secret",
+    "x-cf-voice-guild-id": "555444333222111000",
+  };
+
+  // Start gateway-event first; its health probe stalls while activeCalls was 0.
+  const gwPromise = doInstance.fetch(
+    new Request("https://voice.example.com/voice/v2/gateway-event", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ type: "VOICE_STATE_UPDATE", app: "1", guild: "555444333222111000", data: {} }),
+    }),
+  );
+  await gatewayProbeEntered;
+
+  // Concurrent startSession starts a live call, sets 3m keepalive and 60s alarm.
+  const startRes = await doInstance.fetch(
+    new Request("https://voice.example.com/voice/v2/sessions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ session: "vc_race", app: "1", guild: "555444333222111000" }),
+    }),
+  );
+  assert.equal(startRes.status, 200);
+  assert.equal(container.inactivityTimeouts.at(-1), DEFAULT_ACTIVE_KEEPALIVE_MS);
+  const alarmAfterStart = state.alarmAt;
+  assert.ok(alarmAfterStart !== null, "startSession must arm keepalive alarm");
+
+  // Release the stale gateway-event probe (activeCalls: 0): it must NOT delete the alarm or shrink timeout!
+  releaseGatewayProbe();
+  const gwRes = await gwPromise;
+  assert.equal(gwRes.status, 200);
+  assert.equal(state.alarmAt, alarmAfterStart, "stale gateway-event probe must not delete active call alarm");
+  assert.equal(
+    container.inactivityTimeouts.at(-1),
+    DEFAULT_ACTIVE_KEEPALIVE_MS,
+    "stale gateway-event probe must not downgrade activeKeepaliveMs to idleSleepMs",
+  );
+});
+
+test("Voice Worker returns HTTP 400 (not 500) on malformed percent-encoding in /voice/v2/guilds/:guildId", async () => {
+  const { namespace } = createMockNamespace();
+  const res = await voiceWorkerModule.default.fetch(
+    new Request("https://voice.example.com/voice/v2/guilds/%E0%A4%A/rpc", {
+      method: "POST",
+      headers: { "x-internal-secret": "route-secret" },
+    }),
+    { VOICE_CONTAINER: namespace, INTERNAL_SECRET: "route-secret" },
+  );
+  assert.equal(res.status, 400);
+});
+
+test("VoiceContainerDO notifies callbackUrl once with lost on container crash for tracked active sessions (after identify re-key), and not after clean idle", async (t) => {
+  const callbacks: Array<{ url: string; secret: string | null; body: Record<string, unknown> }> = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    callbacks.push({
+      url: String(input),
+      secret: headers.get("x-internal-secret"),
+      body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+    });
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  });
+  t.mock.method(console, "error", () => {});
+
+  const activeCallsRef = { value: 1 };
+  const container = new FakeContainer({ activeCallsRef });
+  const state = new FakeDurableObjectState(container);
+  const doInstance = new VoiceContainerDO(state, {
+    VOICE_CONTAINER: createMockNamespace().namespace,
+    INTERNAL_SECRET: "crash-secret",
+  });
+  const headers = {
+    "content-type": "application/json",
+    "x-internal-secret": "crash-secret",
+    "x-cf-voice-guild-id": "888777666555444333",
+  };
+
+  await doInstance.fetch(
+    new Request("https://voice.example.com/voice/v2/sessions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "pending_crash_1",
+        app: "app_1",
+        guild: "888777666555444333",
+        callbackUrl: "https://bots.camelai.com/_internal/voice/callback",
+      }),
+    }),
+  );
+  // Identify re-keys pending_crash_1 -> vc_crash_1.
+  await doInstance.fetch(
+    new Request("https://voice.example.com/voice/v2/rpc", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "pending_crash_1",
+        app: "app_1",
+        guild: "888777666555444333",
+        command: { op: "identify", session: "vc_crash_1" },
+      }),
+    }),
+  );
+
+  // Crash container while active: monitor() rejects -> sends exactly one lost callback for vc_crash_1.
+  container.simulateCrash(new Error("SIGKILL OOM"));
+  await Promise.allSettled(state.waitUntilPromises);
+  // Drain any nested waitUntil scheduled by handleSettle.
+  await Promise.allSettled(state.waitUntilPromises);
+
+  assert.equal(callbacks.length, 1);
+  assert.equal(callbacks[0]!.url, "https://bots.camelai.com/_internal/voice/callback");
+  assert.equal(callbacks[0]!.secret, "crash-secret");
+  assert.deepEqual(callbacks[0]!.body, {
+    type: "lost",
+    session: "vc_crash_1",
+    app: "app_1",
+    guild: "888777666555444333",
+    payload: { reason: "container_crashed" },
+  });
+
+  // Start a second session, end it cleanly (activeCalls -> 0), then exit container -> zero spurious lost callbacks.
+  activeCallsRef.value = 1;
+  await doInstance.fetch(
+    new Request("https://voice.example.com/voice/v2/sessions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        session: "vc_clean_2",
+        app: "app_1",
+        guild: "888777666555444333",
+        callbackUrl: "https://bots.camelai.com/_internal/voice/callback",
+      }),
+    }),
+  );
+  activeCallsRef.value = 0;
+  await doInstance.alarm();
+  container.simulateExit();
+  await Promise.allSettled(state.waitUntilPromises);
+  await Promise.allSettled(state.waitUntilPromises);
+  assert.equal(callbacks.length, 1, "clean idle exit must not emit a duplicate lost callback");
 });

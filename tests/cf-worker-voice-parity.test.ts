@@ -931,3 +931,64 @@ test("Finding 4: delayed pending_* lost callback from an old join cannot delete 
   assert.equal(liveRow?.state, "live");
   assert.match(String(liveRow?.session), /^vc_parity_/);
 });
+
+test("handleCallback('turn') ignores stale sessions so late turns are never attributed to a newer bot in the same guild", async () => {
+  const guild = "444000444000444006";
+  const channel = "555000555000555006";
+  await seedBot({
+    id: "parity-turn-bot-a",
+    name: "Turn Bot A",
+    guild,
+    manifest: { voice: { speak: true } },
+  });
+  await seedBot({
+    id: "parity-turn-bot-b",
+    name: "Turn Bot B",
+    guild,
+    manifest: { voice: { speak: true } },
+  });
+
+  const { controller } = makeHarness({
+    guildChannelMap: { [channel]: { guild_id: guild } },
+  });
+
+  // Bot B currently owns the live voice call on (SHARED_APP, guild).
+  await controller.join("parity-turn-bot-b", channel, { speak: true });
+  const { rows: [liveRow] } = await db.query<{ session: string }>(
+    "select session from voice_calls where app = $1 and guild = $2",
+    [SHARED_APP, guild],
+  );
+  const currentSession = liveRow!.session;
+  const staleSession = "vc_stale_bot_a_session";
+  const staleTurnId = "turn-stale-from-bot-a";
+  const liveTurnId = "turn-live-from-bot-b";
+  const now = Date.now();
+
+  // 1) A late `turn` callback for an earlier session on the same (app, guild) must be ignored!
+  await controller.handleCallback({
+    type: "turn",
+    session: staleSession,
+    app: SHARED_APP,
+    guild,
+    payload: { id: staleTurnId, speechEndAt: now - 500, askedAt: now - 400, firstAudioAt: now - 100 },
+  });
+  const { rows: staleRows } = await db.query<{ id: string; bot: string }>(
+    "select id, bot from voice_turns where id = $1",
+    [staleTurnId],
+  );
+  assert.equal(staleRows.length, 0, "late turn callback for mismatched session must not be recorded under newer bot");
+
+  // 2) A matching `turn` callback for the current live session is recorded under Bot B.
+  await controller.handleCallback({
+    type: "turn",
+    session: currentSession,
+    app: SHARED_APP,
+    guild,
+    payload: { id: liveTurnId, speechEndAt: now - 300, askedAt: now - 200, firstAudioAt: now - 50 },
+  });
+  const { rows: liveRows } = await db.query<{ id: string; bot: string; session: string }>(
+    "select id, bot, session from voice_turns where id = $1",
+    [liveTurnId],
+  );
+  assert.deepEqual(liveRows, [{ id: liveTurnId, bot: "parity-turn-bot-b", session: currentSession }]);
+});
