@@ -20,6 +20,7 @@
  * identically in Cloudflare Workers (`wrangler`) and Node 22 unit tests (`--experimental-strip-types`).
  */
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { HIDDEN_CHANNEL_NAME } from "../../src/discord/api.ts";
 import { VoiceStates, type VoiceChange, type VoiceOccupant } from "../../src/discord/server-events.ts";
 
@@ -1757,8 +1758,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function isAuthorized(request: Request, secret?: string): boolean {
-  if (!secret) return true;
-  return request.headers.get("x-internal-secret") === secret;
+  const provided = request.headers.get("x-internal-secret");
+  if (!provided || !secret) return false;
+  return timingSafeEqual(
+    createHash("sha256").update(provided).digest(),
+    createHash("sha256").update(secret).digest(),
+  );
 }
 
 /**
@@ -1814,6 +1819,9 @@ export class SharedGatewayDO {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (!this.#env.INTERNAL_SECRET) {
+      return jsonResponse({ error: "gateway_unavailable" }, 503);
+    }
     if (!isAuthorized(request, this.#env.INTERNAL_SECRET)) {
       return jsonResponse({ error: "forbidden" }, 403);
     }

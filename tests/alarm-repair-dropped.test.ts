@@ -127,3 +127,90 @@ test("a window of 1,500 drops is repaired in pages, each drop once, however many
   const again = await sweep(false);
   assert.deepEqual([again.armed, again.repaired], [0, 1500]);
 });
+
+test("guild isolation: ran_since, payload lookup, alarm_repaired dedup, and insert-only re-arm never leak or overwrite newer alarms", async () => {
+  const { db, schedules, repair, dropped } = await setup();
+  const G1 = "200000000000000001";
+  const G2 = "200000000000000002";
+  const by = { by: "operator", via: "test" };
+
+  // 1) Cross-guild ran_since: both G1 and G2 dropped "tick" at the same timestamp, only G1 ran since.
+  //    G1 must be skipped as rearmed, G2 must still be repaired.
+  const sameAt = "2026-11-28T12:00:00Z";
+  await dropped("live", "tick", sameAt, { reason: "taken", guild: G1, data: { g: "G1" } });
+  await dropped("live", "tick", sameAt, { reason: "taken", guild: G2, data: { g: "G2" } });
+  await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, name, guild, at) values ('live', 1, 'schedule', true, 5, 'n', 'tick', $1, '2026-11-28T12:05:00Z')", [G1]);
+
+  // 2) Cross-guild payload lookup + explicit null global alarm:
+  //    Explicit global alarm (guild: null, data: null) must NOT pick up G2's payload or become guild G2.
+  await dropped("live", "shared", "2026-11-28T13:00:00Z", { reason: "taken", guild: null, data: null });
+  const { rows: [evG2] } = await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, name, guild, at) values ('live', 1, 'schedule', false, 5, 'n', 'shared', $1, '2026-11-28T12:55:00Z') returning id", [G2]);
+  await db.query("insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at) values ($1, 'live', 'schedule', 'shared', false, $2, '2026-11-28T12:55:00Z')", [evG2.id, JSON.stringify({ kind: "schedule", name: "shared", once: true, guild: G2, data: { secret: "from-G2" } })]);
+
+  // 3) Guild-scoped payload lookup when drop has explicit guild G1 and data: null:
+  //    Must pick G1's payload, NOT a newer G2 payload of the same alarm name.
+  await dropped("live", "scoped-nodata", "2026-11-28T14:00:00Z", { reason: "taken", guild: G1, data: null });
+  const { rows: [evScopedG1] } = await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, name, guild, at) values ('live', 1, 'schedule', false, 5, 'n', 'scoped-nodata', $1, '2026-11-28T13:50:00Z') returning id", [G1]);
+  const { rows: [evScopedG2] } = await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, name, guild, at) values ('live', 1, 'schedule', false, 5, 'n', 'scoped-nodata', $1, '2026-11-28T13:55:00Z') returning id", [G2]);
+  await db.query("insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at) values ($1, 'live', 'schedule', 'scoped-nodata', false, $2, '2026-11-28T13:50:00Z')", [evScopedG1.id, JSON.stringify({ kind: "schedule", name: "scoped-nodata", once: true, guild: G1, data: { owner: "G1" } })]);
+  await db.query("insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at) values ($1, 'live', 'schedule', 'scoped-nodata', false, $2, '2026-11-28T13:55:00Z')", [evScopedG2.id, JSON.stringify({ kind: "schedule", name: "scoped-nodata", once: true, guild: G2, data: { owner: "G2" } })]);
+
+  // 4) Same bot, name, droppedAt across two guilds where G1 was already repaired:
+  //    G1 must be skipped as repaired, G2 must still be repaired!
+  const dupAt = "2026-11-28T15:00:00Z";
+  await dropped("live", "dup", dupAt, { reason: "taken", guild: G1, data: { which: 1 } });
+  await dropped("live", "dup", dupAt, { reason: "taken", guild: G2, data: { which: 2 } });
+  await db.query("insert into ops_events (kind, subject, detail, at) values ('alarm_repaired', 'live', $1, $2)", [
+    { name: "dup", guild: G1, droppedAt: "2026-11-28T15:00:00.000Z", repair: ALARM_CHAIN_REPAIR }, dupAt,
+  ]);
+
+  // 5) Legacy pre-guild drop (no `guild` key in detail) can still fall back to payload_guild.
+  await dropped("live", "legacy", "2026-11-25T10:00:00Z");
+  const { rows: [evLegacy] } = await db.query("insert into bot_events (bot, version, kind, ok, wall_ms, node, name, guild, at) values ('live', 1, 'schedule', false, 5, 'n', 'legacy', $1, '2026-11-25T09:55:00Z') returning id", [G1]);
+  await db.query("insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at) values ($1, 'live', 'schedule', 'legacy', false, $2, '2026-11-25T09:55:00Z')", [evLegacy.id, JSON.stringify({ kind: "schedule", name: "legacy", once: true, guild: G1, data: { legacy: true } })]);
+
+  const run = await repair.repair({ dryRun: false, since: SINCE, ...by });
+  assert.deepEqual([run.armed, run.skipped], [5, { notLive: 0, rearmed: 1, repaired: 1 }]);
+
+  const rows = (await db.query<{ name: string; guild: string | null; data: unknown }>(
+    "select name, guild, data from bot_schedules where bot = 'live' order by name, guild nulls first",
+  )).rows;
+  assert.deepEqual(rows, [
+    { name: "dup", guild: G2, data: { which: 2 } },
+    { name: "legacy", guild: G1, data: { legacy: true } },
+    { name: "scoped-nodata", guild: G1, data: { owner: "G1" } },
+    { name: "shared", guild: null, data: null },
+    { name: "tick", guild: G2, data: { g: "G2" } },
+  ]);
+
+  // Second run skips everything as repaired (including the legacy drop whose guild came from payload_guild) even after alarms fire.
+  await db.query("delete from bot_schedules where bot = 'live'");
+  const again = await repair.repair({ dryRun: false, since: SINCE, ...by });
+  assert.deepEqual([again.armed, again.skipped], [0, { notLive: 0, rearmed: 1, repaired: 6 }]);
+
+  // 6) Insert-only re-arm race: if the bot sets a newer alarm right before atIfAbsent executes,
+  //    the newer alarm must NOT be overwritten and no alarm_repaired event may be written.
+  await dropped("live", "raced", "2026-11-28T16:00:00Z", { reason: "taken", guild: G1, data: { old: true } });
+  const racedAt = new Date(Date.now() + 600_000);
+  const origAtIfAbsent = schedules.atIfAbsent.bind(schedules);
+  const racedRepair = new AlarmRepair({
+    db,
+    node: "test-node",
+    schedules: {
+      async atIfAbsent(bot, name, when, data, guild, server) {
+        if (name === "raced") await schedules.at(bot, "raced", racedAt.toISOString(), { fresh: true }, G1);
+        return origAtIfAbsent(bot, name, when, data, guild, server);
+      },
+    },
+  });
+  const racedView = await racedRepair.repair({ dryRun: false, since: SINCE, ...by });
+  assert.equal(racedView.armed, 0);
+  assert.equal(racedView.skipped.rearmed, 2);
+  const { rows: [kept] } = await db.query<{ data: unknown; fire_at: Date }>(
+    "select data, fire_at from bot_schedules where bot = 'live' and name = 'raced' and guild = $1",
+    [G1],
+  );
+  assert.deepEqual(kept.data, { fresh: true });
+  assert.equal(kept.fire_at.getTime(), racedAt.getTime());
+  assert.equal((await db.query("select count(*)::int as n from ops_events where kind = 'alarm_repaired' and detail->>'name' = 'raced'")).rows[0].n, 0);
+});

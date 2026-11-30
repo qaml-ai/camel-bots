@@ -61,11 +61,14 @@ export async function body<S extends z.ZodType>(request: Request, schema: S,
   return parseBody(value, schema, invalid);
 }
 
-/** Read a small public request without buffering more than its byte limit, including chunked bodies. */
-export async function bodyLimited<S extends z.ZodType>(request: Request, schema: S, maxBytes: number): Promise<z.infer<S>> {
-  const tooLarge = () => new ApiError(413, "body_too_large", `The body must be at most ${maxBytes} bytes. Send a smaller request.`);
+/** Read a request body into a `Uint8Array` without buffering more than `maxBytes`, including chunked bodies. */
+export async function readBodyBytes(request: Request, maxBytes: number, code = "body_too_large"): Promise<Uint8Array> {
+  const tooLarge = () => new ApiError(413, code, `The body must be at most ${maxBytes} bytes. Send a smaller request.`);
   const declared = request.headers.get("content-length");
-  if (declared !== null && Number(declared) > maxBytes) throw tooLarge();
+  if (declared !== null) {
+    const n = Number(declared);
+    if (Number.isFinite(n) && n > maxBytes) throw tooLarge();
+  }
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -88,6 +91,12 @@ export async function bodyLimited<S extends z.ZodType>(request: Request, schema:
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return bytes;
+}
+
+/** Read a small public request without buffering more than its byte limit, including chunked bodies. */
+export async function bodyLimited<S extends z.ZodType>(request: Request, schema: S, maxBytes: number): Promise<z.infer<S>> {
+  const bytes = await readBodyBytes(request, maxBytes);
   let value: unknown;
   try { value = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw badRequest("The body must be JSON"); }
   return parseBody(value, schema);

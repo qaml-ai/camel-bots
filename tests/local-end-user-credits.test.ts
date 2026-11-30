@@ -530,3 +530,165 @@ test("local credits: remaining() clamps expired-lot subtraction identically to e
   assert.deepEqual(beforeExpire, afterExpire);
   assert.equal((await credits.local!.get(owner, [BUILDER_BUCKET], expAt + 1)).balance, 0);
 });
+
+test("sweepV2Runs retains & rotates >24h active running runs until terminal, settles >7d zombie running runs, and quarantines >7d unknown runs", async t => {
+  const credits = makeCredits();
+  await credits.configure();
+  const owner = "local-sweep-rotate";
+  await credits.grant(owner, { amount: microUsd(2.0), key: "grant:sweep-rotate" });
+  const baseNow = Date.parse("2026-11-29T12:00:00Z");
+
+  // Clean any leftover rows from earlier tests in this file.
+  await db.query("delete from end_user_v2_runs");
+
+  // 1) Two unknown (<7d) runs and one running (<24h) run at the head, followed by a newer completed run behind them.
+  await db.query(
+    `insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values
+      ('run_unk_1', 'agt_1', $1, $2, $3),
+      ('run_unk_2', 'agt_1', $1, $2, $4),
+      ('run_act_1', 'agt_1', $1, $2, $5),
+      ('run_done_behind', 'agt_1', $1, $2, $6)`,
+    [owner, BUILDER_BUCKET, new Date(baseNow - 4 * 3600_000), new Date(baseNow - 3 * 3600_000), new Date(baseNow - 2 * 3600_000), new Date(baseNow - 1 * 3600_000)],
+  );
+
+  const seen: string[] = [];
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    const id = url.split("/").pop()!;
+    seen.push(id);
+    if (id.startsWith("run_unk_")) return new Response(null, { status: 500 });
+    if (id === "run_act_1") return Response.json({ status: "running", usage: { costUsd: 0.05 } });
+    if (id === "run_done_behind") return Response.json({ status: "completed", startedAt: baseNow - 3600_000, usage: { costUsd: 0.8 } });
+    return new Response(null, { status: 404 });
+  };
+
+  // Sweep 1 (limit=2): reads the two unknown runs, rotates their last_checked_at so they don't wedge the head.
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", fakeFetch, 2, baseNow), 0);
+  assert.deepEqual(seen, ["run_unk_1", "run_unk_2"]);
+
+  // Sweep 2 (limit=2): MUST reach run_act_1 and run_done_behind (nulls first!), settling run_done_behind!
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", fakeFetch, 2, baseNow + 60_000), 1);
+  assert.deepEqual(seen.slice(2), ["run_act_1", "run_done_behind"]);
+  // $0.60 free builder allowance + $0.20 raw * 1.75 = $0.35 charged -> $1.65 balance left.
+  assert.equal((await credits.get(owner)).balance, microUsd(1.65));
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_done_behind'")).rowCount, 0);
+
+  // 2) Active >24h (25h) running run MUST NOT be prematurely settled under `v2run:<id>` or deleted:
+  //    rotate its last_checked_at so newer runs behind it still sweep, retain tracking, and bill the full final
+  //    cost once it actually finishes later at a higher spend.
+  await db.query("delete from end_user_v2_runs");
+  await db.query(
+    `insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values
+      ('run_long_running', 'agt_1', $1, $2, $3),
+      ('run_after_long', 'agt_1', $1, $2, $4)`,
+    [owner, BUILDER_BUCKET, new Date(baseNow - 25 * 3600_000), new Date(baseNow - 1 * 3600_000)],
+  );
+  let longFinished = false;
+  const longSeen: string[] = [];
+  const longFetch: typeof fetch = async (input) => {
+    const id = String(input).split("/").pop()!;
+    longSeen.push(id);
+    if (id === "run_long_running") {
+      return Response.json(
+        longFinished
+          ? { status: "completed", startedAt: baseNow - 25 * 3600_000, usage: { costUsd: 0.5 } }
+          : { status: "running", startedAt: baseNow - 25 * 3600_000, usage: { costUsd: 0.2 } },
+      );
+    }
+    if (id === "run_after_long") {
+      return Response.json({ status: "completed", startedAt: baseNow - 3600_000, usage: { costUsd: 0.1 } });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const previewLong = await credits.previewV2Runs(db, "https://v2.invalid", "key", longFetch, 1, baseNow);
+  assert.equal(previewLong.running, 1);
+  assert.equal(previewLong.stale, 0);
+  assert.equal(previewLong.settleUsd, 0);
+  longSeen.length = 0;
+
+  // Sweep with limit=1 checks the 25h running run, rotates it without settling/deleting.
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", longFetch, 1, baseNow), 0);
+  assert.deepEqual(longSeen, ["run_long_running"]);
+  assert.equal((await credits.get(owner)).balance, microUsd(1.65));
+  const { rows: [keptLong] } = await db.query("select last_checked_at from end_user_v2_runs where run_id = 'run_long_running'");
+  assert.ok(keptLong?.last_checked_at, "25h running run must stay tracked with updated last_checked_at");
+
+  // Next sweep with limit=1 rotates past run_long_running and settles run_after_long ($0.10 * 1.75 = $0.175 -> $1.475 left).
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", longFetch, 1, baseNow + 60_000), 1);
+  assert.deepEqual(longSeen.slice(1), ["run_after_long"]);
+  assert.equal((await credits.get(owner)).balance, microUsd(1.475));
+
+  // Once run_long_running actually finishes at 26h with higher final cost ($0.50), full $0.50 is billed ($0.875 charged -> $0.60 left).
+  longFinished = true;
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", longFetch, 10, baseNow + 3600_000), 1);
+  assert.equal((await credits.get(owner)).balance, microUsd(0.6));
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_long_running'")).rowCount, 0);
+
+  // 3) Zombie >7d running run settles accrued cost, removes tracking row, and writes a v2_run_abandoned ops event.
+  const errLog = t.mock.method(console, "error", () => {});
+  await db.query(
+    "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values ('run_zombie_running', 'agt_1', $1, $2, $3)",
+    [owner, BUILDER_BUCKET, new Date(baseNow - 8 * 24 * 3600_000)],
+  );
+  const zombieFetch: typeof fetch = async () => Response.json({ status: "running", startedAt: baseNow - 8 * 24 * 3600_000, usage: { costUsd: 0.2 } });
+  const previewZombie = await credits.previewV2Runs(db, "https://v2.invalid", "key", zombieFetch, 10, baseNow);
+  assert.equal(previewZombie.stale, 1);
+  assert.equal(previewZombie.running, 0);
+  assert.equal(previewZombie.rawUsd, 0.2);
+  assert.equal(previewZombie.settleUsd, 0.2);
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", zombieFetch, 10, baseNow), 1);
+  // $0.20 raw * 1.75 = $0.35 charged -> $0.25 balance left, row deleted, ops event recorded.
+  assert.equal((await credits.get(owner)).balance, microUsd(0.25));
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_zombie_running'")).rowCount, 0);
+  const { rows: zombieAbandoned } = await db.query("select subject, detail from ops_events where kind = 'v2_run_abandoned' and detail->>'runId' = 'run_zombie_running'");
+  assert.equal(zombieAbandoned.length, 1);
+  assert.equal(zombieAbandoned[0].subject, owner);
+  assert.equal(zombieAbandoned[0].detail.state, "running");
+
+  // 4) Persistently unknown run >7 days old is quarantined/deleted and writes a v2_run_abandoned ops event.
+  await db.query(
+    "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values ('run_unk_old', 'agt_1', $1, $2, $3)",
+    [owner, BUILDER_BUCKET, new Date(baseNow - 8 * 24 * 3600_000)],
+  );
+  const failFetch: typeof fetch = async () => new Response(null, { status: 502 });
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", failFetch, 10, baseNow), 0);
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_unk_old'")).rowCount, 0);
+  const { rows: abandoned } = await db.query("select subject, detail from ops_events where kind = 'v2_run_abandoned' and detail->>'runId' = 'run_unk_old'");
+  assert.equal(abandoned.length, 1);
+  assert.equal(abandoned[0].subject, owner);
+  assert.equal(abandoned[0].detail.status, 502);
+  assert.ok(errLog.mock.callCount() >= 2);
+});
+
+test("configure isolates per-user applyAllowances failures, still applies remaining users, and throws AggregateError", async t => {
+  const uFail = "cfg-u1-fail";
+  const uOk = "cfg-u2-ok";
+  const teamOk = "cfg-team-ok";
+  await db.query(
+    "insert into users (id, name, ai_daily_usd) values ($1, 'Fail', 5), ($2, 'Ok', 5) on conflict (id) do update set ai_daily_usd = excluded.ai_daily_usd",
+    [uFail, uOk],
+  );
+  const credits = makeCredits({ team: [teamOk] });
+  const origApply = credits.applyAllowances.bind(credits);
+  const applied: string[] = [];
+  t.mock.method(console, "error", () => {});
+  t.mock.method(credits, "applyAllowances", async (owner: string, now?: Date, change?: any) => {
+    if (owner === uFail) throw new Error("boom for uFail");
+    applied.push(owner);
+    return origApply(owner, now, change);
+  });
+
+  await assert.rejects(
+    () => credits.configure(),
+    (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors.length, 1);
+      assert.match(error.message, new RegExp(uFail));
+      return true;
+    },
+  );
+  assert.ok(applied.includes(uOk), "subsequent DB user still got overrides applied");
+  assert.ok(applied.includes(teamOk), "subsequent team user still got overrides applied");
+  assert.equal((await credits.remaining(uOk, botBucket("b1"))).rawUsd, 5);
+  assert.equal((await credits.remaining(teamOk, BUILDER_BUCKET)).rawUsd, 1_000);
+});

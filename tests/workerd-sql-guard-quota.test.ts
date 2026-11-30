@@ -1,0 +1,622 @@
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import path from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { describe, it } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { ShardQuotaTracker, type SqliteCapObservation } from "../workerd/src/shard-quota.ts";
+
+// Stub Cloudflare Workers runtime & QuickJS WASM imports so Node 22 can directly import
+// and unit-test `checkSqlStatement`, `NativeSqlSession`, and `BotShardDO` from `workerd/src/bot-shard-do.ts`.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "cloudflare:workers") {
+      return {
+        shortCircuit: true,
+        url: "data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }",
+      };
+    }
+    if (specifier === "./quickjs-engine.ts" || specifier.endsWith("/quickjs-engine.ts")) {
+      return {
+        shortCircuit: true,
+        url: "data:text/javascript,export function attachExecWebSocket() { throw new Error('stub'); }",
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+interface BotShardDoExports {
+  checkSqlStatement(
+    sql: string,
+    readOnly: boolean,
+    opts?: { trusted?: boolean; objectExists?: (type: string, name: string) => boolean },
+  ): { isWrite: boolean; isQuery: boolean; readOnlyNoop?: boolean };
+  NativeSqlSession: new (
+    storage: FakeDoStorage,
+    opts?: {
+      readOnly?: boolean;
+      trusted?: boolean;
+      maxStorageBytes?: number;
+      directWrites?: boolean;
+      quota?: ShardQuotaTracker;
+    },
+  ) => {
+    exec(sql: string, rawParams?: unknown[]): Promise<{ changes: number; lastInsertRowid: number | null }>;
+    query(sql: string, rawParams?: unknown[]): Promise<Record<string, unknown>[]>;
+    batch(
+      statements: ReadonlyArray<{ sql: string; params?: unknown[] }>,
+    ): Promise<Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }>>;
+    begin(): Promise<number>;
+    commit(depth?: number): Promise<null>;
+    rollback(depth?: number): Promise<null>;
+    commitEvent(options?: { delivery?: string }): { wrote: boolean; deliveryRecorded: boolean };
+    hasCommittedWrites(): boolean;
+    abortAll(): void;
+    stats(): {
+      stmts: number;
+      rowsRead: number;
+      rowsWritten: number;
+      dryRowsWritten: number;
+      deliveryRowsWritten: number;
+    };
+  };
+  BotShardDO: new (
+    ctx: { storage: FakeDoStorage },
+    env: Record<string, string | undefined>,
+  ) => {
+    fetch(request: Request): Promise<Response>;
+    createExecSession(opts: {
+      nativeSql: boolean;
+      readOnly: boolean;
+      maxStorageBytes: number;
+      delivery?: string;
+      directWrites: boolean;
+      memoryLimitBytes?: number;
+    }): {
+      onBeforeExecute?: (
+        signal: AbortSignal,
+        notifyQueued: () => void,
+      ) => Promise<Record<string, unknown> | void> | Record<string, unknown> | void;
+      onAfterExecute?: (
+        outcome:
+          | { ok: true; result: Record<string, unknown> }
+          | { ok: false; error: unknown },
+      ) => Promise<void> | void;
+      interceptTool?: (name: string, rawArgs: unknown) => Promise<unknown> | undefined;
+      onCleanup?: () => Promise<void> | void;
+    };
+  };
+}
+
+interface FakeSqlCursor extends Iterable<Record<string, unknown>> {
+  toArray(): Record<string, unknown>[];
+  readonly rowsRead: number;
+  readonly rowsWritten: number;
+}
+
+interface FakeDoStorage {
+  sql: {
+    exec(query: string, ...bindings: unknown[]): FakeSqlCursor;
+    readonly databaseSize: number;
+  };
+  transactionSync<T>(fn: () => T): T;
+  getAlarm(): Promise<number | null>;
+  deleteAlarm(): Promise<void>;
+  deleteAll(): Promise<void>;
+}
+
+/**
+ * In-memory `node:sqlite` adapter implementing the `DurableObjectStorage` SQLite surface
+ * (`sql.exec`, `cursor.rowsRead`, `cursor.rowsWritten`, `sql.databaseSize`, `transactionSync`).
+ */
+function makeSqliteStorage(opts: { readMultiplier?: number } = {}): { db: DatabaseSync; storage: FakeDoStorage } {
+  const db = new DatabaseSync(":memory:");
+  const readMultiplier = opts.readMultiplier ?? 1;
+  let txDepth = 0;
+
+  const storage: FakeDoStorage = {
+    sql: {
+      exec(query: string, ...bindings: unknown[]): FakeSqlCursor {
+        const stmt = db.prepare(query);
+        const params = bindings as SQLInputValue[];
+        const trimmed = query.trim().toUpperCase();
+        const returnsRows =
+          trimmed.startsWith("SELECT") ||
+          trimmed.startsWith("PRAGMA") ||
+          trimmed.startsWith("VALUES") ||
+          trimmed.startsWith("WITH") ||
+          trimmed.startsWith("EXPLAIN") ||
+          trimmed.includes("RETURNING");
+
+        let rows: Record<string, unknown>[] = [];
+        let rowsRead = 0;
+        let rowsWritten = 0;
+
+        if (returnsRows) {
+          const beforeChanges = Number(
+            (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n,
+          );
+          rows = stmt.all(...params) as Record<string, unknown>[];
+          const afterChanges = Number(
+            (db.prepare("SELECT total_changes() AS n").get() as { n: number }).n,
+          );
+          rowsWritten = Math.max(0, afterChanges - beforeChanges);
+          rowsRead = Math.max(rows.length, rowsWritten > 0 ? 0 : 1) * readMultiplier;
+        } else {
+          const info = stmt.run(...params);
+          rowsWritten = Number(info.changes ?? 0);
+          if (rowsWritten === 0 && /^(CREATE|DROP|ALTER)\b/.test(trimmed)) {
+            rowsWritten = 1;
+          }
+          rowsRead = 0;
+        }
+
+        return {
+          toArray: () => rows,
+          [Symbol.iterator]: () => rows[Symbol.iterator](),
+          rowsRead,
+          rowsWritten,
+        };
+      },
+      get databaseSize(): number {
+        const pageCount = Number((db.prepare("PRAGMA page_count").get() as { page_count: number }).page_count ?? 0);
+        const pageSize = Number((db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size ?? 4096);
+        return pageCount * pageSize;
+      },
+    },
+    transactionSync<T>(fn: () => T): T {
+      const sp = `sp_${++txDepth}`;
+      db.exec(`SAVEPOINT ${sp}`);
+      try {
+        const result = fn();
+        db.exec(`RELEASE SAVEPOINT ${sp}`);
+        return result;
+      } catch (err) {
+        db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+        db.exec(`RELEASE SAVEPOINT ${sp}`);
+        throw err;
+      } finally {
+        txDepth--;
+      }
+    },
+    async getAlarm() {
+      return null;
+    },
+    async deleteAlarm() {},
+    async deleteAll() {},
+  };
+
+  return { db, storage };
+}
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const botShardDoUrl = pathToFileURL(path.resolve(__dirname, "../workerd/src/bot-shard-do.ts")).href;
+const { checkSqlStatement, NativeSqlSession, BotShardDO } = (await import(botShardDoUrl)) as BotShardDoExports;
+
+describe("BotShardDO SQL single-statement guard (BEGIN bypass fix)", () => {
+  it("rejects multi-statement smuggling via bare BEGIN alias in SELECT and readOnly mode", () => {
+    assert.throws(
+      () => checkSqlStatement("SELECT 1 AS begin; INSERT INTO items VALUES (1)", false),
+      /Run one statement per call/,
+    );
+    assert.throws(
+      () => checkSqlStatement("SELECT 1 AS begin; INSERT INTO items VALUES (1)", true),
+      /Run one statement per call/,
+    );
+    assert.throws(
+      () => checkSqlStatement("SELECT 1 AS begin; SELECT 2", false),
+      /Run one statement per call/,
+    );
+    assert.throws(
+      () => checkSqlStatement("SELECT CASE WHEN 1 THEN 1; INSERT INTO items VALUES (1) END", false),
+      /Run one statement per call/,
+    );
+  });
+
+  it("allows CREATE [TEMP|TEMPORARY] TRIGGER bodies with inner semicolons and CASE...END, but rejects trailing statements", () => {
+    const simpleTrigger =
+      "CREATE TRIGGER trg_log AFTER INSERT ON items BEGIN INSERT INTO audit VALUES (NEW.id); UPDATE counts SET n = n + 1; END;";
+    const checked = checkSqlStatement(simpleTrigger, false);
+    assert.equal(checked.isWrite, true);
+
+    const caseTrigger =
+      "CREATE TRIGGER trg_case AFTER INSERT ON items BEGIN INSERT INTO audit VALUES (CASE WHEN NEW.id > 0 THEN 1 ELSE 0 END); UPDATE counts SET n = n + 1; END";
+    assert.equal(checkSqlStatement(caseTrigger, false).isWrite, true);
+
+    const tempTrigger =
+      "CREATE TEMP TRIGGER trg_tmp AFTER INSERT ON items BEGIN INSERT INTO audit VALUES (NEW.id); END";
+    assert.equal(checkSqlStatement(tempTrigger, false, { trusted: true }).isWrite, true);
+    assert.throws(
+      () => checkSqlStatement(tempTrigger, false, { trusted: false }),
+      /temporary objects are not permitted/,
+    );
+
+    // Bare `AS begin` inside trigger body or WHEN clause must NOT inflate nesting depth to smuggle a trailing statement!
+    assert.throws(
+      () =>
+        checkSqlStatement(
+          "CREATE TRIGGER trg_smuggle AFTER INSERT ON items BEGIN SELECT 1 AS begin; END; INSERT INTO items VALUES (99)",
+          false,
+        ),
+      /Run one statement per call/,
+    );
+    assert.throws(
+      () =>
+        checkSqlStatement(
+          "CREATE TRIGGER trg_when AFTER INSERT ON items WHEN (SELECT 1 AS begin) BEGIN INSERT INTO audit VALUES (1); END; DROP TABLE items",
+          false,
+        ),
+      /Run one statement per call/,
+    );
+    // Semicolons inside string literals and trailing semicolons remain valid.
+    assert.equal(checkSqlStatement("SELECT 'a;b';;;", true).isQuery, true);
+  });
+
+  it("blocks single-quoted host tables and temp schema qualifiers in DML/DDL", () => {
+    assert.throws(
+      () => checkSqlStatement("DELETE FROM '_camel_deliveries'", false),
+      /cannot modify host table _camel_deliveries/,
+    );
+    assert.throws(
+      () => checkSqlStatement("UPDATE '_camel_quota' SET rows_written = 0", false),
+      /cannot modify host table _camel_quota/,
+    );
+    assert.throws(
+      () => checkSqlStatement("DROP TABLE '_camel_migrations'", false),
+      /cannot modify host table _camel_migrations/,
+    );
+    assert.throws(
+      () => checkSqlStatement("INSERT INTO 'main'.'_camel_deliveries' (id, at) VALUES ('x', 1)", false),
+      /cannot modify host table _camel_deliveries/,
+    );
+    assert.throws(
+      () => checkSqlStatement("ALTER TABLE items RENAME TO '_camel_hijack'", false),
+      /cannot modify host table _camel_hijack/,
+    );
+    assert.throws(
+      () => checkSqlStatement("CREATE TABLE 'temp'.t (x INT)", false),
+      /temporary objects are not permitted/,
+    );
+    assert.throws(
+      () => checkSqlStatement("CREATE TABLE 'temporary'.'t' (x INT)", false),
+      /temporary objects are not permitted/,
+    );
+  });
+});
+
+describe("NativeSqlSession staged quota checks (batch, exec/query, rollback, commitEvent)", () => {
+  it("staged batch() enforces checkBeforeWrite and checkAfterRead inside transactions and non-directWrites mode", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    for (let i = 1; i <= 10; i++) {
+      storage.sql.exec("INSERT INTO items (id, val) VALUES (?, ?)", i, `v${i}`);
+    }
+
+    const quota = new ShardQuotaTracker(storage, {
+      maxDailyRowsWritten: 3,
+      maxDailyRowsRead: 100,
+      maxEventRowsRead: 5,
+    });
+
+    const writeChecks: number[] = [];
+    const readChecks: number[] = [];
+    const origCheckWrite = quota.checkBeforeWrite.bind(quota);
+    const origCheckRead = quota.checkAfterRead.bind(quota);
+    quota.checkBeforeWrite = (n: number) => {
+      writeChecks.push(n);
+      return origCheckWrite(n);
+    };
+    quota.checkAfterRead = (n: number) => {
+      readChecks.push(n);
+      return origCheckRead(n);
+    };
+
+    // Inside an explicit transaction (savepoints.length > 0), batch() takes the staged path even with directWrites: true.
+    const session = new NativeSqlSession(storage, { directWrites: true, quota });
+    await session.begin();
+    await session.batch([
+      { sql: "INSERT INTO items (id, val) VALUES (11, 'a'), (12, 'b')" },
+      { sql: "INSERT INTO items (id, val) VALUES (13, 'c')" },
+      { sql: "INSERT INTO items (id, val) VALUES (14, 'd')" },
+      { sql: "SELECT * FROM items" },
+    ]);
+
+    // CheckBeforeWrite saw progressive staged writes within the batch: 0, 2, 3!
+    assert.deepEqual(writeChecks, [0, 2, 3]);
+    assert.ok(readChecks.some((r) => r > 5), `expected staged batch() read check > 5, got ${JSON.stringify(readChecks)}`);
+    const observed = quota.drainObservations();
+    assert.ok(observed.some((o) => o.cap === "daily_write"), "staged batch() must observe daily_write cap");
+    assert.ok(observed.some((o) => o.cap === "event_read"), "staged batch() must observe event_read cap");
+    await session.rollback();
+  });
+
+  it("staged exec()/query() accumulate stagedRowsWritten, reset on rollback, and enforce checkBeforeWrite in commitEvent()", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+
+    const quota = new ShardQuotaTracker(storage, {
+      maxDailyRowsWritten: 4,
+      maxDailyRowsRead: 0,
+      maxEventRowsRead: 0,
+    });
+
+    const writeChecks: number[] = [];
+    const origCheckWrite = quota.checkBeforeWrite.bind(quota);
+    quota.checkBeforeWrite = (n: number) => {
+      writeChecks.push(n);
+      return origCheckWrite(n);
+    };
+
+    const session = new NativeSqlSession(storage, { directWrites: false, quota });
+    await session.begin();
+    await session.exec("INSERT INTO items (id, val) VALUES (1, 'a'), (2, 'b')"); // stages 2 rows
+    await session.begin();
+    await session.query("INSERT INTO items (id, val) VALUES (3, 'c'), (4, 'd') RETURNING id"); // stages +2 (total 4)
+    await session.rollback(); // rolls back inner savepoint -> stagedRowsWritten drops back from 4 to 2!
+    await session.exec("INSERT INTO items (id, val) VALUES (5, 'e')"); // checkBeforeWrite sees 2 (not 4!), stages +1 (total 3)
+    await session.exec("INSERT INTO items (id, val) VALUES (6, 'f'), (7, 'g')"); // checkBeforeWrite sees 3, stages +2 (total 5)
+    await session.exec("INSERT INTO items (id, val) VALUES (8, 'h')"); // checkBeforeWrite sees 5 >= 4 -> observes daily_write!
+    await session.commit();
+
+    assert.deepEqual(writeChecks, [0, 2, 2, 3, 5]);
+    const observedBeforeCommit = quota.drainObservations();
+    assert.deepEqual(observedBeforeCommit.map((o) => o.cap), ["daily_write"]);
+
+    // Verify commitEvent() also calls checkBeforeWrite during pendingOps replay (and aborts atomically when enforcement throws).
+    const commitChecks: number[] = [];
+    quota.checkBeforeWrite = (n: number) => {
+      commitChecks.push(n);
+      if (n >= 4) throw new Error("SQLite daily write limit reached (4 rows/day); resets at 00:00 UTC");
+    };
+    assert.throws(() => session.commitEvent(), /daily write limit reached/);
+    assert.deepEqual(commitChecks, [0, 2, 3, 5]);
+    // Because transactionSync rolled back on the throw, zero rows were committed to SQLite!
+    const count = Number((storage.sql.exec("SELECT COUNT(*) AS n FROM items").toArray()[0] as { n: number }).n);
+    assert.equal(count, 0);
+  });
+});
+
+describe("BotShardDO POST /v1/shards/:shardId/sql quota tracking & trusted exemption", () => {
+  it("tracks quota and reports capsObserved for untrusted /sql calls while keeping trusted calls exempt", async () => {
+    const { storage } = makeSqliteStorage();
+    const shard = new BotShardDO(
+      { storage },
+      {
+        WORKERD_DAILY_MAX_ROWS_WRITTEN: "3",
+        WORKERD_DAILY_MAX_ROWS_READ: "10",
+        WORKERD_EVENT_MAX_ROWS_READ: "4",
+      },
+    );
+
+    const postSql = (body: Record<string, unknown>) =>
+      shard.fetch(
+        new Request("https://do.internal/v1/shards/bot-1/sql", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    // Trusted setup (admin/migration): exempt from quota tracking.
+    const setupRes = await postSql({
+      trusted: true,
+      statements: [
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)",
+        "INSERT INTO items (id, val) VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e')",
+        "SELECT * FROM items",
+      ],
+    });
+    assert.equal(setupRes.status, 200);
+    const setupBody = (await setupRes.json()) as { ok: boolean; capsObserved?: SqliteCapObservation[] };
+    assert.equal(setupBody.ok, true);
+    assert.equal(setupBody.capsObserved, undefined, "trusted /sql calls must stay exempt from quota");
+
+    const infoAfterTrusted = (await (
+      await shard.fetch(new Request("https://do.internal/v1/shards/bot-1"))
+    ).json()) as { quota: { rowsWritten: number; rowsRead: number } };
+    assert.equal(infoAfterTrusted.quota.rowsWritten, 0);
+    assert.equal(infoAfterTrusted.quota.rowsRead, 0);
+
+    // Untrusted /sql call exceeding both daily_write (3) and event_read (4) caps.
+    const untrustedRes = await postSql({
+      statements: [
+        "INSERT INTO items (id, val) VALUES (6, 'f'), (7, 'g'), (8, 'h')",
+        "INSERT INTO items (id, val) VALUES (9, 'i')",
+        "SELECT * FROM items",
+      ],
+    });
+    assert.equal(untrustedRes.status, 200);
+    const untrustedBody = (await untrustedRes.json()) as { ok: boolean; capsObserved?: SqliteCapObservation[] };
+    assert.equal(untrustedBody.ok, true);
+    assert.ok(Array.isArray(untrustedBody.capsObserved), "untrusted /sql call must return capsObserved");
+    const caps = untrustedBody.capsObserved!.map((c) => c.cap).sort();
+    assert.ok(caps.includes("daily_write"), `expected daily_write in ${JSON.stringify(caps)}`);
+    assert.ok(caps.includes("event_read"), `expected event_read in ${JSON.stringify(caps)}`);
+
+    const infoAfterUntrusted = (await (
+      await shard.fetch(new Request("https://do.internal/v1/shards/bot-1"))
+    ).json()) as { quota: { rowsWritten: number; rowsRead: number } };
+    assert.ok(infoAfterUntrusted.quota.rowsWritten >= 4);
+    assert.ok(infoAfterUntrusted.quota.rowsRead >= 9);
+
+    // Multi-statement BEGIN smuggling over /sql is rejected with 400.
+    const smuggleRes = await postSql({
+      readOnly: true,
+      statements: ["SELECT 1 AS begin; INSERT INTO items (id, val) VALUES (99, 'x')"],
+    });
+    assert.equal(smuggleRes.status, 400);
+    const smuggleBody = (await smuggleRes.json()) as { ok: boolean; error: string };
+    assert.match(smuggleBody.error, /Run one statement per call/);
+  });
+});
+
+describe("BotShardDO failed handler delivery recording (staged vs directWrites)", () => {
+  const failedPreludeResult = (): Record<string, unknown> => ({
+    output: [JSON.stringify({ ok: false, error: "handler boom" })],
+    truncated: false,
+    returned: { index: 0, json: true, truncated: false },
+    cpuMs: 1,
+  });
+
+  it("staged failed write rolls back writes and leaves deliveryRecorded unset", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const shard = new BotShardDO({ storage }, {});
+    const ac = new AbortController();
+
+    const sess = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-staged-fail",
+      directWrites: false,
+    });
+
+    assert.equal(await sess.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await sess.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (1, 'staged')" });
+    const result = failedPreludeResult();
+    await sess.onAfterExecute!({ ok: true, result });
+    await sess.onCleanup!();
+
+    assert.equal(result.deliveryRecorded, undefined);
+    assert.deepEqual(storage.sql.exec("SELECT id FROM items").toArray(), []);
+    const hasDeliveries =
+      storage.sql
+        .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_deliveries'")
+        .toArray().length > 0;
+    assert.equal(hasDeliveries, false, "staged failure must not create/write _camel_deliveries");
+
+    // Re-running with the same delivery key does not short-circuit because no receipt was recorded.
+    const retry = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-staged-fail",
+      directWrites: false,
+    });
+    assert.equal(await retry.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await retry.onCleanup!();
+  });
+
+  it("directWrites committed write + handler throw records delivery under the lock so queued duplicates short-circuit", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const shard = new BotShardDO({ storage }, {});
+    const ac = new AbortController();
+
+    const first = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-fail",
+      directWrites: true,
+    });
+    const duplicate = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-fail",
+      directWrites: true,
+    });
+
+    assert.equal(await first.onBeforeExecute!(ac.signal, () => {}), undefined);
+    // 1. Direct write commits immediately to DO SQLite.
+    await first.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (1, 'committed')" });
+    // 2. Also open a transaction and stage a second write to verify abortAll() still rolls back staged ops.
+    await first.interceptTool!("sql_begin", {});
+    await first.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (2, 'uncommitted')" });
+
+    // 3. Queue a duplicate delivery while the first event still holds the DO turn lock.
+    let dupQueued = false;
+    const dupPromise = Promise.resolve(
+      duplicate.onBeforeExecute!(ac.signal, () => {
+        dupQueued = true;
+      }),
+    );
+    await Promise.resolve();
+    assert.equal(dupQueued, true, "duplicate must wait behind the active DO turn lock");
+
+    // 4. First handler fails (prelude returns ok:false): staged write rolled back, delivery recorded in lock!
+    const result = failedPreludeResult();
+    await first.onAfterExecute!({ ok: true, result });
+    assert.equal(result.deliveryRecorded, true);
+    await first.onCleanup!();
+
+    // 5. Queued duplicate acquires the lock and MUST immediately short-circuit as alreadyDelivered!
+    const dupShortCircuit = await dupPromise;
+    await duplicate.onCleanup!();
+    assert.equal(dupShortCircuit?.alreadyDelivered, true);
+    assert.equal(dupShortCircuit?.deliveryRecorded, true);
+
+    // Row 1 survived (committed direct write), row 2 rolled back, delivery recorded in _camel_deliveries.
+    assert.deepEqual(
+      storage.sql.exec("SELECT id, val FROM items ORDER BY id").toArray().map((r) => ({ ...r })),
+      [{ id: 1, val: "committed" }],
+    );
+    assert.deepEqual(
+      storage.sql.exec("SELECT id FROM _camel_deliveries WHERE id = 'del-direct-fail'").toArray().map((r) => ({ ...r })),
+      [{ id: "del-direct-fail" }],
+    );
+  });
+
+  it("directWrites runtime abort (outcome.ok=false) after committed write still records delivery under lock, while no-write or rolled-back batch failure does not", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const shard = new BotShardDO({ storage }, {});
+    const ac = new AbortController();
+
+    // Case A: Failed directWrites event with NO committed write (read + rolled-back batch error).
+    const noWrite = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-nowrite",
+      directWrites: true,
+    });
+    assert.equal(await noWrite.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await noWrite.interceptTool!("sql_query", { sql: "SELECT * FROM items" });
+    await assert.rejects(
+      () =>
+        noWrite.interceptTool!("sql_batch", {
+          statements: [
+            { sql: "INSERT INTO items (id, val) VALUES (10, 'rolled-back')" },
+            { sql: "INSERT INTO items (id, val) VALUES (10, 'pk-conflict')" },
+          ],
+        })!,
+    );
+    const noWriteResult = failedPreludeResult();
+    await noWrite.onAfterExecute!({ ok: true, result: noWriteResult });
+    await noWrite.onCleanup!();
+    assert.equal(noWriteResult.deliveryRecorded, undefined, "rolled-back batch must not mark deliveryRecorded");
+    assert.deepEqual(storage.sql.exec("SELECT id FROM items").toArray(), []);
+
+    // Case B: Committed direct write followed by runtime abort (outcome.ok === false, e.g. timeout/disconnect).
+    const aborted = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-abort",
+      directWrites: true,
+    });
+    assert.equal(await aborted.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await aborted.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (20, 'persisted')" });
+    await aborted.onAfterExecute!({ ok: false, error: new Error("Execution timed out") });
+    await aborted.onCleanup!();
+
+    const replay = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-abort",
+      directWrites: true,
+    });
+    const shortCircuit = await replay.onBeforeExecute!(ac.signal, () => {});
+    await replay.onCleanup!();
+    assert.equal(shortCircuit?.alreadyDelivered, true);
+    assert.deepEqual(
+      storage.sql.exec("SELECT id FROM _camel_deliveries WHERE id = 'del-direct-abort'").toArray().map((r) => ({ ...r })),
+      [{ id: "del-direct-abort" }],
+    );
+  });
+});

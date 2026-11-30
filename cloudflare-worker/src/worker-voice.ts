@@ -1914,7 +1914,7 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         return { ok: true };
       }
 
-      if (type === "turn" && call) {
+      if (type === "turn" && call && call.session === session) {
         const id = typeof payload.id === "string" ? payload.id : randomUUID();
         const speechEndAt = new Date(Number(payload.speechEndAt) || Date.now());
         const askedAt = new Date(Number(payload.askedAt) || Date.now());

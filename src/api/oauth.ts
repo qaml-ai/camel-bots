@@ -498,9 +498,12 @@ export class OAuth {
     if (method === "POST" && path === "/oauth/revoke") {
       try {
         const params = await form();
-        this.authenticateClient(request, params);
-        const { rows: [row] } = await this.config.db.query("select grant_id from mcp_tokens where sha256 = $1 and kind in ('access', 'refresh')", [sha(params.get("token") ?? "")]);
-        if (row?.grant_id) await this.config.db.query("delete from mcp_grants where id = $1", [row.grant_id]);
+        const { clientId } = this.authenticateClient(request, params);
+        const { rows: [row] } = await this.config.db.query(
+          "select t.grant_id from mcp_tokens t join mcp_grants g on g.id = t.grant_id where t.sha256 = $1 and t.kind in ('access', 'refresh') and g.client_id = $2",
+          [sha(params.get("token") ?? ""), clientId],
+        );
+        if (row?.grant_id) await this.config.db.query("delete from mcp_grants where id = $1 and client_id = $2", [row.grant_id, clientId]);
         return new Response(null, { status: 200, headers: OPEN });
       } catch (error) { return oauthError(error); }
     }
@@ -540,7 +543,7 @@ export class OAuth {
         const session = await this.config.auth.session(request);
         if (!session) { counted("signed_out", authorization); return new Response(null, { status: 303, headers: { location: `/oauth/authorize?${params}` } }); }
         // Allow or Deny, for operations (where an account made for the ChatGPT app stopped): never the client's name.
-        void opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource, ...(idea ? { firstBot: true } : {}) });
+        await opsEvent(this.config.db, "mcp_consent", session.user.id, { allowed: decision === "allow", resource: authorization.resource, ...(idea ? { firstBot: true } : {}) });
         if (decision !== "allow") { counted("denied", authorization); return this.redirectTo(authorization, { error: "access_denied", error_description: "The person declined" }); }
         if (authorization.scopes.includes("ops") && !this.opsUser(session.user.id)) { counted("not_team", authorization); return this.notTeam(session.user.name); }
         // A bot token never goes to camel-builder: the page again, saying so (what they typed isn't shown back).

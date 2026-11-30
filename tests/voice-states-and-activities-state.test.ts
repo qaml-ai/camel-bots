@@ -16,6 +16,9 @@ import {
 import { AppGatewayPoolController, AppGatewayPoolDO } from "../cloudflare-worker/src/app-gateway-pool-do.ts";
 import { handleWorkerRequest, type WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
 import { createApi, createApiState } from "../src/api/api.ts";
+import { notFound } from "../src/api/http.ts";
+import { PREVIEW_FILE_LIMITS } from "../src/app/preview-files.ts";
+import { DICTATION_LIMITS } from "../src/shared/dictation.ts";
 import { Auth } from "../src/api/auth.ts";
 import { ClientLimit, createClientLimitState } from "../src/api/client-limit.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
@@ -811,5 +814,191 @@ describe("P1 #23: Cross-request Activities & ClientLimit isolate state persisten
     assert.equal(throttled.status, 429);
     assert.equal(throttled.body.error.code, "activity_busy");
     assert.equal(exchangeCalls, callsBefore + 20, "21st bad code refused locally before calling Discord");
+  });
+
+  it("GET /api/bots/:id/live re-checks access and session validity periodically and caps concurrent streams per user", async () => {
+    const apiState = createApiState();
+    let now = Date.UTC(2026, 10, 30, 0, 0, 0);
+    let sessionAlive = true;
+    let hasAccess = true;
+    let workedChecks = 0;
+
+    const makeApi = () =>
+      createApi({
+        publicUrl: "https://bots.camelai.com",
+        now: () => now,
+        state: apiState,
+        live: { pollMs: 10, accessCheckMs: 50, maxMs: 60_000, maxPerUser: 2 },
+        discord: { clientId: SHARED_APP, clientSecret: "secret" },
+        ideas: {} as never,
+        directory: {} as never,
+        auth: {
+          session: async () =>
+            sessionAlive
+              ? { id: "sess-1", user: { id: "user-live-1", name: "Ana", avatarUrl: null } }
+              : null,
+        } as unknown as Auth,
+        bots: {
+          worked: async () => {
+            workedChecks++;
+            if (!hasAccess) throw notFound("No such bot");
+            return { bot: "bot-1", previewGeneration: 1, owner: "user-live-1" };
+          },
+          latestIds: async () => ({ event: 0, log: 0 }),
+          after: async () => ({ events: [], logs: [] }),
+        } as unknown as Bots,
+      });
+
+    const openLive = () =>
+      makeApi()(new Request("https://bots.camelai.com/api/bots/bot-1/live"));
+
+    // 1. Concurrent per-user cap (maxPerUser=2) persists across separate createApi() calls.
+    const r1 = (await openLive())!;
+    const r2 = (await openLive())!;
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    const r3 = (await openLive())!;
+    assert.equal(r3.status, 429);
+    assert.equal((await r3.json() as { error: { code: string } }).error.code, "too_many_live_streams");
+
+    // Cancelling one stream frees its slot immediately.
+    await r2.body!.cancel();
+    const r4 = (await openLive())!;
+    assert.equal(r4.status, 200);
+    await r4.body!.cancel();
+
+    // 2. Revoking bot access closes an open stream cleanly on the next periodic access re-check.
+    const reader1 = r1.body!.getReader();
+    const firstChunk = await reader1.read();
+    assert.equal(firstChunk.done, false);
+    assert.match(new TextDecoder().decode(firstChunk.value), /: live/);
+
+    const checksBefore = workedChecks;
+    hasAccess = false;
+    now += 100; // advance past accessCheckMs (50ms)
+    for (let i = 0; i < 20; i++) {
+      const next = await reader1.read();
+      if (next.done) break;
+    }
+    assert.ok(workedChecks > checksBefore, "live stream must re-check bots.worked periodically");
+    assert.equal((await reader1.read()).done, true, "stream must close cleanly once access is revoked");
+    assert.equal(apiState.liveStreams.get("user-live-1"), undefined, "closed stream must release its concurrency slot");
+
+    // 3. Banning / invalidating the user's session also closes an open stream cleanly.
+    hasAccess = true;
+    const r5 = (await openLive())!;
+    assert.equal(r5.status, 200);
+    const reader5 = r5.body!.getReader();
+    assert.equal((await reader5.read()).done, false);
+    sessionAlive = false;
+    now += 100;
+    for (let i = 0; i < 20; i++) {
+      const next = await reader5.read();
+      if (next.done) break;
+    }
+    assert.equal((await reader5.read()).done, true, "stream must close cleanly once session is revoked/banned");
+    assert.equal(apiState.liveStreams.get("user-live-1"), undefined);
+  });
+
+  it("upload & dictation routes reject malformed x-file-name with 400, bound streaming body sizes with 413, and rate-limit dictation", async () => {
+    const apiState = createApiState();
+    const now = Date.UTC(2026, 10, 30, 1, 0, 0);
+    let dictateCalls = 0;
+
+    const makeApi = () =>
+      createApi({
+        publicUrl: "https://bots.camelai.com",
+        now: () => now,
+        state: apiState,
+        discord: { clientId: SHARED_APP, clientSecret: "secret" },
+        ideas: {} as never,
+        directory: {} as never,
+        auth: {
+          session: async () => ({ id: "sess-up", user: { id: "user-up-1", name: "Ana", avatarUrl: null } }),
+        } as unknown as Auth,
+        bots: {
+          worked: async () => ({ bot: "bot-1", previewGeneration: 1, owner: "user-up-1" }),
+          uploadPreviewFile: async () => { throw new Error("should not be reached"); },
+        } as unknown as Bots,
+        builder: {
+          uploadFile: async () => { throw new Error("should not be reached"); },
+        } as never,
+        dictate: async () => {
+          dictateCalls++;
+          return { text: "ok", seconds: 1 };
+        },
+      });
+
+    const csrf = { "x-requested-with": "fetch", origin: "https://bots.camelai.com" };
+
+    // 1. Malformed x-file-name returns 400 (never unhandled 500 URIError).
+    const badPreviewName = (await makeApi()(new Request("https://bots.camelai.com/api/bots/bot-1/preview/files", {
+      method: "POST",
+      headers: { ...csrf, "x-file-name": "%E0%A4%A" },
+      body: new Uint8Array([1, 2, 3]),
+    })))!;
+    assert.equal(badPreviewName.status, 400);
+
+    const badBuilderName = (await makeApi()(new Request("https://bots.camelai.com/api/builder/files", {
+      method: "POST",
+      headers: { ...csrf, "x-file-name": "%ZZ" },
+      body: new Uint8Array([1, 2, 3]),
+    })))!;
+    assert.equal(badBuilderName.status, 400);
+
+    // 2. Oversized chunked stream (no Content-Length) is aborted with 413 before full buffering.
+    const makeChunkedOver = (limitBytes: number) => {
+      let chunksEmitted = 0;
+      const chunk = new Uint8Array(1024 * 1024);
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunksEmitted++;
+          if (chunksEmitted * chunk.byteLength > limitBytes + 4 * 1024 * 1024) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+      });
+      return { stream, getChunksEmitted: () => chunksEmitted };
+    };
+
+    const bigPreview = makeChunkedOver(PREVIEW_FILE_LIMITS.bytes);
+    const previewTooLarge = (await makeApi()(new Request("https://bots.camelai.com/api/bots/bot-1/preview/files", {
+      method: "POST",
+      headers: { ...csrf, "x-file-name": "huge.bin" },
+      body: bigPreview.stream,
+      duplex: "half",
+    } as RequestInit)))!;
+    assert.equal(previewTooLarge.status, 413);
+    assert.ok(bigPreview.getChunksEmitted() <= 22, `expected early abort, emitted ${bigPreview.getChunksEmitted()} chunks`);
+
+    // Content-Length header check rejects oversized dictation immediately with 413.
+    const dictTooLarge = (await makeApi()(new Request("https://bots.camelai.com/api/dictation", {
+      method: "POST",
+      headers: { ...csrf, "content-type": "audio/wav", "content-length": String(DICTATION_LIMITS.bytes + 1) },
+      body: new Uint8Array([1]),
+    })))!;
+    assert.equal(dictTooLarge.status, 413);
+
+    // 3. Per-user dictation rate limit (20/min) persists across createApi() calls via apiState.dictations.
+    // Note: dictTooLarge above consumed 1 slot before its 413 check, so 19 more succeed and the next returns 429.
+    for (let i = 0; i < 19; i++) {
+      const okRes = (await makeApi()(new Request("https://bots.camelai.com/api/dictation", {
+        method: "POST",
+        headers: { ...csrf, "content-type": "audio/wav" },
+        body: new Uint8Array([1, 2, 3, 4]),
+      })))!;
+      assert.equal(okRes.status, 200, `dictation ${i + 1} should pass`);
+    }
+    assert.equal(dictateCalls, 19);
+    const rateLimited = (await makeApi()(new Request("https://bots.camelai.com/api/dictation", {
+      method: "POST",
+      headers: { ...csrf, "content-type": "audio/wav" },
+      body: new Uint8Array([1, 2, 3, 4]),
+    })))!;
+    assert.equal(rateLimited.status, 429);
+    assert.equal((await rateLimited.json() as { error: { code: string } }).error.code, "rate_limited");
+    assert.equal(dictateCalls, 19);
   });
 });

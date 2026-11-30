@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { bundleBot, LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import type { BotEvent, MessageEvent } from "../src/types.ts";
+import type { BotEvent, MessageEvent, ToolEvent } from "../src/types.ts";
 import { TurnStream, splitMessage } from "../src/app/stream.ts";
 import { dailyLimit } from "../src/app/agents.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
@@ -1230,4 +1230,89 @@ test("a failed tool hands its agent the error's first line only: its stack, nami
   const { result } = await response.json() as { result: { isError?: boolean; content: Array<{ type: string; text: string }> } };
   assert.equal(result.isError, true);
   assert.deepEqual(result.content, [{ type: "text", text: "TypeError: Cannot read properties of undefined (reading 'id')" }]);
+});
+
+test("tool call origin binds to its own run (requestId / v2 runId) instead of the oldest running turn", async () => {
+  const db = (await testDatabase()).pool(), runtime = await fakeAgentRuntime();
+  after(() => runtime.close());
+  const { agentToolsHandler } = await import("../src/api/agent-tools.ts");
+  const { Versions } = await import("../src/app/versions.ts");
+  const events: ToolEvent[] = [];
+  let v2RunLookups = 0;
+  const customFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/agents/overlap/runs/run_v2_second")) {
+      v2RunLookups++;
+      return Response.json({ id: "run_v2_second", idempotencyKey: "turn_second" });
+    }
+    if (url.endsWith("/agents/overlap/runs/run_v2_unknown")) {
+      return new Response(null, { status: 404 });
+    }
+    return fetch(input, init);
+  };
+  const handler = agentToolsHandler({
+    db,
+    versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+    v2Tenant: { tenantId: "test", apiKey: "v2-key", url: `${runtime.url}/v2` },
+    publicUrl: PUBLIC_URL,
+    fetch: customFetch,
+    dispatch: async event => { events.push(event); return { ran: false, reason: "captured" }; },
+  });
+  await db.query("insert into bot_agents (bot, name, key, agent_id) values ($1, 'helper', 'shared', 'overlap')", [BOT]);
+  await db.query(
+    `insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, budget_usd, created_at) values
+      ('turn_first',  $1, 'helper', 'shared', 'overlap', 'running', '100000000000000001', '200000000000000001', '300000000000000001', 'Ada', 1, now() - interval '10 seconds'),
+      ('turn_second', $1, 'helper', 'shared', 'overlap', 'running', '100000000000000002', '200000000000000002', '300000000000000002', 'Bo',  1, now())`,
+    [BOT],
+  );
+
+  const call = async (req?: string) => {
+    const before = events.length;
+    const token = await runtime.rt.token(
+      { subject: `bot:${BOT}`, agent: "overlap", context: { bot: BOT, agent: "helper", key: "shared" }, tenant: "test" },
+      toolsAudience("test", BOT, PUBLIC_URL),
+      req ? { claims: { req } } : undefined,
+    );
+    const response = await handler(new Request(`${PUBLIC_URL}/agents/mcp/${BOT}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: {} } }),
+    }), BOT);
+    assert.equal(response.status, 200);
+    await response.text();
+    assert.equal(events.length, before + 1);
+    return events.at(-1)!;
+  };
+
+  // 1) Direct turn ID in req binds to turn_second (Bo / guild 2), NOT older turn_first (Ada / guild 1).
+  const byTurnId = await call("turn_second");
+  assert.equal(byTurnId.kind, "tool");
+  assert.equal(byTurnId.guild, "100000000000000002");
+  assert.equal(byTurnId.channel, "200000000000000002");
+  assert.deepEqual(byTurnId.user, { id: "300000000000000002", name: "Bo" });
+  assert.equal(byTurnId.call.turn, "turn_second");
+
+  // 2) Native CamelRun v2 run ID resolves via idempotencyKey to turn_second and caches the mapping.
+  const byV2Run1 = await call("run_v2_second");
+  assert.equal(byV2Run1.kind, "tool");
+  assert.equal(byV2Run1.guild, "100000000000000002");
+  assert.deepEqual(byV2Run1.user, { id: "300000000000000002", name: "Bo" });
+  assert.equal(byV2Run1.call.turn, "turn_second");
+  const byV2Run2 = await call("run_v2_second");
+  assert.equal(byV2Run2.kind, "tool");
+  assert.equal(byV2Run2.call.turn, "turn_second");
+  assert.equal(v2RunLookups, 1, "second tool call in the same v2 run must reuse cached runId -> turnId mapping");
+
+  // 3) Unknown run ID (404) never steals an unrelated running turn's origin.
+  const unknown = await call("run_v2_unknown");
+  assert.equal(unknown.kind, "tool");
+  assert.equal(unknown.guild, null);
+  assert.equal(unknown.user, null);
+  assert.equal(unknown.call.turn, null);
+
+  // 4) Legacy token without req claim retains fallback to oldest running turn.
+  const legacy = await call();
+  assert.equal(legacy.kind, "tool");
+  assert.equal(legacy.guild, "100000000000000001");
+  assert.equal(legacy.call.turn, "turn_first");
 });

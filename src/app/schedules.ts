@@ -76,7 +76,10 @@ export type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs
 /** A schedule's spec, checked: a five-field cron string, or an interval of a minute to 31 days. */
 export function spec(every: unknown): Spec {
   if (typeof every === "string") {
-    try { parseCron(every); } catch (error) { throw new HostError((error as Error).message); }
+    try {
+      const cron = parseCron(every);
+      nextCron(cron, new Date());
+    } catch (error) { throw new HostError((error as Error).message); }
     return { cron: every.trim(), intervalMs: null };
   }
   if (typeof every === "number" && Number.isInteger(every) && every >= SCHEDULE_LIMITS.minIntervalMs && every <= SCHEDULE_LIMITS.maxIntervalMs) return { cron: null, intervalMs: every };
@@ -280,6 +283,43 @@ export class Schedules {
     const at = alarmTime(when), json = scheduleData(data);
     await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot, guild, server);
     this.onSet?.(at, "alarm");
+  }
+
+  /**
+   * Insert a one-time alarm only when no schedule or alarm of that name exists for `(bot, guild)`.
+   * Returns true if inserted, false if a row already existed (never overwrites a newer alarm).
+   */
+  async atIfAbsent(bot: string, name: unknown, when: unknown, data?: unknown, guild: string | null = null, server = guild !== null): Promise<boolean> {
+    checkName(name);
+    const at = alarmTime(when), json = scheduleData(data);
+    let limit: number = SCHEDULE_LIMITS.alarmsPerBot;
+    const result = await transaction(this.db, async client => {
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      const existing = await client.query(
+        "select 1 from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3",
+        [bot, name, guild],
+      );
+      if (existing.rowCount) return "exists" as const;
+      limit = await scheduleLimit(client, bot, SCHEDULE_LIMITS.alarmsPerBot, server, guild);
+      const { rows } = await client.query(`
+        insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at, guild)
+        select $1, $2, 'alarm', null, null, $3, $4, $5, $7
+        where (select count(*) from bot_schedules where bot = $1 and source = 'alarm') < $6
+        on conflict (bot, guild_key, name) do nothing
+        returning 1`, [bot, name, at, json, at, limit, guild]);
+      if (rows.length) {
+        await resumeSchedules(client, bot, name, "alarm", guild);
+        return "inserted" as const;
+      }
+      return "full" as const;
+    });
+    if (result === "inserted") {
+      this.onSet?.(at, "alarm");
+      return true;
+    }
+    if (result === "exists") return false;
+    limitHit("alarms", bot, null, limit);
+    throw new HostError(scheduleFull(limit, "alarm", server));
   }
 
   /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */

@@ -11,14 +11,14 @@
 // - POST /v1/shards/:shardId/import   -> BotShardDO idempotent chunked import (reset | append | finalize)
 // - DELETE /v1/shards/:shardId        -> BotShardDO deleteAlarm() + deleteAll()
 
+import { authorizeRequest, type WorkerdAuthEnv } from "./auth.ts";
 import { BotShardDO, type BotShardEnv } from "./bot-shard-do.ts";
 import { attachExecWebSocket } from "./quickjs-engine.ts";
 
-export { BotShardDO };
+export { authorizeRequest, BotShardDO };
 
-export type Env = BotShardEnv;
+export type Env = BotShardEnv & WorkerdAuthEnv;
 
-const TEXT_ENCODER = new TextEncoder();
 const SHARD_RETRY_DELAYS_MS = [100, 250, 500, 1000] as const;
 
 export interface DoErrorClassification {
@@ -156,39 +156,6 @@ export async function fetchShardWithRetry(
   return Response.json({ ok: false, error: "Shard temporarily unavailable", retryable: true }, { status: 503 });
 }
 
-/**
- * Constant-time token comparison using SHA-256 digests so neither token length nor prefix leaks via timing.
- */
-async function timingSafeTokenEqual(provided: string, expected: string): Promise<boolean> {
-  const [hashA, hashB] = await Promise.all([
-    crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(provided)),
-    crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(expected)),
-  ]);
-  const a = new Uint8Array(hashA);
-  const b = new Uint8Array(hashB);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i]! ^ b[i]!;
-  }
-  return diff === 0 && provided.length === expected.length;
-}
-
-async function authorizeRequest(request: Request, env: Env): Promise<Response | null> {
-  const expected = env.WORKERD_AUTH_TOKEN;
-  if (!expected) return null; // Open in local dev when WORKERD_AUTH_TOKEN is unset/empty.
-
-  const header = request.headers.get("authorization") ?? "";
-  if (!header.startsWith("Bearer ")) {
-    return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
-  const provided = header.slice("Bearer ".length);
-  const valid = await timingSafeTokenEqual(provided, expected);
-  if (!valid) {
-    return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
-  return null;
-}
-
 export interface BotEventAnalyticsInput {
   id?: number | string;
   bot: string;
@@ -248,7 +215,7 @@ export default {
       return Response.json({ ready: true });
     }
 
-    // All /v1/* endpoints require timing-safe Bearer auth when WORKERD_AUTH_TOKEN is configured.
+    // All /v1/* endpoints require timing-safe Bearer auth (fails closed with 503 if WORKERD_AUTH_TOKEN is unset).
     if (url.pathname.startsWith("/v1/")) {
       const authError = await authorizeRequest(request, env);
       if (authError) return authError;
@@ -353,7 +320,12 @@ export default {
     // 2. Shard management: /v1/shards/:shardId[/sql|/migrate|/export|/import]
     const shardMatch = url.pathname.match(/^\/v1\/shards\/([^/]+)(?:\/(sql|migrate|export|import))?$/);
     if (shardMatch) {
-      const shardId = decodeURIComponent(shardMatch[1]!);
+      let shardId: string;
+      try {
+        shardId = decodeURIComponent(shardMatch[1]!);
+      } catch {
+        return Response.json({ ok: false, error: "Invalid shard ID encoding" }, { status: 400 });
+      }
       return fetchShardWithRetry(env, shardId, request, { subpath: shardMatch[2] });
     }
 

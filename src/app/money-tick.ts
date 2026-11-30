@@ -49,9 +49,10 @@ export const MONEY_CAPS = {
   expirePeople: 100,
   /** Tracked v2 runs read from camelRun (credits.sweepV2Runs's `limit`; the Node timer read 30 every 30 seconds). */
   v2Runs: 60,
-  /** Rewards: bot_events scanned, in batches of 500, and rewards paid (reserved first). */
+  /** Rewards: bot_events scanned, in batches of 500, rewards paid (reserved first), and notices sent per query. */
   rewardScans: 40,
   rewardPays: 200,
+  rewardNotices: 40,
   /** Referral claims whose due sides are paid (reserved sides, promises already, are all paid). */
   referralClaims: 200,
   /** Owners whose allowances are set again (FREE_TIER_WRITES, as on Node). */
@@ -256,7 +257,7 @@ export function buildMoneyJobs(sources: MoneyJobsSources, caps: MoneyCaps = MONE
     jobs.push({
       name: "v2_runs", actor: "credits:v2-runs", everyMin: 5,
       dry: (db, at) => credits.previewV2Runs(db, v2.baseUrl, v2.apiKey, v2.fetch, caps.v2Runs, at.getTime()),
-      on: async () => ({ settled: await credits.sweepV2Runs(v2.baseUrl, v2.apiKey, v2.fetch, caps.v2Runs) }),
+      on: async at => ({ settled: await credits.sweepV2Runs(v2.baseUrl, v2.apiKey, v2.fetch, caps.v2Runs, at.getTime()) }),
     });
   }
   jobs.push(
@@ -287,8 +288,8 @@ export function buildMoneyJobs(sources: MoneyJobsSources, caps: MoneyCaps = MONE
     },
     {
       name: "rewards", actor: "credits:rewards", everyMin: 15,
-      dry: (db, at) => rewards.preview(db, { scans: caps.rewardScans, pay: caps.rewardPays, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
-      on: async at => rewards.round({ scans: caps.rewardScans, pay: caps.rewardPays, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
+      dry: (db, at) => rewards.preview(db, { scans: caps.rewardScans, pay: caps.rewardPays, notices: caps.rewardNotices, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
+      on: async at => rewards.round({ scans: caps.rewardScans, pay: caps.rewardPays, notices: caps.rewardNotices, staleNoticesBefore: new Date(at.getTime() - MONEY_STALE_NOTICE_MS) }),
     },
   );
   return jobs;

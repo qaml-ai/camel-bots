@@ -61,6 +61,8 @@ export interface V2AgentUpsert {
   /** CamelRun v2 First-Class Skills attached to the agent (exact slugs or prefix globs like `camel-bots/*`). */
   skills?: string[];
   toolIdentity?: { subject: string; context?: Record<string, unknown> };
+  /** Primary response language as a BCP 47 tag (or `null` to clear; omitted preserves existing). */
+  language?: string | null;
   [key: string]: unknown;
 }
 

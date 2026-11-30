@@ -568,13 +568,92 @@ test("a node started with another BUILDER_V2_MODEL revises the builder's v2 defi
   assert.equal(definition().revision, revision + 2);
 });
 
-test("preferredLocale is persisted without overwriting Discord locale", async () => {
+test("camel-builder prefers the explicit app language, then uses Discord locale until one is chosen", async () => {
   const cy = await signIn("cy");
+  const cyKey = userAgentKey(publicUrl, USERS.cy.id);
+  const upserts = (since: number, key = cyKey) =>
+    camelRun.calls.slice(since).filter(entry => entry.method === "PUT" && entry.path === `/v2/agents/${encodeURIComponent(key)}`);
+
+  // Discord locale sets the builder agent's language when preferred_locale is null.
+  let before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  const agent = camelRun.agents.get(cyKey)!;
+  assert.equal(agent.language, "es-ES");
+  assert.deepEqual(upserts(before).map(entry => entry.body.language), ["es-ES"]);
+
+  // Unchanged setup + language makes zero redundant upsert calls.
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before), []);
+
+  // Setting the explicit app language wins without overwriting Discord's locale, and re-syncs on the next session.
   assert.equal((await call(cy, "PATCH", "/api/me", { preferredLocale: "ja" })).body.preferredLocale, "ja");
   assert.equal((await db.query("select locale from users where id = $1", [USERS.cy.id])).rows[0].locale, "es-ES");
   const signedInAgain = await signIn("cy");
   assert.equal((await call(signedInAgain, "GET", "/api/me")).body.preferredLocale, "ja");
   assert.equal((await db.query("select locale from users where id = $1", [USERS.cy.id])).rows[0].locale, "es-ES");
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, "ja");
+  assert.deepEqual(upserts(before).map(entry => entry.body.language), ["ja"]);
+
+  // A changed Discord locale cannot override the explicit app choice; unchanged language makes zero upserts.
+  await db.query("update users set locale = 'pt-BR' where id = $1", [USERS.cy.id]);
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, "ja");
+  assert.deepEqual(camelRun.calls.slice(before), []);
+
+  // Switching language in Settings and sending a message in an existing chat re-syncs before the run starts.
+  assert.equal((await call(cy, "PATCH", "/api/me", { preferredLocale: "hi" })).body.preferredLocale, "hi");
+  before = camelRun.calls.length;
+  const sent = await send(cy, CHAT_PATH, "hello in hindi");
+  assert.equal(sent.status, 200);
+  const callsAfterSend = camelRun.calls.slice(before);
+  assert.equal(agent.language, "hi");
+  assert.deepEqual(upserts(before).map(entry => entry.body.language), ["hi"]);
+  const upsertIdx = callsAfterSend.findIndex(entry => entry.method === "PUT" && entry.path === `/v2/agents/${encodeURIComponent(cyKey)}`);
+  const runIdx = callsAfterSend.findIndex(entry => entry.method === "POST" && entry.path === `/v2/agents/${agent.id}/runs`);
+  assert.ok(upsertIdx >= 0 && runIdx > upsertIdx, "language upsert runs before starting the prompt run");
+
+  // Sending again with unchanged language makes zero redundant upserts.
+  before = camelRun.calls.length;
+  assert.equal((await send(cy, CHAT_PATH, "still hindi")).status, 200);
+  assert.deepEqual(upserts(before), []);
+
+  // Clearing preferred_locale falls back to Discord's locale on the next turn/session.
+  await db.query("update users set preferred_locale = null where id = $1", [USERS.cy.id]);
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, "pt-BR");
+  assert.deepEqual(upserts(before).map(entry => entry.body.language), ["pt-BR"]);
+
+  // Unchanged again: zero redundant upserts.
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before), []);
+
+  // Clearing both preferred_locale and Discord locale sends explicit language: null to clear the agent language.
+  await db.query("update users set locale = null where id = $1", [USERS.cy.id]);
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.equal(agent.language, undefined);
+  assert.deepEqual(upserts(before).map(entry => entry.body.language), [null]);
+
+  // Unchanged cleared state: zero redundant upserts.
+  before = camelRun.calls.length;
+  await call(cy, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before), []);
+
+  // Without any locale, language: null was sent at provision time and the builder has no fixed language.
+  const boKey = userAgentKey(publicUrl, USERS.bo.id);
+  const boAgent = camelRun.agents.get(boKey)!;
+  assert.equal((await db.query("select locale from users where id = $1", [USERS.bo.id])).rows[0].locale, null);
+  assert.equal(boAgent.language, undefined);
+  assert.ok(upserts(0, boKey).length > 0 && upserts(0, boKey).every(entry => entry.body.language === null));
+  before = camelRun.calls.length;
+  await call(bo, "POST", "/api/builder/session");
+  assert.deepEqual(camelRun.calls.slice(before), []);
 });
 
 test("paid credits add set_made_with to the builder's instructions only while enabled", async () => {

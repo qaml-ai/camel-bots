@@ -79,7 +79,7 @@ export interface FakeAgent {
   history?: unknown[];
   /** Its OpenRouter data policy, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
   dataCollection?: string;
-  /** Its primary language, as PATCH /v1/agents/:id/configuration set it (the SDK's upsert does not carry it yet). */
+  /** Its primary language, as PUT /v2/agents/:key or PATCH /v1/agents/:id/configuration set it. */
   language?: string;
   /** Its end-user credit bucket, as its create (or an upsert) or PATCH /v1/agents/:id/configuration set it. */
   bucket?: string;
@@ -1189,6 +1189,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
           known.body = { ...known.body, ...normalized };
           if (body.bucket !== undefined) known.bucket = body.bucket;
           if (body.dataCollection !== undefined) known.dataCollection = body.dataCollection;
+          if (body?.language !== undefined) known.language = body.language ?? undefined;
           return [200, { id: known.id, key: known.key, agentToken: `agent-token-${known.id}` }];
         }
         const generation = generations.get(key) ?? 0;
@@ -1203,6 +1204,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
           id, key, body: normalized, mounts, dataCollection: body?.dataCollection, prompts: [], inputs: [], requests: new Map(), events: [],
           ...(limitUsd !== undefined ? { spendLimit: { usd: limitUsd, spent: 0 } } : {}),
           ...(body?.bucket ? { bucket: body.bucket } : {}),
+          ...(body?.language ? { language: body.language } : {}),
         };
         agents.set(key, agent);
         return [200, { id: agent.id, key: agent.key, agentToken: `agent-token-${agent.id}` }];
@@ -1240,6 +1242,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
           branch: "main",
           activeRunId: active?.id ?? null,
           lastRun: allRuns.at(-1) ?? null,
+          language: agent.language ?? null,
           ...(from ? { definition: { id: from.id, slug: from.key, revision: from.revision } } : {}),
           spendLimit: agent.spendLimit ?? null,
           spendLimitUsd: agent.spendLimit?.usd ?? 0,
