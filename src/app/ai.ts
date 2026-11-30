@@ -355,7 +355,7 @@ export class CamelRunAi implements Ai {
         admit: bucketOverride => admitCredit(credit, bucketOverride),
         record: async (usd, decide = false, call = "response") => {
           if (!(usd > 0)) return;
-          spent?.(usd);
+          spent?.(credits?.chargedUsd(usd, call) ?? usd);
           await db.query(`
             insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
             on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [preview.owner, usd]);

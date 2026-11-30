@@ -48,7 +48,7 @@ export interface TurnsOptions {
   previewFiles?: PreviewFiles;
   /**
    * Deliver a preview's ended turn to the previewed code's `agent` handler on its test data (Bots.previewAgentEvent),
-   * finishing its run: `costUsd` is what the turn cost.
+   * finishing its run with the USD charged to the preview.
    */
   previewDeliver?: (event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>;
   /** Local Postgres end-user credits (when enabled, debited as turns end). */
@@ -569,11 +569,15 @@ export class Turns {
       ...(row.chain && row.chain > 1 ? { chain: row.chain } : {}),
     };
     let result: Dispatched;
-    const { previewDeliver } = this.options;
+    const { previewDeliver, credits } = this.options;
     try {
-      result = row.preview
-        ? previewDeliver ? await previewDeliver(event, row.preview, Number(row.cost_usd ?? 0)) : { ran: false, reason: "Previews are not set up on this node", retry: true }
-        : await this.options.dispatch(event);
+      if (row.preview) {
+        const usd = Number(row.cost_usd ?? 0);
+        result = previewDeliver ? await previewDeliver(event, row.preview, credits?.chargedUsd(usd, "response") ?? usd)
+          : { ran: false, reason: "Previews are not set up on this node", retry: true };
+      } else {
+        result = await this.options.dispatch(event);
+      }
     }
     catch (error) { result = { ran: false, reason: (error as Error).message, retry: true }; }
     const stale = row.ended_at && Date.now() - new Date(row.ended_at).getTime() > 24 * 3600_000;

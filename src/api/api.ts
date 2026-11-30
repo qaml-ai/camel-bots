@@ -368,7 +368,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   let cachedOpsTools: ReturnType<typeof opsTools> | undefined;
   const getOpsTools = () =>
     (cachedOpsTools ??= config.ops
-      ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, runtime: config.ops.runtime, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
+      ? opsTools(config.ops.db, config.ops.team, { gptCostMultiplier: config.creditLedger?.credits?.gptCostMultiplier, triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, runtime: config.ops.runtime, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } })
       : []);
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {

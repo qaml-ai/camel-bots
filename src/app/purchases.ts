@@ -31,7 +31,7 @@ import { CREDIT_OFFERS, isPlanProduct, tierOfProduct, type PlanProduct } from ".
 import { transaction, type Db, type Sql } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
-import { clip, opsEvent } from "../ops/events.ts";
+import { clip, opsEvent, writeOpsEvent } from "../ops/events.ts";
 import { TEAM_SQL } from "../ops/queries.ts";
 import type { EndUser } from "@camelai/run";
 import type { EndUserCredits } from "./credits.ts";
@@ -494,6 +494,8 @@ export class Purchases implements PaidCredits {
   private async record(e: Entitlement, product: CreditProduct): Promise<PurchaseRow> {
     await this.verifyLeaseHeld();
     return transaction(this.options.db, async (sql) => {
+      // Both stores serialize plan purchases per owner so each sees the other's committed entitlement.
+      if (isPlanProduct(product)) await sql.query("select pg_advisory_xact_lock(hashtextextended('purchases:' || $1, 0))", [e.user_id]);
       await this.assertLeaseInTx(sql, "lease lost before recording entitlement");
       const { rows: [row] } = await sql.query(`
         insert into credit_purchases (entitlement, owner, sku, product, type, test, subscription, starts_at, ends_at, deleted, deleted_at, consumed_at)
@@ -503,8 +505,16 @@ export class Purchases implements PaidCredits {
           subscription = coalesce(credit_purchases.subscription, excluded.subscription),
           deleted = credit_purchases.deleted or excluded.deleted, deleted_at = coalesce(credit_purchases.deleted_at, excluded.deleted_at),
           consumed_at = coalesce(credit_purchases.consumed_at, excluded.consumed_at)
-        returning *`,
+        returning *, (xmax = 0) as inserted`,
       [e.id, e.user_id, e.sku_id, product, e.type, e.type === TEST_MODE, e.subscription_id ?? null, iso(e.starts_at), iso(e.ends_at), e.deleted === true, e.consumed === true]);
+      if (row.inserted && isPlanProduct(product) && live(row)) {
+        const stripe = await activeDiscordPlan(sql, row.owner, "stripe");
+        if (stripe) {
+          const detail = { entitlement: e.id, stripe_entitlement: stripe.entitlement };
+          await writeOpsEvent(sql, "plan_both_providers", row.owner, detail, this.options.node);
+          console.error(JSON.stringify({ type: "plan_both_providers", owner: row.owner, ...detail }));
+        }
+      }
       return row;
     });
   }

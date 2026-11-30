@@ -243,6 +243,7 @@ export interface TriageConfig {
   digest?: { mailer: Mailer; from: string; to: string[] };
   limits?: Partial<TriageLimits>;
   dailyUsd?: number;
+  gptCostMultiplier?: number;
   /** The read tools, for tests (src/ops/mcp.ts's by default). */
   opsTools?: OpsTool<any>[];
   /** How often the agent's spend limit is looked at (hourly); tests call resetSpend themselves. */
@@ -389,7 +390,7 @@ export class Triage {
     this.config = config;
     this.limits = { ...TRIAGE_LIMITS, ...config.limits };
     this.writes = config.writes ?? "dry-run";
-    this.ops = (config.opsTools ?? opsTools(config.db, config.team)).filter(entry => (READ_TOOLS as readonly string[]).includes(entry.name));
+    this.ops = (config.opsTools ?? opsTools(config.db, config.team, { gptCostMultiplier: config.gptCostMultiplier })).filter(entry => (READ_TOOLS as readonly string[]).includes(entry.name));
   }
 
   private get dry() { return this.writes !== "on"; }

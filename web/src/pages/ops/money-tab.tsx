@@ -190,7 +190,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
         <Card
           title="Sales kept and AI paid with credits"
-          note={`What we kept from sales each UTC day, and what AI paid with credits cost us. Kept is after Discord's cut and refunds. Invite credits are spent from the same balances, so their AI counts here with no sale behind it. AI is often spent days after the sale that paid for it.`}
+          note={`What we kept from sales each UTC day after Discord's cut and refunds, and the estimated cost of AI paid with credits.${s?.gpt_multiplier !== undefined ? ` The estimate uses the current GPT multiplier of ${s.gpt_multiplier}× for the whole period.` : ""} Invite credits are spent from the same balances, so their AI counts here with no sale behind it. AI is often spent days after the sale that paid for it.`}
           query={query}
           figure={s && s.paid.margin_usd !== null ? <Figure value={signedMoney(s.paid.margin_usd)}>left after AI in {days} days</Figure> : null}
         >

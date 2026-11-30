@@ -5,12 +5,13 @@ import { FREE_TIER } from "../shared/free-tier.ts";
 import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
 import { creatorsReport } from "./creators-report.ts";
 import { creatorAction, lockCreditCodes, type Creators } from "../app/creators.ts";
-import { dailyAllowanceSql } from "../app/creator-sql.ts";
+import { activePaidTierSql, dailyAllowanceSql, hasPurchasesSchema, monthlyAllowanceSql } from "../app/creator-sql.ts";
 import { OpsCreator } from "../api/schemas.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
-import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
+import { botBucket, spentUsdOf, type EndUserCredits } from "../app/credits.ts";
+import { MONTHLY_POOL_KEY, utcDay } from "../app/local-end-user-credits.ts";
 import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
@@ -46,7 +47,7 @@ import type { WorkerdBotStore } from "../storage/workerd-store.ts";
  * `content=1`, and every such read is recorded (ops_events `ops_content_read`), and a bot's files with `code`, recorded
  * too (`ops_code_read`, src/ops/bot-code.ts). It reads only, except `POST
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
- * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
+ * and `POST /ops/budget`, which sets a person's own free AI per month or day (users.ai_daily_usd); and `POST
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
  * reward block/unblock, code disable and creator decisions are operator-only credit controls. Code creation also
  * has a separately allowlisted MCP tool, sharing the audited transaction (src/ops/reward-codes.ts). Public links can be
@@ -740,7 +741,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     }
   }
 
-  /** GET /ops/budget/<user>: their shared daily bots pool (their own, or everyone's), and what each spent today. */
+  /** GET /ops/budget/<user> reads their shared free AI allowance and what each bot spent today. */
   async function budget(user: string): Promise<Response> {
     if (!user) return json({ error: "whose budget: /ops/budget/<user id or name>" }, 400);
     const person = await onePerson(user);
@@ -748,16 +749,16 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   }
 
   /**
-   * POST /ops/budget {user, usd, author}: a person's own daily AI pool, shared by their bots, from their next AI
-   * call; `usd: null` gives them everyone's again. Recorded (ops_events `ai_budget_set`).
+   * POST /ops/budget sets free AI per month on monthly free AI and per day otherwise, from their next AI call.
+   * A null amount restores the default. Each change records an ai_budget_set event.
    */
   async function setBudget(request: Request): Promise<Response> {
     const body = await request.json().catch(() => null) as { user?: unknown; usd?: unknown; author?: unknown } | null;
     const usd = body?.usd;
     if (!body || typeof body.user !== "string" || typeof body.author !== "string" || !(usd === null || (typeof usd === "number" && Number.isFinite(usd)))) {
-      return json({ error: "a JSON body: {\"user\": \"<user id or name>\", \"usd\": <dollars a day shared by their bots, or null for everyone's>, \"author\": \"<who>\"}" }, 400);
+      return json({ error: "a JSON body: {\"user\": \"<user id or name>\", \"usd\": <free AI dollars per month on monthly free AI, per day otherwise, or null for everyone's>, \"author\": \"<who>\"}" }, 400);
     }
-    if (usd !== null && (usd <= 0 || usd > OWN_BUDGET_MAX_USD)) return json({ error: `usd: more than 0 and at most ${OWN_BUDGET_MAX_USD}` }, 400);
+    if (usd !== null && (usd <= 0 || usd > OWN_BUDGET_MAX_USD)) return json({ error: `usd: more than 0 and at most ${OWN_BUDGET_MAX_USD} dollars per month on monthly free AI, per day otherwise` }, 400);
     try {
       const person = await onePerson(body.user);
       if (person instanceof Response) return person;
@@ -779,18 +780,26 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   }
 
   async function budgetOf(person: { id: string; name: string }) {
-    const { rows: [own] } = await db.query(`select ai_daily_usd, ${dailyAllowanceSql("users", "$2")} as effective from users where id = $1`, [person.id, config.aiDailyUsd ?? FREE_TIER.botDailyUsd]);
+    const monthly = config.credits?.isMonthlyCovered(person.id) ?? false;
+    const purchases = monthly && await hasPurchasesSchema(db);
+    const { rows: [own] } = monthly
+      ? await db.query(`select ai_daily_usd, ${monthlyAllowanceSql("u", "now()", purchases)} as effective,
+          ${activePaidTierSql("u.id", "now()", purchases)} as plan from users u where id = $1`, [person.id])
+      : await db.query(`select ai_daily_usd, ${dailyAllowanceSql("users", "$2")} as effective from users where id = $1`, [person.id, config.aiDailyUsd ?? FREE_TIER.botDailyUsd]);
     const { rows: bots } = await db.query(`
       select b.bot, d.name, coalesce(s.usd - s.decide_usd, 0) as spent from app_bots b
       left join discord_bots d on d.bot = b.bot
       left join bot_ai_spend s on s.bot = b.bot and s.day = (now() at time zone 'utc')::date
       where b.owner = $1 order by b.created_at`, [person.id]);
     const ownUsd = own.ai_daily_usd === null ? null : Number(own.ai_daily_usd);
+    const allowanceUsd = Number(own.effective);
     const base = {
-      user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: Number(own.effective),
+      user: person, ownUsd, period: monthly ? "month" : "day", defaultUsd: monthly ? FREE_TIER.monthlyUsd : config.aiDailyUsd ?? null,
+      // Older readers use dailyUsd for the effective allowance, including on monthly accounts.
+      allowanceUsd, dailyUsd: allowanceUsd, ...(monthly ? { plan: own.plan } : {}),
       bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
     };
-    return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots) } : base;
+    return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots, monthly ? MONTHLY_POOL_KEY : "bot:*") } : base;
   }
 
   /**
@@ -798,14 +807,20 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
    * person's own allowance there, their balance, and their latest ledger entries. A read that fails says so, and the
    * day's records here stand.
    */
-  async function creditsOf(credits: EndUserCredits, owner: string, bots: Array<{ id: string; name: string | null; spentTodayUsd: number }>) {
+  async function creditsOf(credits: EndUserCredits, owner: string, bots: Array<{ id: string; name: string | null; spentTodayUsd: number }>, poolKey: string) {
     const usd = (micro: number) => Math.round(micro / 100) / 1e4;
     try {
-      const [user, ledger] = await Promise.all([credits.today(owner, bots.map(bot => botBucket(bot.id))), credits.ledger(owner, { limit: 10 })]);
-      const own = (user.overrides as typeof user.overrides & { sharedAllowances?: Record<string, number> }).sharedAllowances?.["bot:*"];
+      const now = Date.now();
+      // The monthly pool spans days. The per-bot figures here are for this UTC day alone.
+      const [user, ledger, spend] = await Promise.all([
+        credits.get(owner, [], now), credits.ledger(owner, { limit: 10 }),
+        credits.days(owner, { from: utcDay(now), to: utcDay(now + 86_400_000) }),
+      ]);
+      const byBucket = new Map(spend.days[0]?.buckets.map(b => [b.bucket, spentUsdOf(b.freeRaw, b.paidCharged)]));
+      const own = (user.overrides as typeof user.overrides & { sharedAllowances?: Record<string, number> }).sharedAllowances?.[poolKey];
       return {
         source: "camelRun",
-        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round(bucketSpent(user, botBucket(bot.id)) * 1e4) / 1e4 })),
+        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round((byBucket.get(botBucket(bot.id)) ?? 0) * 1e4) / 1e4 })),
         credit: { ownUsd: own === undefined ? null : usd(own), balanceUsd: usd(user.balance), day: user.today.day },
         ledger: ledger.entries.map(entry => ({
           at: new Date(entry.createdAt).toISOString(), kind: entry.kind, bucket: entry.bucket, amountUsd: usd(entry.amount), rawUsd: usd(entry.raw),
