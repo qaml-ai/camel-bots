@@ -1077,10 +1077,10 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
        *   a default avatar when it can't be fetched.
        * Put attribute values in quotes, with a space between attributes: SVG is XML.
        *
-       * In one SVG: at most 16 of these references, and at most 16 different pictures counting your own `data:` images;
-       * at most 4 MB of pictures, each different picture counted once however often it is drawn; at most 4,194,304
-       * pixels of pictures, each time a picture is drawn counted. In one event: at most 16 different avatar or icon
-       * links, each fetched once, and renders run one at a time. Any other link (`http:`, `https:`, `file:`) and XML
+       * In one SVG: at most 16 different references, and at most 16 different pictures counting your own `data:`
+       * images. What the references load: at most 4 MB, each different picture counted once however often it is drawn,
+       * and at most 4,194,304 pixels, counted each time a picture is drawn. In one event: at most 16 different avatar or
+       * icon links, each fetched once, and renders run one at a time. Any other link (`http:`, `https:`, `file:`) and XML
        * `<!DOCTYPE`/`<!ENTITY` are refused. At most 256 KiB of SVG (before pictures go in), 64 KiB of CSS in `<style>`
        * (text only, no elements inside), 2048x2048 pixels (4,194,304 total), 8 MiB PNG output, and 16 renders per
        * event (shared with `encodePng`).

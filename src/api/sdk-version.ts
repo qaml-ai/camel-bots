@@ -31,7 +31,7 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
-  { date: "2026-11-29", what: "Picture cards: `renderSvg` `<image href>` takes `asset:NAME`, `pic_` ids and `event.user.avatar`; `<textbox>` fits names (`read_sdk_reference`)" },
+  { date: "2026-11-30", what: "Picture cards: `renderSvg` `<image href>` takes `asset:NAME`, `pic_` ids and `event.user.avatar`; `<textbox>` fits names (`read_sdk_reference`)" },
   { date: "2026-11-24", what: "Other people's servers and DMs share half of a bot's and an owner's feed watches and Twitch follows (`read_guide` feeds, twitch)." },
   { date: "2026-11-22", what: "Selects: option `emoji` (Unicode/`<:name:id>`), `default`, `disabled`; modal `select` `emoji` (`read_sdk_reference`, `read_guide` replies)" },
   { date: "2026-11-22", what: "`ctx.images.renderSvg` and `ctx.images.encodePng`: fast, free deterministic PNG rendering for cards, banners and charts (`read_sdk_reference`)" },

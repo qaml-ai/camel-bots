@@ -19,6 +19,18 @@ const avatar = /^\/avatars\/(\d{17,20})\/(?:a_)?[0-9a-f]{32}\.(?:png|jpg|jpeg|we
 const guildAvatar = /^\/guilds\/\d{17,20}\/users\/(\d{17,20})\/avatars\/(?:a_)?[0-9a-f]{32}\.(?:png|jpg|jpeg|webp|gif)$/;
 const icon = /^\/icons\/\d{17,20}\/(?:a_)?[0-9a-f]{32}\.(?:png|jpg|jpeg|webp|gif)$/;
 const embed = /^\/embed\/avatars\/([0-5])\.png$/;
+const EMBED = CDN + "/embed/avatars/";
+
+/**
+ * Discord's six default avatars (`/embed/avatars/N.png`), fetched from its CDN once per isolate and kept here. Only the
+ * bytes are kept, never a fetch in flight: on Workers that belongs to the request that started it. A miss is one of the
+ * event's 16 avatar fetches; a failed fetch draws the bundled placeholder (DEFAULT_AVATARS) and a later event tries again.
+ */
+const defaultAvatars: Array<SvgPicture | undefined> = [];
+/** The default avatar for `index`: Discord's, once this isolate has it, else the bundled placeholder. */
+const defaultAvatar = (index: number): SvgPicture => defaultAvatars[index] ?? DEFAULT_AVATARS[index]!;
+/** Tests only: forget the fetched default avatars. */
+export function forgetDefaultAvatars(): void { defaultAvatars.length = 0; }
 
 export function discordPictureUrl(raw: string): { url: string; fallback: number } | null {
   let url: URL;
@@ -39,7 +51,6 @@ export async function fetchDiscordPicture(url: string, fetchImpl: typeof fetch, 
 }): Promise<SvgPicture | null> {
   const link = discordPictureUrl(url);
   if (!link) return null;
-  if (link.url.startsWith(CDN + "/embed/")) return DEFAULT_AVATARS[link.fallback]!;
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(SVG_PICTURE_LIMITS.avatarMs)]);
   try {
     const response = await waitForRender(signal, () => fetchImpl(link.url, {
@@ -70,7 +81,9 @@ export async function fetchDiscordPicture(url: string, fetchImpl: typeof fetch, 
     }
     const bytes = Buffer.concat(chunks, size);
     const contentType = pictureType(bytes);
-    return contentType === "image/png" || contentType === "image/jpeg" ? { bytes, contentType } : null;
+    if (contentType !== "image/png" && contentType !== "image/jpeg") return null;
+    if (!link.url.startsWith(EMBED)) return { bytes, contentType };
+    return defaultAvatars[link.fallback] ??= { bytes, contentType };
   } catch { return null; }
 }
 
@@ -194,7 +207,8 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
   const cache = options.cache ?? new SvgPictureCache();
   const newLinks = new Map<string, number>();
   for (const [key, ref] of refs) {
-    if (ref.fallback !== undefined && !key.startsWith(CDN + "/embed/") && !cache.discord.has(key)) newLinks.set(key, ref.fallback);
+    if (ref.fallback === undefined || cache.discord.has(key) || (key.startsWith(EMBED) && defaultAvatars[ref.fallback])) continue;
+    newLinks.set(key, ref.fallback);
   }
   const needed = newLinks.size;
   if (cache.fetches + needed > SVG_PICTURE_LIMITS.fetches) {
@@ -205,6 +219,7 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
   const prefix = "ref_" + crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, "0") + "_";
   let bytes = 0, pixels = 0;
   let server = false;
+  // A default avatar drawn for several links (failed ones fall back to it) is sent once.
   const defaults = new Map<SvgPicture, string>();
   function place(key: string, picture: SvgPicture) {
     const ref = refs.get(key)!;
@@ -218,7 +233,7 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
       }
       ref.file = prefix + pictures.size;
       pictures.set(ref.file, picture);
-      if (DEFAULT_AVATARS.includes(picture)) defaults.set(picture, ref.file);
+      if (DEFAULT_AVATARS.includes(picture) || defaultAvatars.includes(picture)) defaults.set(picture, ref.file);
     }
     const info = imageInfo(picture.bytes);
     pixels += (info ? info.width * info.height : 0) * ref.uses;
@@ -241,7 +256,7 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
         place(key, picture);
         if (key.startsWith("pic_")) server = true;
       } else if (!newLinks.has(key)) {
-        place(key, cache.discord.get(key) ?? DEFAULT_AVATARS[ref.fallback]!);
+        place(key, cache.discord.get(key) ?? defaultAvatar(ref.fallback));
       }
     }
     if (needed) {
@@ -249,7 +264,8 @@ export async function resolveSvgPictures(svg: unknown, source: PictureSource, op
       const batch = new AbortController();
       const signal = AbortSignal.any([deadline, batch.signal]);
       const downloads = [...newLinks].map(async ([url, fallback]) => {
-        const picture = await fetchDiscordPicture(url, options.fetch ?? globalThis.fetch, { bot, signal }) ?? DEFAULT_AVATARS[fallback]!;
+        // A failed link draws its user's default without another fetch.
+        const picture = await fetchDiscordPicture(url, options.fetch ?? globalThis.fetch, { bot, signal }) ?? defaultAvatar(fallback);
         cache.discord.set(url, picture);
         if (!signal.aborted) place(url, picture);
       });

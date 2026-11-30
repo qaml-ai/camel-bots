@@ -4,7 +4,7 @@ import { imageInfo } from "./image-info.ts";
 export const PICTURE_LIMITS = Object.freeze({ inputBytes: 10 * 1024 * 1024, pixels: 4_194_304,
   outputBytes: 2 * 1024 * 1024, queue: 4, wallMs: 10_000, memoryMb: 128 });
 export const PAGE_PICTURE_SIDES = [2048, 1600, 1280] as const;
-// A stored card picture stays well under a render's 4 MB of pictures.
+// A saved image's stored redraw: at most 3 MiB, under a render's 4 MiB of pictures (SVG_PICTURE_LIMITS.bytes).
 export const ASSET_PICTURE = Object.freeze({ outputBytes: 3 * 1024 * 1024, sides: [2048, 1600, 1280, 1024], jpegQuality: 90 });
 // One JSON frame holds the largest input in base64, plus its object wrapper.
 export const PICTURE_FRAME_BYTES = 4 * Math.ceil(PICTURE_LIMITS.inputBytes / 3) + 64;

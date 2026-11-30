@@ -12,7 +12,12 @@ import { ApiError, notFound } from "./http.ts";
 import { logPictureRefusal, pictureFailure, scanPicture, takePictureAttempt } from "./page-pictures.ts";
 
 export const IMAGE_ASSET_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-export const IMAGE_ASSET_LIMITS = Object.freeze({ bytes: 5 * 1024 * 1024, storedBytes: ASSET_PICTURE.outputBytes,
+/**
+ * uploadBytes: the most a picture handed to save may be (5 MiB). storedBytes: the most its stored redraw, the bytes a
+ * card reads, may be (3 MiB), so every saved image fits a render's 4 MiB of pictures (SVG_PICTURE_LIMITS.bytes) with
+ * room for avatars beside it. totalBytes counts stored bytes.
+ */
+export const IMAGE_ASSET_LIMITS = Object.freeze({ uploadBytes: 5 * 1024 * 1024, storedBytes: ASSET_PICTURE.outputBytes,
   side: 2048, pixels: 3_000_000, count: 50, totalBytes: 100 * 1024 * 1024 });
 
 const validName = (name: unknown): name is string => typeof name === "string" && IMAGE_ASSET_NAME.test(name);
@@ -77,8 +82,8 @@ export class BotImageAssets {
     }
     const type = pictureType(bytes);
     if (type !== "image/png" && type !== "image/jpeg") throw new ApiError(400, "image_asset_type", "Save a PNG or JPEG picture. Convert this one first.");
-    if (bytes.byteLength > IMAGE_ASSET_LIMITS.bytes) {
-      limitHit("image_asset_bytes", bot, user, IMAGE_ASSET_LIMITS.bytes);
+    if (bytes.byteLength > IMAGE_ASSET_LIMITS.uploadBytes) {
+      limitHit("image_asset_bytes", bot, user, IMAGE_ASSET_LIMITS.uploadBytes);
       throw new ApiError(413, "image_asset_bytes", "That picture is over 5 MB. Use a smaller one.");
     }
     const info = imageInfo(bytes);

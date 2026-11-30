@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import sharp from "sharp";
 import { BotImageAssets } from "../src/api/image-assets.ts";
 import { PagePictures, type PictureScope } from "../src/api/page-pictures.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { DEFAULT_AVATARS } from "../src/runtime/default-avatars.ts";
 import { IMAGE_RENDER_LIMITS, RenderPlatformError, sanitizeSvg } from "../src/runtime/image-render.ts";
-import { discordPictureUrl, resolveSvgPictures, SVG_PICTURE_LIMITS, SvgPictureCache, svgPictureHost } from "../src/runtime/svg-pictures.ts";
+import { discordPictureUrl, forgetDefaultAvatars, resolveSvgPictures, SVG_PICTURE_LIMITS, SvgPictureCache, svgPictureHost } from "../src/runtime/svg-pictures.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import type { SvgPicture } from "../src/types.ts";
 import { pictureModeration } from "./fixtures/picture-moderation.ts";
@@ -23,6 +23,8 @@ const png: SvgPicture = { contentType: "image/png", bytes: await sharp({
 }).png().toBuffer() };
 const jpeg: SvgPicture = { contentType: "image/jpeg", bytes: await sharp(png.bytes).jpeg().toBuffer() };
 const uri = (picture: SvgPicture) => `data:${picture.contentType};base64,${Buffer.from(picture.bytes).toString("base64")}`;
+// Discord's default avatars are kept per isolate (here, per process): each test starts without them.
+beforeEach(() => forgetDefaultAvatars());
 
 test("picture hrefs keep the surrounding SVG and read each normalized reference once", async () => {
   const guildPath = `/guilds/${guild}/users/${user}/avatars/a_${hash}`, iconPath = `/icons/${guild}/${hash}`;
@@ -49,11 +51,11 @@ test("picture hrefs keep the surrounding SVG and read each normalized reference 
   assert.equal(new Set(keys).size, 6);
   assert.equal(result.pictures.size, 6);
   assert.equal(result.svg, document(keys));
-  assert.deepEqual(keys.slice(0, 6).map(key => result.pictures.get(key)), [png, jpeg, png, png, jpeg, DEFAULT_AVATARS[5]]);
+  assert.deepEqual(keys.slice(0, 6).map(key => result.pictures.get(key)), [png, jpeg, png, png, jpeg, png]);
   assert.equal(result.server, true);
   assert.equal(result.addedBytes, Math.max(0, Buffer.byteLength(document(keys)) - Buffer.byteLength(document(refs))));
   assert.deepEqual(reads, ["card", pic]);
-  assert.deepEqual(urls, [avatar, cdn + guildPath + ".png?size=256", cdn + iconPath + ".png?size=256"]);
+  assert.deepEqual(urls, [avatar, cdn + guildPath + ".png?size=256", cdn + iconPath + ".png?size=256", defaultAvatar]);
   for (const init of requests) {
     assert.equal(init.redirect, "manual");
     assert.equal(new Headers(init.headers).get("accept"), "image/png");
@@ -236,6 +238,51 @@ test("sixteen 404s draw the correct defaults and the seventeenth new link is ref
     message: "renderSvg fetches at most 16 different Discord avatars and icons in one event; this event has fetched 16 and this SVG needs 1 more. Draw fewer avatars in one event." });
   assert.deepEqual(urls, first);
   assert.ok(takeLimitHits().some(hit => hit.limit === "svg_avatar_fetches" && hit.bot === "cards" && hit.value === 16));
+});
+
+test("Discord's default avatars are fetched once per isolate, a miss counts toward the event's 16, and only a failed fetch draws the placeholder", async () => {
+  const fetched: SvgPicture = { contentType: "image/png", bytes: await sharp({
+    create: { width: 2, height: 2, channels: 3, background: "blue" },
+  }).png().toBuffer() };
+  const three = cdn + "/embed/avatars/3.png", four = cdn + "/embed/avatars/4.png";
+  // user's fallback is 1, so this one's is 3: (id >> 22) % 6.
+  const member = avatar.replace(user, String(BigInt(user) + (2n << 22n)));
+  assert.equal(discordPictureUrl(member)?.fallback, 3);
+  const urls: string[] = [];
+  let answer = () => new Response(new Uint8Array(fetched.bytes));
+  const options = (cache = new SvgPictureCache()) => ({ cache, fetch: async (url: Parameters<typeof fetch>[0]) => {
+    urls.push(String(url));
+    return String(url) === member ? new Response(null, { status: 404 }) : answer();
+  } });
+
+  // A miss: one fetch, counted in the event.
+  const first = options();
+  const drawn = await resolveSvgPictures(card(three, three), {}, first);
+  assert.deepEqual([...drawn.pictures.values()], [fetched]);
+  assert.deepEqual(urls.splice(0), [three]);
+  assert.equal(first.cache.fetches, 1);
+  // Another event: no fetch, nothing counted, the same picture; a failed avatar of fallback 3 draws it too, sent once.
+  const second = options();
+  const again = await resolveSvgPictures(card(three, member), {}, second);
+  assert.deepEqual(urls.splice(0), [member]);
+  assert.equal(again.pictures.size, 1);
+  assert.equal([...again.pictures.values()][0], [...drawn.pictures.values()][0]);
+  assert.equal(second.cache.fetches, 1);
+
+  // An event that has fetched 16 links can still draw a default this isolate has, but not one it would have to fetch.
+  const full = options();
+  for (let i = 0; i < 16; i++) full.cache.discord.set(`${cdn}/icons/${guild}/${hash}.png?n=${i}`, png);
+  await resolveSvgPictures(card(three), {}, full);
+  await assert.rejects(resolveSvgPictures(card(four), {}, full), { name: "RangeError",
+    message: "renderSvg fetches at most 16 different Discord avatars and icons in one event; this event has fetched 16 and this SVG needs 1 more. Draw fewer avatars in one event." });
+  assert.deepEqual(urls, []);
+
+  // A failed fetch draws the placeholder and isn't kept: a later event fetches again.
+  answer = () => new Response(null, { status: 503 });
+  assert.deepEqual([...(await resolveSvgPictures(card(four), {}, options())).pictures.values()], [DEFAULT_AVATARS[4]]);
+  answer = () => new Response(new Uint8Array(fetched.bytes));
+  assert.deepEqual([...(await resolveSvgPictures(card(four), {}, options())).pictures.values()], [fetched]);
+  assert.deepEqual(urls, [four, four]);
 });
 
 test("one event reuses stored pictures and links across renders, with fresh file keys", async () => {

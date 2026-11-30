@@ -4584,7 +4584,7 @@ export class Builder {
         },
       }),
       save_image_asset: tool({
-        description: "Save a PNG or JPEG a bot's cards draw on (a card template, a badge, a logo) from a file in your workspace: the person's attachment or a draw_picture result. The bot's code draws it with <image href=\"asset:NAME\"> in ctx.images.renderSvg. A name it already has is replaced at once, live too: to try a new template on a live bot, save it under a new name. At most 5 MB, 2048 pixels a side and 3,000,000 pixels in all; 50 per bot. The bot's manager can't see it: `next` says what to put in its brief.",
+        description: "Save a PNG or JPEG a bot's cards draw on (a card template, a badge, a logo) from a file in your workspace: the person's attachment or a draw_picture result. The bot's code draws it with <image href=\"asset:NAME\"> in ctx.images.renderSvg. A name it already has is replaced at once, live too: to try a new template on a live bot, save it under a new name. At most 5 MB, 2048 pixels a side and 3,000,000 pixels in all; it's stored redrawn at 3 MB at most, as a card's pictures are 4 MB in all. 50 per bot. The bot's manager can't see it: `next` says what to put in its brief.",
         input: schema.Object({ bot,
           name: schema.String({ description: "Lowercase letters, digits, - and _, up to 40 characters, like card or badge-gold" }),
           path: schema.String({ description: "The file's path under /workspace" }),
@@ -4599,10 +4599,10 @@ export class Builder {
             throw new Error("Pass a file under /workspace: the person's attachment or a drawing.");
           }
           let data: Uint8Array;
-          try { data = (await this.agentFile(caller.agent, args.path, IMAGE_ASSET_LIMITS.bytes)).data; }
+          try { data = (await this.agentFile(caller.agent, args.path, IMAGE_ASSET_LIMITS.uploadBytes)).data; }
           catch (error) {
             if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
-            limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.bytes);
+            limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.uploadBytes);
             const refused = new ApiError(413, "image_asset_bytes", "That picture is over 5 MB. Use a smaller one, or draw_picture a new one.");
             logPictureRefusal({ bot: found.id, asset: IMAGE_ASSET_NAME.test(args.name) ? args.name : null }, caller.owner, refused);
             throw refused;

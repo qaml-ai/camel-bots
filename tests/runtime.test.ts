@@ -325,7 +325,11 @@ test("an event timeout aborts the render in progress and skips queued renders", 
   assert.ok(signals[0].aborted);
 });
 
-test("cards made with server pictures keep their guild, while saved images and avatars can be read", { skip, timeout: 30_000 }, async () => {
+test("cards made with server pictures keep their guild, while saved images and avatars can be read", { skip, timeout: 30_000 }, async t => {
+  // renderSvg fetches Discord's default avatar from its CDN: answer here, not over the network.
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => String(input).startsWith("https://cdn.discordapp.com/")
+    ? Promise.resolve(new Response(new Uint8Array(DEFAULT_AVATARS[3].bytes))) : realFetch(input, init));
   const bot = await version(`export const manifest = { manageExpressions: true }; export default { async message(event, ctx) {
     const bound = event.message.content === "server";
     const ref = bound ? "pic_" + "a".repeat(26) : "asset:card";

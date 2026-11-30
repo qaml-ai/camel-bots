@@ -10,7 +10,8 @@ import { Builder, type BuilderConfig } from "../src/api/builder.ts";
 import { BotImageAssets, IMAGE_ASSET_LIMITS, imageAssetKey, newImageAssetId } from "../src/api/image-assets.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
-import { PictureError, pictureType, pngHasAlpha, type RedrawnAsset } from "../src/runtime/picture.ts";
+import { ASSET_PICTURE, PictureError, pictureType, pngHasAlpha, type RedrawnAsset } from "../src/runtime/picture.ts";
+import { SVG_PICTURE_LIMITS } from "../src/runtime/svg-pictures.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import { pictureModeration } from "./fixtures/picture-moderation.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -111,7 +112,7 @@ test("invalid files and failed scans leave no saved image", async t => {
   for (const bytes of [Buffer.from("GIF89a"), Buffer.from("RIFF    WEBP")]) {
     await assert.rejects(save(bytes), { status: 400, code: "image_asset_type", message: "Save a PNG or JPEG picture. Convert this one first." });
   }
-  await assert.rejects(save(Buffer.concat([png], IMAGE_ASSET_LIMITS.bytes + 1)), { status: 413, code: "image_asset_bytes" });
+  await assert.rejects(save(Buffer.concat([png], IMAGE_ASSET_LIMITS.uploadBytes + 1)), { status: 413, code: "image_asset_bytes" });
   await assert.rejects(save(png.subarray(0, 8)), { status: 400, code: "image_asset_corrupt" });
   for (const [width, height] of [[2049, 1], [1, 2049], [2048, 1500]]) {
     const header = Buffer.from(png);
@@ -131,6 +132,15 @@ test("invalid files and failed scans leave no saved image", async t => {
   await assert.rejects(unconfigured.save(bot, OWNER, "card", png), { status: 503, code: "picture_check_unavailable" });
   assert.deepEqual(await assets.names(bot), []);
   assert.equal(objects.objects.size, 0);
+});
+
+test("every stored saved image fits a render's picture budget, whatever the upload's size", () => {
+  // The upload may be 5 MiB; what is stored and drawn is the redraw, at most 3 MiB, under a card's 4 MiB of pictures.
+  assert.equal(IMAGE_ASSET_LIMITS.uploadBytes, 5 * 1024 * 1024);
+  assert.equal(IMAGE_ASSET_LIMITS.storedBytes, ASSET_PICTURE.outputBytes);
+  assert.equal(IMAGE_ASSET_LIMITS.storedBytes, 3 * 1024 * 1024);
+  assert.equal(SVG_PICTURE_LIMITS.bytes, 4 * 1024 * 1024);
+  assert.ok(IMAGE_ASSET_LIMITS.storedBytes < SVG_PICTURE_LIMITS.bytes);
 });
 
 test("an oversized redraw is refused and logged, and malformed worker output never reaches moderation", async t => {
@@ -221,7 +231,7 @@ test("count and byte quotas exclude the asset being replaced and count limit hit
 
   const large = "large";
   await makeBot(large);
-  await seed(large, 20, IMAGE_ASSET_LIMITS.bytes);
+  await seed(large, 20, IMAGE_ASSET_LIMITS.uploadBytes);
   await db.query("update bot_image_assets set size_bytes = size_bytes - $2 where bot_id = $1 and name = 'seed-1'", [large, storedPng.length - 1]);
   await assert.rejects(assets.save(large, EDITOR, "card", png), { status: 429, code: "image_assets_limit",
     message: "large-bot's saved images use 100 MB. Remove one first (remove_image_asset)." });
@@ -334,8 +344,8 @@ test("owners and editors manage images from their own workspaces, and managers c
       const repo = /^\/v2\/repos\/(owner|editor)\/files$/.exec(url.pathname)?.[1];
       assert.ok(repo, url.pathname);
       reads.push(repo);
-      assert.equal(url.searchParams.get("limit"), String(IMAGE_ASSET_LIMITS.bytes + 1));
-      if (url.searchParams.get("path") === "huge.png") return Response.json({ size: IMAGE_ASSET_LIMITS.bytes + 1 });
+      assert.equal(url.searchParams.get("limit"), String(IMAGE_ASSET_LIMITS.uploadBytes + 1));
+      if (url.searchParams.get("path") === "huge.png") return Response.json({ size: IMAGE_ASSET_LIMITS.uploadBytes + 1 });
       assert.equal(url.searchParams.get("path"), "uploads/card");
       const file = repo === OWNER ? png : jpeg;
       return Response.json({ size: file.length, base64: file.toString("base64"), commit: "first" });
