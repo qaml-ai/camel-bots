@@ -1282,12 +1282,7 @@ export class NativeSqlSession {
 
   private checkStorageCap(afterWrite = false): void {
     const bytes = this.storage.sql.databaseSize;
-    const tieredStorage = Boolean(
-      this.quota &&
-      this.quotaLimits &&
-      (this.quotaLimits.capacityLabel !== undefined || this.quotaLimits.enforceCaps !== undefined),
-    );
-    const hardLimit = tieredStorage ? DEFAULT_MAX_STORAGE_BYTES : this.maxStorageBytes;
+    const hardLimit = this.quota && this.quotaLimits ? DEFAULT_MAX_STORAGE_BYTES : this.maxStorageBytes;
     // At Scale a write may finish exactly at the hard ceiling. Its final size is reported after commit.
     if (this.maxStorageBytes < DEFAULT_MAX_STORAGE_BYTES || bytes > DEFAULT_MAX_STORAGE_BYTES
       || (!afterWrite && bytes === DEFAULT_MAX_STORAGE_BYTES)) {
