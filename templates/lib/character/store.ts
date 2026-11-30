@@ -40,7 +40,7 @@ export const DAY = 24 * HOUR;
 
 /** "2026-10-29": the UTC day, which Replies a day and the per-person day count follow. */
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
-/** The next midnight UTC: when the day's counts start over. */
+/** The next midnight UTC: when the day's counts and the AI budget start over. */
 export const nextMidnight = (at: number) => Date.parse(utcDay(at)) + DAY;
 
 /** Whether someone else added the bot to this server (a public link, or a stranger's server on its own app). */

@@ -1,6 +1,6 @@
 {
   "module": "voice",
-  "recordedAt": 1795047267912,
+  "recordedAt": 1796064695420,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -81,7 +81,7 @@
       "voice_listen"
     ],
     "configKeys": [],
-    "sourceHash": "904f483928adf2c7",
+    "sourceHash": "d6f3860656f3e077",
     "root": {
       "t": "Page",
       "p": {
@@ -603,7 +603,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget."
+                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI."
                             }
                           }
                         },
@@ -694,7 +694,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the day's AI budget."
+                              "lit": "It leaves when nobody has talked to it for this long. 0 keeps it until camel's own limits: a silent or empty call, 4 hours, or the bot running out of AI."
                             }
                           }
                         }

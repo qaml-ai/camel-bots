@@ -7,13 +7,13 @@ import { AI_BATCH, CHECK_THRESHOLDS, CHECKS, JUDGE, JUDGE_RIGHT, TOPIC_CHECK, TO
 import { normalize } from "./judge.ts";
 import type { Difficulty, NewQuestion } from "./questions.ts";
 
-/** Older platforms' words when the AI budget runs out (a live bot's, a preview's, and the service's own cap). */
+/** The AI's budget for the day, used up, in camel's words (a live bot's, a preview's, and the service's own cap). */
 const BUDGET = /AI budget|daily limit|spending limit/i;
 /** Decisions that won't come back soon (not set up, or a request camel refused as wrong): no point asking again and again. */
 const DOWN = /is not available|request was refused/i;
 
 /**
- * Why an AI call failed: "budget" (the bot is out of AI and each new round checks again), "down" (won't come back soon) or
+ * Why an AI call failed: "budget" (used up until tomorrow, so don't ask again today), "down" (won't come back soon) or
  * "busy" (slow down, briefly out, a hiccup: ask again soon, and never read it as an answer).
  */
 export function aiTrouble(error: unknown): "budget" | "busy" | "down" {

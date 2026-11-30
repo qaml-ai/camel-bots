@@ -276,7 +276,7 @@ async function judge(ctx: Ctx, core: HelpdeskCore, settings: HelpdeskSettings, q
     console.warn(`[helpdesk] the check didn't run: ${said}`);
     // The AI service saying wait: no answer, no guess. Nothing is kept, and whoever asked is asked to try again.
     if (isBusy(error) && !isDayBudget(error)) return busy(ctx, core, q);
-    // The AI allowance used (paused for the rest of the hour), or decisions unavailable (this question only): notes as written.
+    // The AI allowance used (paused for the day), or decisions unavailable (this question only): notes as written.
     if (isBudget(error)) await pauseAi(ctx);
     return withoutAi(ctx, core, q, way);
   }

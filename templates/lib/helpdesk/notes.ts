@@ -69,7 +69,7 @@ export async function ensureState(ctx: Ctx, core: HelpdeskCore, guild: string): 
   const state = await readState(ctx, guild);
   if (state?.seeded && state.name_at > Date.now() - NAME_KEPT_MS) return state;
   if (!state?.seeded) {
-    // A new server shares the pause for this clock hour. An hour sorts after an older day-only value.
+    // A server first used later in a day the AI allowance ran out is paused too (the allowance is the bot's: `ai_off`).
     await ctx.sql.exec(
       "insert into helpdesk_state (guild_id, seeded, ai_off) values (?, 1, coalesce((select max(ai_off) from helpdesk_state), '')) on conflict (guild_id) do update set seeded = 1", guild);
     for (const note of STARTER_NOTES) await saveNote(ctx, guild, { ...note, source: "setup" });
