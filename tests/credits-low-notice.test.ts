@@ -13,9 +13,9 @@ test("the low-credit DM groups numbers and switches rounded-up 60 minutes to hou
 
 test("monthly low-credit DMs give the reset date from 24 hours and count whole days from 48 hours", () => {
   const reset = "2026-12-01T00:00:00.000Z", hour = 3_600_000;
-  const notice = (resetHours: number, hours: number, freeAi: boolean) => {
+  const notice = (resetHours: number, hours: number, freeAi: boolean, planRenewsAt?: string | null) => {
     const now = Date.parse(reset) - resetHours * hour;
-    return creditsLowNotice(100, new Date(now + hours * hour).toISOString(), reset, now, { monthly: true, freeAi });
+    return creditsLowNotice(100, new Date(now + hours * hour).toISOString(), reset, now, { monthly: true, freeAi, planRenewsAt });
   };
   const start = "Your credits are running low. You have 100 left, and at this pace they run out in about ";
   const end = "\nTurn these DMs off in Settings > Notifications.";
@@ -24,4 +24,6 @@ test("monthly low-credit DMs give the reset date from 24 hours and count whole d
   assert.equal(notice(24, 2, true), start + "2 hours. Free AI resets on December 1." + end);
   assert.equal(notice(22, 2, true), start + "2 hours. Free AI resets in 22 hours." + end);
   assert.equal(notice(96, 72, false), start + "3 days." + end);
+  assert.equal(notice(96, 72, false, "2026-12-15T00:00:00Z"), start + "3 days. Your plan renews on December 15." + end);
+  assert.equal(notice(96, 72, false, null), start + "3 days." + end);
 });

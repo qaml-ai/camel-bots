@@ -22,7 +22,9 @@
 import type pg from "pg";
 import type { EndUser, EndUserDay, EndUserLedgerEntry } from "@camelai/run";
 import { BUILDER_BUCKET, botBucket, decideBucket, type EndUserCredits } from "./credits.ts";
-import { isUserAiBucket, MONTHLY_POOL_KEY, utcMonthStart, utcNextMonthStart } from "./local-end-user-credits.ts";
+import { isUserAiBucket, MONTHLY_POOL_KEY, PLAN_LOT_KEY, utcMonthStart, utcNextMonthStart, type AllowancePool } from "./local-end-user-credits.ts";
+import { lotsOf } from "./camelrun.ts";
+import { activeDiscordPlan } from "./discord-plan.ts";
 import { CREDIT_MICRO_USD } from "./credit-skus.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
 import { creditsForecast, botsForecast, lowSoon, paceWindow, type BotsForecast, type CreditsForecast } from "../shared/credits-forecast.ts";
@@ -46,10 +48,13 @@ export interface TodayPool { pool: string; freeCredits: number; usedCredits: num
 export interface SpendRow { at: string; pool: string; resource: Resource; credits: number }
 export interface DayRow { day: string; pool: string; freeCredits: number; paidCredits: number }
 export interface HistoryRow { id: string; at: string; kind: HistoryKind; credits: number; label: string | null }
-export interface CreditsToday {
+interface CreditPeriod {
   day: string;
   resetsAt: string;
   period?: "day" | "month";
+  plan?: { credits: number; renewsAt: string | null; endsAt: string | null };
+}
+export interface CreditsToday extends CreditPeriod {
   balance: number | null;
   pools: Omit<TodayPool, "decide">[];
   botsPool: { freeCredits: number; usedCredits: number; leftCredits: number; heldCredits: number } | null;
@@ -64,7 +69,7 @@ export interface CreditLedgerView {
   lots: Lot[] | null;
   expiring: { credits: number; at: string } | null;
   pools: Pool[];
-  today: { day: string; resetsAt: string; period?: "day" | "month"; pools: TodayPool[] } | null;
+  today: (CreditPeriod & { pools: TodayPool[] }) | null;
   spend: { range: Range; from: string; to: string; truncated: boolean; rows: SpendRow[] } | null;
   days: DayRow[];
   history: { rows: HistoryRow[]; next: number | null };
@@ -186,29 +191,51 @@ export class CreditLedger {
     return entry.value;
   }
 
-  private resetWindow(owner: string, day: string): { monthly: boolean; resetsAt: string; resetMs: number } {
-    const monthly = this.credits.isMonthlyCovered?.(owner) === true;
+  private async readPlan(owner: string, user: EndUser, now: number) {
+    const lots = lotsOf(user).filter(lot => PLAN_LOT_KEY.test(lot.key ?? ""));
+    const credits = Math.floor(lots.reduce((sum, lot) => sum + lot.remaining, 0) / CREDIT_MICRO_USD);
+    const plan = await activeDiscordPlan(this.db, owner).catch(() => null);
+    const endsAt = plan?.ends_at?.toISOString() ?? null;
+    let renewsAt = endsAt ? null : plan?.period_end?.toISOString() ?? null;
+    if (!endsAt && !renewsAt) {
+      const expiry = await this.credits.local?.planPeriodEnd?.(owner, now).catch(() => null)
+        ?? lots.map(lot => lot.expiresAt).filter((end): end is number => end != null && end > now).sort((a, b) => a - b)[0];
+      if (expiry != null) renewsAt = iso(expiry);
+    }
+    return { credits, renewsAt, endsAt };
+  }
+
+  private async resetWindow(owner: string, monthly: boolean, now: number, wallet: Promise<EndUser | null>) {
+    const user = await wallet.catch(() => null);
+    const day = user?.today.day ?? iso(now).slice(0, 10);
+    const poolKey = monthly ? MONTHLY_POOL_KEY : "bot:*";
+    const shared = (user?.today as { pools?: AllowancePool[] } | undefined)?.pools?.find(pool => pool.key === poolKey);
     const resetMs = monthly ? Date.parse(`${utcNextMonthStart(day)}T00:00:00Z`) : Date.parse(`${day}T00:00:00Z`) + 86_400_000;
-    return { monthly, resetsAt: iso(resetMs), resetMs };
+    const period: CreditPeriod = { day, resetsAt: iso(resetMs) };
+    if (monthly) period.period = "month";
+    if (monthly && user && shared?.allowance === 0) {
+      period.plan = await this.readPlan(owner, user, now);
+      period.resetsAt = period.plan.renewsAt ?? period.plan.endsAt ?? period.resetsAt;
+    }
+    return { user, shared, period };
   }
 
   private async readToday(owner: string, now: number): Promise<CreditsToday> {
     const day = iso(now).slice(0, 10);
-    const { monthly, resetsAt, resetMs } = this.resetWindow(owner, day);
-    const periodField = monthly ? { period: "month" as const } : {};
+    const monthly = this.credits.isMonthlyCovered?.(owner) === true;
     const periodStart = monthly ? utcMonthStart(day) : day;
     const { from, hours, step } = paceWindow(now, monthly, Date.parse(periodStart));
     const { bots } = await this.owned(owner, false);
     const buckets = [BUILDER_BUCKET, ...bots.map(bot => botBucket(bot.bot))];
-    const [user, usage, days, active] = await Promise.all([
-      this.todayBuckets(owner, buckets, day).catch(() => null),
+    const [{ user, shared, period }, usage, days, active] = await Promise.all([
+      this.resetWindow(owner, monthly, now, this.todayBuckets(owner, buckets, day)),
       this.credits.usage(owner, { from, to: now, step }).catch(() => null),
       monthly ? this.readDays(owner, { from: periodStart }) : null,
       this.db.query<{ bot: string }>(`select distinct s.bot from bot_ai_spend s join app_bots b using(bot)
         where b.owner=$1 and s.day >= $2::date - 6 and s.day <= $2::date and s.usd > 0`, [owner, day]),
     ]);
     // Missing data is unread, never a zero balance or a reassuring forecast.
-    if (!user || user.today.day !== day) return { day, resetsAt, ...periodField, balance: null, pools: [], botsPool: null, bots: [], botsForecast: null, pace: null, forecast: null, low: false };
+    if (!user) return { ...period, balance: null, pools: [], botsPool: null, bots: [], botsForecast: null, pace: null, forecast: null, low: false };
     const pools: CreditsToday["pools"] = [];
     const monthlyPaid = days ? monthlyPaidByBucket(days.days, periodStart) : undefined;
     for (const pool of buckets) {
@@ -217,15 +244,13 @@ export class CreditLedger {
       if (free) pools.push({ pool, ...free });
     }
     // Read the shared pool once (monthly pool in monthly mode, bot:* pool in daily mode). Never sum buckets.
-    const poolKey = monthly ? MONTHLY_POOL_KEY : "bot:*";
-    const shared = (user.today as typeof user.today & { pools?: Array<{ key: string; allowance: number; allowanceSpent: number; allowanceLeft: number; held: number }> }).pools?.find(pool => pool.key === poolKey);
     const botsPool = shared ? { freeCredits: freeCredits(shared.allowance), usedCredits: freeCredits(shared.allowanceSpent), leftCredits: freeCredits(shared.allowanceLeft), heldCredits: freeCredits(shared.held) } : null;
     const activeBots = new Set(active.rows.map(row => row.bot));
     const botRows = pools.filter(row => row.pool.startsWith("bot:")).map(row => {
       const bot = row.pool.slice(4);
       return { bot, freeCredits: row.usedCredits, paidCredits: row.paidCredits, usesAi: activeBots.has(bot) };
     });
-    const common = { day, resetsAt, ...periodField, botsPool, bots: botRows };
+    const common = { ...period, botsPool, bots: botRows };
     const balance = Math.floor(user.balance / CREDIT_MICRO_USD);
     if (!usage) return { ...common, balance, pools, botsForecast: null, pace: null, forecast: null, low: false };
     let paid = 0, poolRaw = 0, otherPaid = 0;
@@ -235,6 +260,7 @@ export class CreditLedger {
       else otherPaid += row.paid;
     }
     const pace = paidCredits(paid) / hours;
+    const resetMs = Date.parse(period.resetsAt);
     const forecast = creditsForecast(balance, pace, resetMs, now);
     const poolPace = freeCredits(poolRaw) / hours, otherPaidPace = paidCredits(otherPaid) / hours;
     const prediction = botsPool ? botsForecast(botsPool.leftCredits, Math.max(0, user.available / CREDIT_MICRO_USD), poolPace, otherPaidPace, resetMs, now) : null;
@@ -277,8 +303,9 @@ export class CreditLedger {
     };
 
     const buckets = bucketsOf(bots);
-    const [user, days, history, spend] = await Promise.all([
-      this.credits.get(owner, buckets).catch(() => null),
+    const monthly = this.credits.isMonthlyCovered?.(owner) === true;
+    const [{ user, period }, days, history, spend] = await Promise.all([
+      this.resetWindow(owner, monthly, now, this.credits.get(owner, buckets)),
       this.readDays(owner, { limit: 31 }),
       this.history(owner, options.before),
       this.spend(owner, range, now, agents, decides).catch(() => null),
@@ -295,7 +322,6 @@ export class CreditLedger {
 
     let today: CreditLedgerView["today"] = null;
     if (user) {
-      const { monthly, resetsAt } = this.resetWindow(owner, user.today.day);
       const monthlyPaid = monthly && days ? monthlyPaidByBucket(days.days, utcMonthStart(user.today.day)) : undefined;
       const rows: TodayPool[] = [];
       for (const pool of pools.values()) {
@@ -305,7 +331,7 @@ export class CreditLedger {
         const decide = bot ? freeOf(user, decideBucket(bot), false) : null;
         rows.push({ pool: pool.id, ...main, decide: decide ? { freeCredits: decide.freeCredits, usedCredits: decide.usedCredits, leftCredits: decide.leftCredits } : null });
       }
-      today = { day: user.today.day, resetsAt, ...(monthly ? { period: "month" as const } : {}), pools: rows };
+      today = { ...period, pools: rows };
     }
 
     // The last 30 days per pool, and each day's write-offs as a history line (on the first page only: the newest).

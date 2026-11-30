@@ -69,12 +69,15 @@ export function nextUtcMonthStartMs(now: number): number {
   return Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1);
 }
 
-export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now(), { monthly = false, freeAi = true }: { monthly?: boolean; freeAi?: boolean } = {}): string {
+export function creditsLowNotice(balance: number, runsOutAt: string, resetsAt: string, now = Date.now(),
+  { monthly = false, freeAi = true, planRenewsAt }: { monthly?: boolean; freeAi?: boolean; planRenewsAt?: string | null } = {}): string {
   let text = `Your credits are running low. You have ${balance.toLocaleString("en-US")} left, and at this pace they run out in about ${creditTime(Date.parse(runsOutAt) - now)}.`;
   if (!monthly || freeAi) {
     const reset = Date.parse(resetsAt);
     const when = monthly && reset - now >= 86_400_000 ? `on ${formatUtcDate(reset)}` : `in ${creditTime(reset - now)}`;
     text += ` Free AI resets ${when}.`;
+  } else if (planRenewsAt) {
+    text += ` Your plan renews on ${formatUtcDate(Date.parse(planRenewsAt))}.`;
   }
   return `${text}\nTurn these DMs off in Settings > Notifications.`;
 }
@@ -1438,7 +1441,9 @@ export class OwnerNotices {
         return !!claim.rowCount;
       });
       if (!claimed) continue;
-      const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now, { monthly, freeAi: (view.botsPool?.freeCredits ?? 0) > 0 });
+      const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now, {
+        monthly, freeAi: (view.botsPool?.freeCredits ?? 0) > 0, planRenewsAt: view.plan?.renewsAt,
+      });
       let result = "sent", detail: string | null = null;
       try {
         await this.dm(owner, "credits_low", text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);

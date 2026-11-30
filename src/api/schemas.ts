@@ -915,9 +915,12 @@ export const Rewards = z.object({
   codes: z.object({ earnedCredits: z.number().int() }),
 }).meta({ id: "Rewards" });
 
+const CreditPlan = z.object({ credits: z.number().int(), renewsAt: z.string().nullable(), endsAt: z.string().nullable() });
+
 /** The rail and menu's cached free AI pools and shared credit forecast. */
 export const CreditsToday = z.object({
   day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(), balance: z.number().int().nullable(),
+  plan: CreditPlan.optional(),
   pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
   botsPool: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), heldCredits: z.number() }).nullable(),
   bots: z.array(z.object({ bot: z.string(), freeCredits: z.number(), paidCredits: z.number(), usesAi: z.boolean() })),
@@ -939,6 +942,7 @@ export const CreditLedger = z.object({
   pools: z.array(z.object({ id: z.string(), kind: z.enum(["builder", "bot"]), name: z.string(), deleted: z.boolean() })),
   today: z.object({
     day: z.string(), resetsAt: z.string(), period: z.enum(["day", "month"]).optional(),
+    plan: CreditPlan.optional(),
     pools: z.array(z.object({
       pool: z.string(), freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), paidCredits: z.number(),
       decide: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number() }).nullable(),

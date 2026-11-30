@@ -5113,6 +5113,11 @@ export interface components {
             /** @enum {string} */
             period?: "day" | "month";
             balance: number | null;
+            plan?: {
+                credits: number;
+                renewsAt: string | null;
+                endsAt: string | null;
+            };
             pools: {
                 pool: string;
                 freeCredits: number;
@@ -5168,6 +5173,11 @@ export interface components {
                 resetsAt: string;
                 /** @enum {string} */
                 period?: "day" | "month";
+                plan?: {
+                    credits: number;
+                    renewsAt: string | null;
+                    endsAt: string | null;
+                };
                 pools: {
                     pool: string;
                     freeCredits: number;
