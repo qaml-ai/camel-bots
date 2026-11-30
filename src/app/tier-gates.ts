@@ -7,6 +7,7 @@ import { tierLimitCounts, tierLimitWords, type CountedResource } from "../shared
 import { tierLimits, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import type { PaidCredits, Wallet } from "./credit-skus.ts";
 import { activeDiscordPlan } from "./discord-plan.ts";
+import { lockPublicBot } from "../discord/public-consent.ts";
 
 export class TierLimitError extends ApiError {
   readonly tierLimit: TierLimitDetail;
@@ -96,6 +97,9 @@ export class TierGates {
   async assertCanGoLive(bot: string, transaction?: Sql, actor?: string) {
     if (!this.enabled) return;
     const sql = transaction ?? this.options.db;
+    // The public-link lock before the bot's row, the order a rename takes them (pg-directory upsertBot), so a release
+    // and a rename of the same bot can't deadlock. Versions.release takes it again; an advisory transaction lock nests.
+    if (transaction) await lockPublicBot(transaction, bot);
     const { rows: [b] } = await sql.query(`select owner, paused from app_bots where bot = $1${transaction ? " for no key update" : ""}`, [bot]);
     if (!b || b.paused || !this.covered(b.owner)) return;
     if ((await sql.query("select 1 from bot_releases where bot = $1", [bot])).rowCount) return;
