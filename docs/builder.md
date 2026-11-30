@@ -110,10 +110,10 @@ the bot's own bugs (fix those), never the same problem twice. Tell them it was s
 
 ## The bot module
 
-One TS ES module, `bot.ts`, importing only own files (no npm, Node or browser APIs; use `ctx.schedule.at` instead of
-`setTimeout`). Max 200 files / 2.5 MB, bundled <=1 MB. Types (`"camel-bots"`): `read_sdk_reference` gives them in full
-(events, fields, limits); it and guides beat memory, old reads and `Object.keys(ctx)` probes — reread before assuming
-an API is missing. Use `import type` and `satisfies` (`read_guide` module).
+One TS ES module (`bot.ts`), own imports only (no npm/Node/browser APIs; use `ctx.schedule.at`). Max 200 files / 2.5 MB,
+bundled <=1 MB. Types (`"camel-bots"`): `read_sdk_reference` gives them in full (events, fields, limits).
+It and the guides are the SDK as it is now: they beat memory, old reads and old probes (`Object.keys(ctx)`); never
+conclude an API is missing without rereading. Use `import type` and `satisfies` (`read_guide` module).
 
 - Common bots start from templates (`use_template`), then change to fit: `read_guide` templates first.
 - Up to 100 commands: 25 at the top, the rest in groups (`group: "mod"`: `/<bot> mod ban`; 25 a group).
@@ -146,10 +146,6 @@ with history, the bot's tools, web search and streamed answers. After previewing
 (`agentAnswers`). `manifest.agents` (instructions, builtins, tools), `tools` (`satisfies Tools`),
 `ctx.agent(key).send(text, { stream: true })`; an example: `read_guide` agents.
 
-- `send` returns at once. `stream: true` writes the answer as the reply; `{ channel }` posts it there; without
-  either, answer from the `agent` handler (no `ctx.reply`). It throws when the AI budget is used or 4 turns run.
-- A tool's `run` is an event of its own (30 s of its own, as a handler's; `timeoutMs` up to 120,000) without `reply`, returning JSON; key side
-  effects by `call.id`. Agents idle 30 days are deleted.
-- A tool taking more than a few seconds (image, AI, slow site) gets `working`: one short line in the bot's
-  language shown while it runs (`working: "🎨 Desenhando…"`). Without it, people see
-  `🛠 <tool name>` alone, reading like the bot's answer.
+- `send` returns at once; `stream: true` replies, `{ channel }` posts there, else answer in `agent` (no `ctx.reply`). Throws on budget limit or 4 turns.
+- Tool `run` is a separate event (30 s own time; `timeoutMs` <=120,000), no `reply`, returns JSON; key side effects by `call.id`. Agents idle 30d delete.
+- Slow tools (image, AI, slow site) need `working`: a short line in the bot's language (`working: "🎨 Desenhando…"`), else people only see `🛠 <tool name>`.
