@@ -625,6 +625,9 @@ describe("Stripe checkout in Postgres", () => {
     const { rows: [purchaseRow] } = await db.query("select deleted, ended_at from credit_purchases where entitlement=$1", ["stripe:" + sub]);
     assert.equal(purchaseRow.deleted, false);
     assert.equal(purchaseRow.ended_at, null);
+    // Only A's month is marked taken back; B's month and its lot stay.
+    const { rows: months } = await db.query("select clawed_back from credit_plan_months where subscription=$1 order by period_start", [sub]);
+    assert.deepEqual(months.map(month => month.clawed_back), [true, false]);
   });
 
   it("does not expire newer invoice B or grant stale invoice A when retrying an incomplete grant for invoice A", async t => {
