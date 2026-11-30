@@ -4,10 +4,11 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { RtpHeader, RtpPacket } from "werift";
 import type { BotEvent } from "../src/types.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { VoiceCalls, type Link, type VoiceOptions } from "../src/app/voice.ts";
 import { createVoiceV2 } from "../src/app/voice-v2/index.ts";
-import { resolveVoiceEndReason, VoiceService } from "../src/app/voice-v2/service.ts";
+import { resolveVoiceEndReason, VoiceService, type Dependencies } from "../src/app/voice-v2/service.ts";
 import { HostError } from "../src/discord/index.ts";
 import { Opus } from "../src/app/voice-v2/media/opus.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -56,7 +57,8 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
     realtimeAgent: async () => ({ agent, instructions: null, abilities: [] }),
     released: async () => ({ handlers: ["speech", "recording"], manifest: { listen: true, speak: true, wakeWords: ["Hey Mochi"] } }),
   };
-  const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(run.config), objects, outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
+  const deps: Dependencies = { ...opts, camelRun: new CamelRun(run.config), objects, outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } };
+  const v2 = createVoiceV2(deps);
   const voice = new VoiceCalls({ ...opts, v2 });
   t.after(() => v2.close());
 
@@ -85,6 +87,23 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   Object.defineProperty(shard, "live", { value: true });
   shard.command = link.command;
   voice.attachShared({ gateway: () => ({ shards: [shard], shardFor: () => shard }), botUserId: async () => self, rest });
+  // Credit can run out at the gateway after the first join check. Its refusal comes back through VoiceCalls.
+  const credits = new EndUserCredits({ db, camelRun: run.config, botDailyUsd: 1, builderDailyUsd: 1, triageDailyUsd: 1,
+    monthlyFreeTier: "team", team: ["owner"] });
+  const refusal = { endUser: "owner", bucket: `bot:${bot}`, reason: "balance" as const, message: "Out of credit" };
+  t.mock.method(credits, "remaining", async () => ({ allowed: false, enabled: true, rawUsd: 0, refusal }));
+  t.mock.method(credits, "refusal", async () => refusal);
+  const used = { name: "HostError", limit: "day", backAt: Date.UTC(2026, 11, 1),
+    message: "This bot's owner has used this month's free AI for their bots. It comes back on December 1, or as soon as they buy credits." };
+  deps.credits = credits;
+  const clock = t.mock.method(Date, "now", () => Date.UTC(2026, 10, 17, 18));
+  await assert.rejects(voice.join(bot, channel, { speak: true }), used);
+  await db.query(`insert into voice_calls (app, guild, bot, channel, state, session, node, v2, speak)
+    values ($1, $2, $3, $4, 'live', 'vc_credit', $5, true, true)`, [app, guild, bot, channel, opts.node]);
+  await assert.rejects(voice.say(bot, guild, "hi"), used);
+  await db.query("delete from voice_calls where session = 'vc_credit'");
+  clock.mock.restore();
+  delete deps.credits;
   assert.deepEqual(await voice.join(bot, channel, { speak: true, records: true, options: { language: "en" } }), { guild, channel });
   const created = run.calls[0].body;
   assert.equal(created.agent, agent);

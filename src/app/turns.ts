@@ -10,7 +10,8 @@ import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
-import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
+import { botAiRefusalFor } from "./ai-back.ts";
+import { previewBudgetUsed } from "./ai.ts";
 import { BUILDER_BUCKET, botCredit, dayRefused, refusedAtStart, type EndUserCredits } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
@@ -495,9 +496,14 @@ export class Turns {
   /** Record how the turn ended and what it cost (only while this node holds it), then deliver it. */
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
     const { db, dailyUsd } = this.options;
-    const { costUsd, ...end } = row.preview
-      ? turnEnd(record, Number(row.budget_usd), dailyUsd, previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd))
-      : turnEnd(record, Number(row.budget_usd), await botDailyUsd(db, row.bot, dailyUsd));
+    const used = row.preview ? previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd) : undefined;
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, used);
+    if (!row.preview && end.error?.code === "budget" && end.error.limit === "day") {
+      const { subject } = await botCredit(db, row.bot);
+      const refusal = await botAiRefusalFor(db, subject, this.options.credits);
+      end.error.message = refusal.message;
+      if (refusal.backAt !== undefined) end.error.backAt = refusal.backAt;
+    }
     // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
     // never told: logged, so operators can read why without camelRun's API.
     const result = record.outcome?.result;

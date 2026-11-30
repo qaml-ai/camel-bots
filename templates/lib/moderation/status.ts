@@ -1,10 +1,10 @@
 // What staff read about moderation as a whole: the Moderation page of /settings (panelText), today's numbers (also on
-// /mod setup), and the AI pause card when the day's AI budget is used.
+// /mod setup), and the AI pause card when the bot is out of AI.
 import type { Ctx } from "camel-bots";
 import { COLORS, joinList, localDate, roleMention, userMention, zonedTime } from "../core/index.ts";
 import { CARD, STATUS, PINGS } from "./copy.ts";
 import { gentleUntil, pingList, rowOf, saveRow, type Server } from "./server.ts";
-import { aiPaused, budgetPaused } from "./ai.ts";
+import { budgetPaused } from "./ai.ts";
 import { serverFacts, slash } from "./cases.ts";
 import { parseSteps, stepsWords } from "./strikes.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -30,7 +30,9 @@ export async function panelText(ctx: Ctx, core: ModCore, server: Server, setting
     ...bad.map(part => `⚠️ ${STATUS.steps_bad(part)}`),
     ...(pings.length || settings.pingRole ? [] : [`⚠️ ${PINGS.nobody}`]),
   ];
-  if (settings.ai && aiPaused(server)) lines.push(`⚠️ ${CARD.aiPaused(Math.max(rowOf<number>(server.bot, "ai_paused_until", 0), rowOf<number>(server.rows, "ai_paused_until", 0)))}`);
+  if (settings.ai && (budgetPaused(server) || server.rows.has("pause_card"))) {
+    lines.push(`⚠️ ${CARD.aiPaused(rowOf<string>(server.bot, "ai_budget_why", ""))}`);
+  }
   if (settings.pingRole) {
     const role = (await ctx.discord.listRoles(server.guild).catch(() => [])).find(found => found.id === settings.pingRole);
     if (role && !role.mentionable) lines.push(`⚠️ ${STATUS.pingRoleMuted(roleMention(role.id))}`);
@@ -38,21 +40,21 @@ export async function panelText(ctx: Ctx, core: ModCore, server: Server, setting
   return lines.join("\n");
 }
 
-/** The AI pause card, once a day per server, and the `ai-budget` problem until it resumes. */
+/** The AI pause card, once per server while the bot is out of AI, and the `ai-budget` problem until it resumes. */
 export async function aiPauseCard(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings): Promise<void> {
-  const day = new Date().toISOString().slice(0, 10);
-  if (rowOf<string>(server.rows, "pause_card", "") === day) return;
-  await saveRow(ctx, server.guild, "pause_card", day);
-  server.rows.set("pause_card", day);
-  const until = rowOf<number>(server.bot, "ai_budget_until", Date.now());
-  await core.problem(server.guild, "ai-budget", CARD.aiPaused(until));
+  if (server.rows.has("pause_card")) return;
+  const now = Date.now();
+  await saveRow(ctx, server.guild, "pause_card", now);
+  server.rows.set("pause_card", now);
+  const description = CARD.aiPaused(rowOf<string>(server.bot, "ai_budget_why", ""));
+  await core.problem(server.guild, "ai-budget", description);
   // Only where staff already look: a pause removed nothing, so it never makes #mod-alerts or tells the owner it can't. The problem shows either way.
-  if (settings.alertChannel) await core.post({ guild: server.guild, channel: settings.alertChannel, purpose: "alerts" }, { embeds: [{ title: "The AI check is paused", description: CARD.aiPaused(until), color: COLORS.warn }] });
+  if (settings.alertChannel) await core.post({ guild: server.guild, channel: settings.alertChannel, purpose: "alerts" }, { embeds: [{ title: "The AI check is paused", description, color: COLORS.warn }] });
 }
 
-/** The pause is over: its problem goes (once). */
+/** The AI answered or the server turned its check off. Clear its problem and pause card marker. */
 export async function aiResumed(ctx: Ctx, core: ModCore, server: Server): Promise<void> {
-  if (!server.rows.has("pause_card") || budgetPaused(server)) return;
+  if (!server.rows.has("pause_card")) return;
   await core.problem(server.guild, "ai-budget", null);
   await ctx.sql.exec("delete from moderation_server where guild_id = ? and key = 'pause_card'", server.guild);
   server.rows.delete("pause_card");

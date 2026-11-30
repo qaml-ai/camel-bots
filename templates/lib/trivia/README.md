@@ -212,8 +212,8 @@ A message in a channel with no typed question open costs one query here, and no 
 read and an insert. AI: a topic round is about $0.002 (two batches of 7 and their checks); a judged guess about
 $0.00001. Caps per server a day: 20 AI rounds, 2,000 AI checks. A new topic's check (one `ctx.decide`) is one of the
 day's AI rounds, taken before it is asked, so a refused topic counts as a played one does; a check that couldn't run
-gives it back. When the AI budget runs out, AI rounds are off for the day, typed answers are judged by code alone, and
-nothing fails.
+gives it back. While the bot is out of AI, AI rounds are off (each new round checks again), typed answers are judged
+by code alone, and nothing fails.
 
 Permissions: `history` (the check that the bot is added to a channel). `trivia play` makes every check that asks
 nobody first (a round on here, three in the server, AI rounds left, questions to play), then reads one message of the

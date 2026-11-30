@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
-import { HostError } from "../src/discord/index.ts";
+import { botAiUsed } from "../src/app/ai-back.ts";
+import { HostError } from "../src/discord/manage.ts";
 import type { BotEvent } from "../src/types.ts";
 import { BOT, IDS, TemplateRig, lastMessage, textOf, type Run } from "./template-harness.ts";
 
@@ -18,11 +19,9 @@ const sam = { id: IDS.cy, name: "Sam" };
 const jo = { id: "300000000000000004", name: "Jo" };
 const TRY = IDS.general, HANGOUT = IDS.levels, MEMES = IDS.spam;
 const DM = "500000000000000001";
-const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /** What camel says when the day's AI budget is used up (src/app/agents.ts, dailyLimit). */
 const BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
-const midnight = () => Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
-const REST_LINE = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${midnight()}:R>.`;
 
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
 const posts = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel)).map(action => textOf((action as { message: unknown }).message));
@@ -165,7 +164,7 @@ test("a preview's 'camel-builder's own daily limit is used up' rests the charact
     const PREVIEW = "camel-builder's own daily limit ($5, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 3 hours.";
     rig.refusals.set("agent.send", PREVIEW);
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(first), [REST_LINE()], "not 'I can't think straight'");
+    assert.deepEqual(replies(first), [PREVIEW], "not 'I can't think straight'");
     assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
     // A turn that ends with it also rests; one that reached its own limit doesn't.
     rig.execIn(null, "delete from kv where key = 'character:rest'");
@@ -179,13 +178,22 @@ test("a preview's 'camel-builder's own daily limit is used up' rests the charact
   } finally { rig.close(); }
 });
 
-test("the character reads day metadata before words, and a turn limit never rests the bot", { skip, timeout: 60_000 }, async () => {
+test("the character relays a monthly refusal across chat and dashboard, and a turn limit never rests the bot", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["character"], pool);
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
-    rig.refusals.set("agent.send", new HostError("credit unavailable", "day"));
+    const words = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
+    rig.refusals.set("agent.send", new HostError(words, "day"));
     const refused = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    assert.deepEqual(replies(refused), [REST_LINE()]);
+    assert.deepEqual(replies(refused), [words]);
+    const stored = rig.queryIn<{ value: string }>(null, "select value from kv where key = 'character:rest-said'")[0]!;
+    assert.deepEqual(JSON.parse(stored.value), { said: words, back: null });
+    const page = await rig.pageAs("owner", "data", "character_overview");
+    assert.equal(page.outcome.ok, true, page.outcome.error);
+    const overview = page.outcome.result as Record<string, unknown>;
+    assert.equal(overview.state, "Out of AI");
+    assert.equal(overview.state_line, `It isn't answering in any server. ${words} It tries again every hour.`);
+    assert.ok(!("back_at" in overview));
     assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
     rig.execIn(null, "delete from kv where key = 'character:rest'");
     rig.refusals.delete("agent.send");
@@ -196,6 +204,7 @@ test("the character reads day metadata before words, and a turn limit never rest
     await rig.message("mochi, hello again", { user: sam, channel: HANGOUT, mentionsBot: true });
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", limit: "day", message: "credit unavailable" } });
     assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1, "day metadata does not require old words");
+    assert.deepEqual(replies(await rig.message("mochi, hi again", { user: jo, channel: MEMES, mentionsBot: true })), ["credit unavailable"]);
   } finally { rig.close(); }
 });
 
@@ -208,7 +217,7 @@ test("the panel says when it is resting", { skip, timeout: 60_000 }, async () =>
     assert.doesNotMatch(open, /resting/);
     resting(rig);
     const shown = textOf(lastMessage(await rig.click("core:s:go", { messageId: rig.lastMessageId(panel), values: ["character"], channel: TRY })));
-    assert.match(shown, /It is resting\. Today's AI budget is used up, and it will be back <t:\d+:R>\./);
+    assert.match(shown, /It is resting\. This bot is out of AI for now\. It tries again every hour\./);
     assert.match(shown, /It has answered/);
   } finally { rig.close(); }
 });

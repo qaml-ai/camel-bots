@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
+import { botAiUsed } from "../src/app/ai-back.ts";
+import { HostError } from "../src/discord/manage.ts";
 import { commandCharacters } from "../src/discord/commands.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { BOT, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
@@ -20,7 +22,7 @@ const ada = { id: IDS.ada, name: "Ada" }, bo = { id: IDS.bo, name: "Bo" }, cy = 
 /** Another voice channel of guild A. */
 const GAMING = "200000000000000022";
 const MINUTE = 60_000;
-/** camel's words when the day's AI budget is used (src/app/voice.ts, src/app/agents.ts). */
+/** The day-only words also work on older platforms without the limit tag. */
 const JOIN_BUDGET = "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
 const SEND_BUDGET = "This bot has used today's AI budget ($5); it resets at midnight UTC";
 
@@ -29,8 +31,6 @@ const voiceCalls = (run: Run, method: string) => run.voice.filter(call => call.m
 const replies = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message));
 const isPrivate = (run: Run) => (lastMessage(run) as { ephemeral?: boolean } | undefined)?.ephemeral === true;
 const sends = (run: Run, channel?: string) => run.calls.filter(call => call.method === "send" && (channel === undefined || call.args[0] === channel));
-const nextMidnight = () => { const now = new Date(); return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1); };
-const restLine = () => `I've used up my energy for today, so I'm resting. I'll be back <t:${Math.floor(nextMidnight() / 1000)}:R>.\n-# This bot's AI budget for today is used up.`;
 const HINT = "-# Say “Mochi” to talk to me. To send me away, use `/leave`. To stop me hearing you, use `/ignore-me`.";
 const NOTES_LINE = "-# I'm keeping notes of this call. What people say here is kept as text for 7 days, for a summary. To stop me hearing you, use `/ignore-me`.";
 
@@ -213,17 +213,18 @@ test("4-8. voice join and leave: the caller's channel with no style or voice and
     assert.equal(voiceCalls(nowhere, "join").length, 0);
   } finally { rig.close(); }
 
-  // 6. camel refuses for the budget: the persona's rest line, with when it's back in each reader's time. Other
-  // refusals (camel's voice calls all in use, a full channel) are said as camel says them.
+  // 6. A budget refusal without a return time gives camel's words alone.
+  const monthly = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
   for (const [refusal, expected] of [
-    [JOIN_BUDGET, restLine()],
-    ["camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes", "I can't join. camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes."],
-  ]) {
+    [new HostError(monthly, "day"), monthly],
+    [new Error(JOIN_BUDGET), JOIN_BUDGET],
+    [new Error("camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes"), "I can't join. camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes."],
+  ] as const) {
     const refused = await TemplateRig.start(["voice"], pool);
     try {
       refused.inVoice.set(IDS.ada, IDS.lounge);
       // The rig's join records the call in `calls`: a map that refuses it, as camel's join throws.
-      (refused as unknown as { calls: Map<string, unknown> }).calls = new class extends Map<string, unknown> { override set(): this { throw new Error(refusal); } }();
+      (refused as unknown as { calls: Map<string, unknown> }).calls = new class extends Map<string, unknown> { override set(): this { throw refusal; } }();
       const run = await refused.command("voice join", {}, { user: ada });
       ok(run);
       assert.deepEqual(replies(run), [expected]);
@@ -433,7 +434,7 @@ test("23. Text replies: the voice agent, streamed, one conversation a channel, a
     // The budget: its rest line once in the channel, then nothing.
     rig.refusals.set("agent.send", SEND_BUDGET);
     rig.exec("delete from core_cooldowns where name = 'text'");
-    assert.deepEqual(replies(await rig.message("mochi?", { user: bo, mentionsBot: true })), [restLine()]);
+    assert.deepEqual(replies(await rig.message("mochi?", { user: bo, mentionsBot: true })), [SEND_BUDGET]);
     assert.deepEqual(replies(await rig.message("mochi??", { user: cy, mentionsBot: true })), []);
     rig.refusals.set("agent.send", "This bot has 4 agent turns running; try again when one ends");
     rig.exec("delete from core_cooldowns where name = 'text'");
@@ -564,25 +565,27 @@ test("With trivia in the bot, each thing said in a call goes to it as trivia:gue
   } finally { rig.close(); }
 });
 
-test("Call notes when the day's AI budget is used: voice notes says when, and the summary waits for just after midnight UTC", { skip, timeout: 60_000 }, async () => {
+test("Call notes while out of AI: voice notes relays the refusal and the summary retries in an hour", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["voice"], pool);
-  rig.ai = async () => { throw new Error(SEND_BUDGET); };
+  const words = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
+  rig.ai = async () => { throw new HostError(words, "day"); };
   try {
     ok(await rig.command("help"));
     setVoice(rig, { notes: true, notesChannel: IDS.general });
     inCall(rig);
     ok(await rig.speech("mochi, let's plan the party", { user: ada }));
     assert.deepEqual(replies(await rig.command("voice notes", {}, { user: ada })),
-      [`I can't write the summary until <t:${Math.floor(nextMidnight() / 1000)}:R>. The notes are kept for 7 days.`]);
+      [`I can't write the summary right now. ${words} The notes are kept for 7 days.`]);
     // The call ended and its timer is due.
     rig.calls.delete(IDS.guildA);
     rig.exec("update core_timers set due = ? where module = 'voice'", Date.now() - 1_000);
     rig.alarms.set("core:timer", Date.now());
+    const before = Date.now();
     const waited = (await rig.alarm())!;
     ok(waited);
     assert.deepEqual(sends(waited, IDS.general), []);
     const [timer] = rig.query<{ due: number }>("select due from core_timers where module = 'voice' and kind = 'notes'");
-    assert.equal(timer?.due, nextMidnight() + 5 * MINUTE);
+    assert.ok(timer && timer.due >= before + 60 * MINUTE && timer.due <= Date.now() + 60 * MINUTE);
   } finally { rig.close(); }
 });
 

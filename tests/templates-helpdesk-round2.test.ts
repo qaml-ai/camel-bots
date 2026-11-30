@@ -49,7 +49,7 @@ function decide(rig: TemplateRig, answers: Record<string, Given>) {
   return asked;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const hour = () => new Date().toISOString().slice(0, 13);
 const note = (rig: TemplateRig, title: string, body: string, also = "") => rig.click("note", { modal: "helpdesk-note", fields: { title, body, also } }).then(ok);
 /** Questions the rig's database holds, newest last. */
 const questions = (rig: TemplateRig) => rig.query<{ id: number; status: string; mode: string }>("select id, status, mode from helpdesk_questions where guild_id = ? order by asked_at, id", IDS.guildA);
@@ -229,18 +229,18 @@ test("S3. a file imported again is unchanged: a title with extra spaces is the s
 
 // ---- Nice to have.
 
-test("nice. the AI's pause for the day covers a server whose state is made later that day", { skip, timeout: 60_000 }, async () => {
+test("nice. the AI pause covers a server whose state is made later in the same hour", { skip, timeout: 60_000 }, async () => {
   const rig = await start();
   try {
     ok(await rig.command("faq notes"));
-    rig.execIn(null, "insert into kv (key, value) values ('helpdesk:ai-off', ?)", JSON.stringify(today()));
+    rig.execIn(null, "insert into kv (key, value) values ('helpdesk:ai-off', ?)", JSON.stringify(hour()));
     ok(await rig.command("faq notes", {}, { guild: IDS.guildB }));
     const reply = await rig.command("faq notes", {}, { guild: IDS.guildB });
     assert.equal(reply.outcome.ok, true);
     const panel = await rig.command("settings", {}, { guild: IDS.guildB });
     const shown = await rig.click("core:s:go", { guild: IDS.guildB, messageId: rig.lastMessageId(panel), values: ["helpdesk"] });
     assert.match(text(shown.actions.filter(a => a.type === "reply" || a.type === "edit").at(-1)), /AI.*(?:paused|used)|(?:paused|used).*AI/i);
-    assert.equal(rig.queryIn(null, "select value from kv where key = 'helpdesk:ai-off'")[0]!.value, JSON.stringify(today()));
+    assert.equal(rig.queryIn(null, "select value from kv where key = 'helpdesk:ai-off'")[0]!.value, JSON.stringify(hour()));
   } finally { rig.close(); }
 });
 

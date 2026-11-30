@@ -47,8 +47,8 @@ export async function showAfterChange(ctx: Ctx, core: TicketsCore, show: () => P
     await ctx.reply(privately(TEXT.setupSaved)).catch(() => undefined);
   }
 }
-/** Today, as the AI budget counts days (UTC). */
-export const today = () => new Date().toISOString().slice(0, 10);
+/** After the bot runs out of AI, it waits for the next UTC clock hour to try again. */
+export const aiHour = () => new Date().toISOString().slice(0, 13);
 
 /** 15 minutes, 1 hour, a day, 2 days: a wait in words. */
 export function span(ms: number): string {
@@ -278,7 +278,7 @@ export async function refreshCards(ctx: Ctx, core: TicketsCore, t: Ticket, files
   const log = (error: unknown) => core.log(`ticket #${t.number}: a card wasn't updated: ${errorText(error)}`);
   if (t.message_id) await ctx.discord.edit(t.message_id, welcomeCard(t, s), t.channel_id).catch(log);
   if (!t.staff_message_id) return;
-  const staff = staffCard(t, s, { aiOff: (await getState(ctx, t.guild_id)).ai_off_day === today() });
+  const staff = staffCard(t, s, { aiOff: (await getState(ctx, t.guild_id)).ai_off_day === aiHour() });
   await ctx.discord.edit(t.staff_message_id, files ? { ...staff, files } : staff, t.staff_channel_id).catch(log);
 }
 

@@ -27,7 +27,7 @@ export const COPY = {
   topicRefused: "I can't make questions about that topic. Try another one.",
   topicBusy: "I couldn't check that topic just now. Try again in a minute.",
   topicDown: "I can't check topics right now. Pick a category instead, or try again later.",
-  aiOffToday: "AI rounds are off for today. Pick a category instead, or try again tomorrow.",
+  aiOut: "AI rounds are off for now because this bot is out of AI. Pick a category instead.",
   noOwnButtons: "This server's questions are all typed, and I can't read typed answers here. Add questions with wrong options, or turn on Message Content Intent.",
   noOwn: (questions: string) => `This server has no questions of its own yet. Staff add them with ${cmd(questions)}.`,
 
@@ -66,7 +66,7 @@ export const COPY = {
   typedWinner: (name: string, ms: number, answer: string) => `✅ **${name}** got it in ${seconds(ms)}. The answer is **${answer}**.`,
   typedJudged: (name: string, guess: string, answer: string) => `✅ **${name}** got it with “${guess}”. The answer is **${answer}**.`,
   why: (why: string) => `-# ${why}`,
-  aiChecksOff: "-# Typed answers have to match closely for now. I can't check looser answers until tomorrow.",
+  aiChecksOff: "-# For now, typed answers have to match closely. I can't check looser ones.",
   aiChecksBusy: "-# I couldn't check looser answers on this question just now, so only close matches counted.",
   quiet: (play: string) => `Nobody answered the last 3 questions, so I stopped the round. Start a new one with ${cmd(play)}.`,
 

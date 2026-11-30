@@ -22,7 +22,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   comes from the agent (agent.ts, no tools) after the handler returns; the after-check then judges that everything it
   says is in the notes. Stopped, it shows the best note as written, or "I'm not sure".
 - **No AI when it can't.** Past the daily AI answers (AI answers a day), when the bot's AI allowance is
-  used (every server's row says `ai_off` for the day, and a server first used later that day starts with it), or when
+  used (every server shares the `ai_off` pause until the next UTC hour, when it tries again), or when
   decisions are unavailable, it shows a note as written when the words match clearly. The AI service saying it is busy
   is a different thing: nothing is guessed, the asker is told to ask again (a help channel stays quiet), a turn waits
   in line, and an answer the after-check couldn't judge is judged again 30 s later (`recheck`) until its 2-minute
@@ -88,9 +88,9 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 `manageServer`); volunteer staff keep the help requests channel's cards and the `faq` commands in Discord, as its first
 line says. From the top: four tiles (Waiting for staff, Couldn't answer in 30 days with how many times those were
 asked, Answered this week, Said it helped this week), AI answers today (while the bot's AI allowance is used up, the
-bar turns amber and says it's paused until midnight UTC, written in the server's time zone), then notices: the help
-requests channel's problems (what's broken, then each problem's fix by its kind, the channel, and Check again), and
-the setup steps not done yet (notes, help channels with `/camel add`, the help requests channel) as a numbered list.
+bar stays amber until the next hour, when the bot tries again), then notices: the help requests channel's problems
+(what's broken, then each problem's fix by its kind, the channel, and Check again), and the setup steps not done yet
+(notes, help channels with `/camel add`, the help requests channel) as a numbered list.
 The page calls the answers the AI writes "AI answers", and a note sent as written "Note word for word". Five tabs:
 
 - **Waiting** includes open help requests and questions a manager marked **Check on them**. The tile and tab count
@@ -288,7 +288,7 @@ dashboard).
 
 ## Tables and keys
 
-`helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added, question numbers, the day the AI
+`helpdesk_notes`, `helpdesk_state` (note count and size, starter notes added, question numbers, the UTC hour the AI
 allowance ran out), `helpdesk_terms` (the word index), `helpdesk_questions` (30 days, swept daily; `handoff_at` is Ask the
 staff pressed with tickets, `handed_at` is it handed over), `helpdesk_pings`, `helpdesk_people` (a person's checks
 today, and when they were told they had asked too much; swept daily), `helpdesk_days` (180 days). Deleting a

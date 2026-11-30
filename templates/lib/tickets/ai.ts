@@ -1,13 +1,13 @@
 // The AI: one ctx.decide triage per ticket (how urgent, and whether the server's FAQ answers it), and only then a
 // ctx.ai answer from the FAQ, with "Yes, close my ticket" and "I need a person" under it. It stops for good when a
-// staff member writes, after AI_MAX_ANSWERS answers, or when the day's budget is used. All of it runs in queued jobs,
+// staff member writes, after AI_MAX_ANSWERS answers, or while the bot is out of AI. All of it runs in queued jobs,
 // never in a click or the message handler. This is the one place to switch to an agent for a very busy bot.
 import type { Ctx, Questions } from "camel-bots";
 import { channelMention, isDayBudget, errorText, fitText, isBusy, type Job } from "../core/index.ts";
 import { AI_ANSWER_AT, AI_INSTRUCTIONS, AI_MAX_ANSWERS, BURST, BURST_MS, FAQ, TEXT } from "./config.ts";
 import type { TicketSettings, TicketsCore } from "./settings.ts";
 import { getFaq, getState, getTicket, save, saveFaq, saveState, type State, type Ticket } from "./store.ts";
-import { aiCard, fill, orNull, quietly, refreshCards, sendIn, today, typeName, typeOf } from "./cards.ts";
+import { aiCard, aiHour, fill, orNull, quietly, refreshCards, sendIn, typeName, typeOf } from "./cards.ts";
 import { pingStaff, rolePing } from "./staff.ts";
 import { setCheck } from "./timers.ts";
 
@@ -54,12 +54,12 @@ export async function faqFor(ctx: Ctx, core: TicketsCore, guild: string, questio
   return fitText([FAQ.trim(), faq.text, read].filter(Boolean).join("\n\n"), FAQ_MAX);
 }
 
-/** An AI call that threw: out of budget turns the AI off in this server until the next UTC day. */
+/** An AI call that threw: out of budget turns the AI off in this server until the next UTC hour. */
 export async function aiFailed(ctx: Ctx, core: TicketsCore, guild: string, error: unknown): Promise<void> {
   // Camel or Discord said wait: the job runs again later, not as "no AI".
   if (isBusy(error) && !isDayBudget(error)) throw error;
   core.log(`AI: ${errorText(error)}`);
-  if (isDayBudget(error, /budget/i)) await saveState(ctx, guild, { ai_off_day: today() });
+  if (isDayBudget(error, /budget/i)) await saveState(ctx, guild, { ai_off_day: aiHour() });
 }
 
 /**
@@ -143,7 +143,7 @@ export async function aiJob(job: Job, ctx: Ctx, core: TicketsCore): Promise<void
   const t = await getTicket(ctx, job.guild, data.n);
   if (t?.status !== "open" || (job.kind === "answer" && t.ai_state !== "waiting")) return;
   const s = await core.settings(t.guild_id), state = await getState(ctx, t.guild_id);
-  if (s.ai === "off" || state.ai_off_day === today()) return handOff(ctx, core, t, null, false);
+  if (s.ai === "off" || state.ai_off_day === aiHour()) return handOff(ctx, core, t, null, false);
   if (job.kind === "answer") {
     const talk = await conversation(ctx, t, data.text);
     return answer(ctx, core, t, await faqFor(ctx, core, t.guild_id, talk.member), talk.text);

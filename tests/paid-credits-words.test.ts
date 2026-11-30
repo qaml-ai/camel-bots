@@ -11,7 +11,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, WALLET_WAIT_MS, type ApiConfig } from "../src/api/api.ts";
 import { builderDayUsed, builderFreeLow, builderFreeUsed, creditsNote, creditsNoteV2, dailyBuilderLimit } from "../src/api/builder.ts";
-import { DAILY_BACK, aiBack, botAiUsed, listenUsed, nextUtcMonthStart, utcDate, voicePreviewsUsed } from "../src/app/ai-back.ts";
+import { DAILY_BACK, aiBack, aiBackAt, botAiRefusal, botAiUsed, listenUsed, nextUtcMonthStart, utcDate, voicePreviewsUsed } from "../src/app/ai-back.ts";
+import { HostError } from "../src/discord/manage.ts";
 import { aboutMessages } from "../src/shared/paywall.ts";
 import { TIER_LIMITS } from "../src/shared/tiers.ts";
 import { Auth } from "../src/api/auth.ts";
@@ -97,6 +98,23 @@ test("monthly free AI: a bot's AI, listening and voice previews refused say the 
   assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), null), { period: "month", at: Date.UTC(2026, 11, 1) });
   assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), { renewsAt: "2026-12-14T08:00:00.000Z" }), { period: "plan", at: Date.parse("2026-12-14T08:00:00.000Z") });
   assert.deepEqual(await aiBack(db, "u", true, Date.UTC(2026, 10, 30), { renewsAt: null }), { period: "plan", at: null });
+});
+
+test("a bot's refusal carries the automatic reset named in its message when known", async () => {
+  const now = Date.UTC(2026, 11, 31);
+  assert.equal(aiBackAt(DAILY_BACK, now), Date.UTC(2027, 0, 1));
+  const renewsAt = "2027-01-14T08:35:00Z";
+  const renewal = botAiRefusal(await aiBack({} as never, "owner", true, now, { renewsAt }), now);
+  assert.equal(renewal.limit, "day");
+  assert.equal(renewal.message, "This bot's owner has used all their AI credits. It comes back on January 14, or as soon as they buy credits.");
+  assert.equal(renewal.backAt, Date.parse(renewsAt));
+  assert.equal("backAt" in botAiRefusal({ period: "plan", at: null }, now), false);
+  const unreadable = { query: async () => { throw new Error("Tier lookup failed"); } };
+  const fallback = botAiRefusal(await aiBack(unreadable as never, "owner", true, now), now);
+  assert.equal(fallback.message, botAiUsed({ period: "month", at: Date.UTC(2027, 0, 1) }));
+  assert.equal("backAt" in fallback, false);
+  for (const invalid of [NaN, Infinity, -Infinity]) assert.equal("backAt" in new HostError("used", "day", invalid), false);
+  assert.equal("backAt" in new HostError("other error", undefined, now), false);
 });
 
 test("with the monthly free tier on, camel-builder is told each plan, its limits, packs and where to buy, all from the tiers", () => {

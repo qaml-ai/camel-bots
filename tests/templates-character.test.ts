@@ -544,11 +544,10 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
 test("22-25, 28: the AI budget used, Replies a day, the person's hour and day, the picture cap, content and pictures", { skip, timeout: 120_000 }, async () => {
   const rig = await startLegacy(["character"], pool);
   try {
-    // 22. Out of AI: the rest line (for today, back at the next midnight UTC); then 💤; then nothing within the minute.
+    // 22. Out of AI: camel's words once; then 💤; then nothing within the minute.
     rig.refusals.set("agent.send", BUDGET);
     const resting = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
-    const midnight = Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
-    assert.deepEqual(replies(resting), [`I've used up my energy for today, so I'm resting. I'll be back <t:${midnight}:R>.`]);
+    assert.deepEqual(replies(resting), [BUDGET]);
     rig.refusals.delete("agent.send");
     const zzz = await rig.message("mochi, hello?", { user: sam, channel: TRY, mentionsBot: true });
     assert.deepEqual([reactions(zzz), zzz.agentSends.length, replies(zzz)], [["💤"], 0, []]);
@@ -556,6 +555,7 @@ test("22-25, 28: the AI budget used, Replies a day, the person's hour and day, t
     rig.exec("delete from kv where key = 'character:rest'");
 
     // 23. Replies a day: the break line once in the channel, and no send.
+    const midnight = Math.floor((Date.parse(new Date().toISOString().slice(0, 10)) + DAY) / 1000);
     setSettings(rig, { dailyReplies: 20 });
     rig.exec("update character_servers set replies = 20, day = ?", new Date().toISOString().slice(0, 10));
     const capped = await rig.message("mochi, hi", { user: alex, channel: HANGOUT, mentionsBot: true });

@@ -3,7 +3,7 @@
 // questions about the late ferry, poorly rated notes and questions that went to staff.
 import type { ReplaySeed } from "../page-replay.ts";
 import { IDS } from "../template-harness.ts";
-import { utcDay } from "../../templates/lib/helpdesk/store.ts";
+import { utcHour } from "../../templates/lib/helpdesk/store.ts";
 import { ADA, BO, CY, DEE, GENERAL, HOUR, KAI, act, channels, emptyDay, freshWords, isoDay, ok, people, requestProblem, seedBusy, setSettings, writeRows } from "../templates-helpdesk-page-rig.ts";
 
 const names = { channels, users: Object.fromEntries([ADA, BO, CY, DEE, ...people].map(p => [p.id, p.name])), roles: { [IDS.roleA]: { name: "Welcome hosts", color: 0x397969 } } };
@@ -58,7 +58,7 @@ export const empty: ReplaySeed = {
 
 /**
  * The same month on a bad day: the bot can't post in the help requests channel (the notice, core's words and the
- * channel, Check again), and the bot's AI allowance for today is used (AI answers paused, on the bar). The newest
+ * channel, Check again), and the bot is out of AI (AI answers paused, on the bar). The newest
  * question it couldn't answer was asked privately with /ask, so Teach opens with Save off and no title from their words.
  */
 export const down: ReplaySeed = {
@@ -71,7 +71,7 @@ export const down: ReplaySeed = {
       status: "unknown", mode: "private", message_id: "", answer: "",
     }] });
     requestProblem(rig);
-    rig.exec("update helpdesk_state set ai_off = ? where guild_id = ?", utcDay(), IDS.guildA);
+    rig.exec("update helpdesk_state set ai_off = ? where guild_id = ?", utcHour(), IDS.guildA);
     return { names };
   },
 };

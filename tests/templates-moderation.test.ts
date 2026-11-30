@@ -3,6 +3,8 @@
 // spec's scenario numbers. The rig (people, messages, what to read back) is in templates-moderation-rig.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { botAiUsed } from "../src/app/ai-back.ts";
+import { HostError } from "../src/discord/manage.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
 import { BOT, checkBot, checkBotClean, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
@@ -326,24 +328,54 @@ test("18, 18a: no AI for 2 letters, or for text judged clean here today", { skip
   } finally { rig.close(); }
 });
 
-test("20: the AI budget used: the message stays, the AI pauses until midnight UTC, one pause card, ai-budget shown; code checks still delete", { skip, timeout: 60_000 }, async () => {
+test("20: a budget refusal keeps the message, retries after an hour, and alerts once until the AI answers", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
+    const words = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
     let asks = 0;
-    rig.decide = (async () => { asks++; throw new Error("This bot has used today's AI budget ($5); it resets at midnight UTC"); }) as BotHost["decide"];
+    rig.decide = async () => { asks++; throw new HostError(words, "day"); };
+    const expire = () => {
+      setRow(rig, "", "ai_paused_until", Date.now() - 1);
+      setRow(rig, "", "ai_budget_until", Date.now() - 1);
+    };
+    const problem = () => rig.query("select detail from core_problems where module = 'moderation' and purpose = 'ai-budget'");
+    const before = Date.now();
     const run = await message(rig, "this would have been judged by the AI");
     ok(run);
-    const tried = asks;
+    assert.equal(asks, 1);
     assert.deepEqual(deletedIds(run), []);
-    const midnight = (Math.floor(Date.now() / DAY) + 1) * DAY;
-    assert.equal(rowValue(rig, "", "ai_paused_until"), midnight);
-    assert.equal(cards(run).filter(card => card.embeds?.[0]?.title === "The AI check is paused").length, 1);
-    assert.deepEqual(rig.query("select purpose from core_problems where module = 'moderation'"), [{ purpose: "ai-budget" }]);
+    const until = rowValue(rig, "", "ai_paused_until");
+    assert.ok(until >= before + HOUR && until <= Date.now() + HOUR);
+    assert.equal(rowValue(rig, "", "ai_budget_until"), until);
+    assert.equal(rowValue(rig, "", "ai_budget_why"), words);
+    assert.deepEqual(cards(run).map(card => card.embeds?.[0]?.title), ["The AI check is paused"]);
+    const description = cards(run)[0]!.embeds![0]!.description!;
+    assert.ok(description.includes(words));
+    assert.doesNotMatch(description, /midnight/i);
+    assert.deepEqual(problem(), [{ detail: description }]);
+    const marker = rowValue(rig, IDS.guildA, "pause_card");
+    assert.equal(typeof marker, "number");
+
     const next = await message(rig, "another message the AI would judge", { user: CY, channel: A });
-    assert.equal(asks, tried, "no decide while paused");
-    assert.deepEqual(cards(next), [], "the pause card once");
+    assert.equal(asks, 1, "no decide while paused");
+    assert.deepEqual(cards(next), []);
     // A scam also takes their other messages of the last 10 minutes (the one before, in #a).
     assert.equal(deletedIds(await message(rig, "free nitro https://dlscord-gift.com/claim", { user: CY, channel: B })).length, 2);
+
+    expire();
+    const retry = await message(rig, "who is playing in the tournament tonight?");
+    ok(retry);
+    assert.equal(asks, 2);
+    assert.deepEqual(cards(retry), []);
+    assert.equal(rowValue(rig, IDS.guildA, "pause_card"), marker);
+    assert.deepEqual(problem(), [{ detail: description }]);
+
+    expire();
+    const answered = decideWith(rig, {});
+    ok(await message(rig, "what time is everyone meeting tomorrow?"));
+    assert.equal(answered.length, 1);
+    assert.deepEqual(problem(), []);
+    assert.equal(rowValue(rig, IDS.guildA, "pause_card"), undefined);
   } finally { rig.close(); }
 });
 

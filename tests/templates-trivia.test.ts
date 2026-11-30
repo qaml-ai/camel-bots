@@ -318,7 +318,7 @@ test("typed answers: code matches, the AI's call, the earliest right wins, caps,
     await rig.message("nyc", { user: bo });
     await rig.message("New York City", { user: bo });
     const budget = await fireUntil(rig, reveals);
-    assert.match(revealText(budget), /✅ \*\*Bo\*\* got it[\s\S]*-# Typed answers have to match closely for now\. I can't check looser answers until tomorrow\./);
+    assert.match(revealText(budget), /✅ \*\*Bo\*\* got it[\s\S]*-# For now, typed answers have to match closely\. I can't check looser ones\./);
   } finally { rig.close(); }
 });
 

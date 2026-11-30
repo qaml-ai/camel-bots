@@ -251,7 +251,7 @@ export const TEXT = {
   move: "Move",
   priorityPick: "Priority: {current}",
   setByAi: "Set by the AI",
-  aiOff: "The AI is off until tomorrow because today's AI budget is used up.",
+  aiOff: "The AI is off for now because this bot is out of AI. It tries again every hour.",
   closedTitle: "🔒 {name} #{number} · closed",
   closedBy: "Closed by {user} {when}. Took {took}.",
   closedByTimer: "Closed {when}. Took {took}.",

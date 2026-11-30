@@ -5,15 +5,24 @@
  * The daily words are the ones people read before the monthly free tier, unchanged.
  */
 import type { Db, Sql } from "../db.ts";
+import { HostError } from "../discord/manage.ts";
+import type { EndUserCredits } from "./credits.ts";
 import { activeOwnerTier } from "./creator-sql.ts";
 
 /**
  * When AI comes back. `day`: the next midnight UTC. `month`: the 1st of the next UTC month (`at`). `plan`: a paid
- * plan's next month, at `at` when it is known (null: not at hand, or the plan ends instead).
+ * plan's next month, at `at` when it is known (null: not at hand, or the plan ends instead). A failed tier read
+ * keeps the monthly free words, with its reset unconfirmed.
  */
-export type AiBack = { period: "day" } | { period: "month"; at: number } | { period: "plan"; at: number | null };
+export type AiBack = { period: "day" } | { period: "month"; at: number; unconfirmed?: true } | { period: "plan"; at: number | null };
 
 export const DAILY_BACK: AiBack = Object.freeze({ period: "day" });
+
+/** When AI comes back by itself, in epoch milliseconds, if known. */
+export function aiBackAt(back: AiBack, now = Date.now()): number | undefined {
+  if (back.period === "month" && back.unconfirmed) return undefined;
+  return back.period === "day" ? new Date(now).setUTCHours(24, 0, 0, 0) : back.at ?? undefined;
+}
 
 /** The 1st of the next UTC month, when the monthly free AI comes back. */
 export function nextUtcMonthStart(now = Date.now()): number {
@@ -32,7 +41,8 @@ export const utcDate = (ms: number) => new Intl.DateTimeFormat("en-US", { month:
 export async function aiBack(db: Db | Sql, owner: string, monthly: boolean, now = Date.now(), plan?: { renewsAt: string | null } | null): Promise<AiBack> {
   if (!monthly) return DAILY_BACK;
   if (plan !== undefined) return plan ? { period: "plan", at: plan.renewsAt ? Date.parse(plan.renewsAt) : null } : { period: "month", at: nextUtcMonthStart(now) };
-  const tier = await activeOwnerTier(db, owner, new Date(now)).catch(() => "free" as const);
+  const tier = await activeOwnerTier(db, owner, new Date(now)).catch(() => null);
+  if (tier === null) return { period: "month", at: nextUtcMonthStart(now), unconfirmed: true };
   return tier === "free" ? { period: "month", at: nextUtcMonthStart(now) } : { period: "plan", at: null };
 }
 
@@ -43,6 +53,18 @@ export function botAiUsed(back: AiBack): string {
   return back.at
     ? `This bot's owner has used all their AI credits. It comes back on ${utcDate(back.at)}, or as soon as they buy credits.`
     : "This bot's owner has used all their AI credits. It comes back as soon as they have more.";
+}
+
+/** The refusal a live bot sees, with the same reset as its message. */
+export function botAiRefusal(back: AiBack, now = Date.now()): HostError {
+  return new HostError(botAiUsed(back), "day", aiBackAt(back, now));
+}
+
+/** Look up the payer's reset only once a live call or turn is refused. */
+export async function botAiRefusalFor(db: Db | Sql, subject: string, credits?: EndUserCredits): Promise<HostError> {
+  const now = Date.now();
+  const back = await aiBack(db, subject, credits?.isMonthlyCovered?.(subject) === true, now);
+  return botAiRefusal(back, now);
 }
 
 /** The same, for a bot asked to listen in a voice call. */

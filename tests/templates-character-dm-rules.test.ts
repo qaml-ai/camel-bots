@@ -55,7 +55,7 @@ test("a refused DM rest line is logged and skipped; an unrelated reply failure s
     skipped(run);
     const reply = run.calls.find(call => call.method === "reply");
     assert.ok(reply, "the rig refused ctx.reply directly");
-    assert.ok(String(reply.args[1]).startsWith(CHARACTER.restText.split("{time}")[0]!));
+    assert.equal(reply.args[1], SAY.outOfAi);
   } finally { rig.close(); }
 });
 

@@ -225,7 +225,9 @@ export async function statsCounts(ctx: Ctx, guild: string, types: readonly strin
 }
 
 export interface State {
-  next_number: number; setup_by: string; overflow: string[]; ai_off_day: string;
+  next_number: number; setup_by: string; overflow: string[];
+  /** The UTC hour the bot ran out of AI. */
+  ai_off_day: string;
   /** When its recent tickets opened (the last 10 minutes'). */
   burst: number[];
   /** The staff channel the bot made, and the roles it let in there. */

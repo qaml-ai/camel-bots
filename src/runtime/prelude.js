@@ -15,7 +15,7 @@
   const ARGUMENT_CHARS = 128 * 1024;
   const CTX_NAMES = { sql_exec: "ctx.sql.exec (or ctx.kv.set)", sql_query: "ctx.sql.query (or ctx.kv)", sql_batch: "ctx.sql.batch", discord_send: "ctx.discord.send", reply: "ctx.reply", discord_edit: "ctx.discord.edit", ai: "ctx.ai", fetch: "ctx.fetch", decide: "ctx.decide", images_render_svg: "ctx.images.renderSvg", images_encode_png: "ctx.images.encodePng" };
   const deadlineAt = Date.now() + (typeof limits.wallBudgetMs === "number" ? limits.wallBudgetMs : limits.wallMs);
-  const CREDIT_CALLS = new Set(["ai", "decide", "images_generate", "transcribe", "agent_send"]);
+  const CREDIT_CALLS = new Set(["ai", "decide", "images_generate", "transcribe", "agent_send", "voice_join", "voice_say"]);
   const call = (name, args) => {
     const size = (JSON.stringify(args) ?? "").length;
     if (size > ARGUMENT_CHARS) {
@@ -26,7 +26,10 @@
       // Host errors cross as words alone. Only failed AI calls need the run's credit metadata.
       try {
         const info = await tools.error_info({ message: error.message });
-        if (info?.limit === "day") error.limit = "day";
+        if (info?.limit === "day") {
+          error.limit = "day";
+          if (typeof info.backAt === "number") error.backAt = info.backAt;
+        }
       } catch {} // A lookup failure must never replace the original error or its words.
       throw error;
     }) : called;

@@ -75,7 +75,7 @@ export type VoiceCallView = { guild: Snowflake; channel: Snowflake; speaks: bool
 
 export type VoiceRequest =
   { op: "join"; v2?: boolean; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; since?: number; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin };
-type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string } | { notHere: true };
+type VoiceAnswer = { ok: true; result: unknown } | { ok: false; error: string; limit?: "day"; backAt?: number } | { notHere: true };
 type RealtimeJoin = { agent: string | null; agentToken?: string; instructions: string; names?: string[]; voiceCharacter?: VoiceCharacter };
 
 export const AUTO_JOIN = Object.freeze({ holdMs: 10 * 60_000 });
@@ -374,7 +374,11 @@ export class VoiceCalls {
       if (!this.v2) throw new HostError("This gateway node does not support voice v2");
       return { ok: true, result: await this.v2.joinGateway(link!, request, noticeText(request.name, request.speak === true, request.records === true)) };
     } catch (error) {
-      if (error instanceof HostError) return { ok: false, error: error.message };
+      if (error instanceof HostError) return {
+        ok: false, error: error.message,
+        ...(error.limit ? { limit: error.limit } : {}),
+        ...(error.backAt !== undefined ? { backAt: error.backAt } : {}),
+      };
       throw error;
     }
   }
@@ -555,7 +559,7 @@ export function sharedAppBusy(other: string | null, bot: string, publicUrl?: str
 
 function answer(answered: VoiceAnswer): unknown {
   if ("notHere" in answered) throw new HostError("camel's connection to Discord for that server is reconnecting; try again in a minute");
-  if (!answered.ok) throw new HostError(answered.error);
+  if (!answered.ok) throw new HostError(answered.error, answered.limit, answered.backAt);
   return answered.result;
 }
 

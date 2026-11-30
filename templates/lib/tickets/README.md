@@ -38,8 +38,8 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
   mentions a role.
 - **The AI** (`ai.ts`): one `ctx.decide` call per ticket rates urgency and asks whether the FAQ answers it. Only then
   does `ctx.ai` write an answer, with "Yes, close my ticket" and "I need a person" under it. It stops when a staff
-  member writes, after 2 answers, or when the day's AI budget is used, and never closes a ticket on its own. Links the
-  FAQ doesn't have and mentions are taken out of its answers. Everything runs in queued jobs.
+  member writes, after 2 answers, or while the bot is out of AI (it tries again every hour), and never closes a ticket on
+  its own. Links the FAQ doesn't have and mentions are taken out of its answers. Everything runs in queued jobs.
 - **Quiet tickets** (`timers.ts`): one `check` timer a ticket. Waiting on staff: a reminder after "Remind staff after"
   (a quarter of it for urgent tickets, 4 times for low), and one more at 4 times that. Waiting on the member: after
   half of "Close quiet tickets after" a close request, then closed. An opener who left is closed out when a timer acts.
@@ -261,7 +261,7 @@ The checks that need no change: every catalog entry with tickets must still chec
 
 `tickets_tickets` (guild_id, number: who, where, its cards, state, people's words as JSON; `checked_at` is when the daily
 sweep last found its thread or channel there), `tickets_state` (guild_id:
-the next number, the setup person, overflow categories, the AI-off day, recent opens), `tickets_pings` (guild_id,
+the next number, the setup person, overflow categories, the AI-off hour, recent opens), `tickets_pings` (guild_id,
 user_id, type: `on`), `tickets_panels` (guild_id, message_id), `tickets_faq` (guild_id: the typed FAQ and the FAQ
 channel's text). Answers, notes, reasons and summaries are wiped 90 days after a ticket closes, and rows at 400.
 

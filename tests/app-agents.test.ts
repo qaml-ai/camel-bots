@@ -787,7 +787,7 @@ test("limits: turns at once, the day's budget, camelRun's refusals, and how a st
   assert.equal(owned.at(-1)!.body.spendLimitUsd, 2);
 });
 
-test("end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async () => {
+test("end-user credits: a turn spends from its owner's bot bucket, camelRun refusing or stopping it at the line, not bot_ai_spend", { skip, timeout: 120_000 }, async t => {
   const env = await setup();
   const { camelRun, a } = env;
   await a.db.query("insert into users (id, name) values ('ana', 'Ana')");
@@ -825,6 +825,20 @@ test("end-user credits: a turn spends from its owner's bot bucket, camelRun refu
   camelRun.state.script = async turn => { await turn.say("half an answ"); return { reply: "half an answ", stopped: "spend_limit", code: "end_user_credit", costUsd: 0.01 }; };
   const rows = await send("long one");
   assert.deepEqual([rows.at(-1)!.outcome.phase, rows.at(-1)!.outcome.stopped], ["done", "budget"]);
+
+  // Under the monthly rollout, a refused send and an empty budget end report the payer's same reset.
+  const now = new Date();
+  t.mock.method(Date, "now", () => now.getTime());
+  t.mock.method(a.credits, "isMonthlyCovered", (subject: string) => subject === "ana");
+  const backAt = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  const date = new Date(backAt).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+  const used = { message: `This bot's owner has used this month's free AI for their bots. It comes back on ${date}, or as soon as they buy credits.`, limit: "day", backAt };
+  camelRun.state.script = async () => ({ reply: "", stopped: "spend_limit", code: "end_user_credit" });
+  const ended = await send("out of credit");
+  assert.deepEqual(ended.at(-1)!.outcome.error, { code: "budget", ...used });
+  camelRun.state.refusePrompt = 402;
+  camelRun.state.refuseCode = "END_USER_CREDIT";
+  await assert.rejects(agents.send({ bot: BOT, event: env.message("more"), name: null, key: CHANNEL, text: "more", options: {} }), used);
 });
 
 test("the post-deploy smoke: one real agent turn of the bot, never its turn, and ctx.ai; once per release; a failure is a critical finding, as are agent turns failing across bots", { skip, timeout: 120_000 }, async () => {

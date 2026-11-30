@@ -579,10 +579,16 @@ declare module "camel-bots" {
     text: string;
     /** Cut short by the turn's time limit or budget. */
     stopped?: "time" | "budget";
-    /** Only with stopped: "budget": the daily AI credit or this turn's maxUsd limit. */
+    /** Only with stopped: "budget": the owner's AI credit or this turn's maxUsd limit. */
     stoppedBy?: "day" | "turn";
-    /** `message` is fit to show people. Only code "budget" has limit: "day" for daily credit, "turn" for maxUsd. */
-    error?: { code: "budget" | "service" | "failed" | "stopped"; message: string; limit?: "day" | "turn" };
+    /** `message` is fit to show people. Only code "budget" has limit: "day" for the owner's AI, "turn" for maxUsd. */
+    error?: {
+      code: "budget" | "service" | "failed" | "stopped";
+      message: string;
+      limit?: "day" | "turn";
+      /** When the AI comes back by itself (epoch ms), when known. */
+      backAt?: number;
+    };
     messages: Snowflake[];
     data: Record<string, string>;
   }
@@ -1037,7 +1043,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /**
      * A language model's answer, billed to the owner's shared bots pool, then their credits. It throws when the model hasn't
      * answered 5 s before the event's longest time (120 s; a backlogged bot's background event, 30 s), leaving time to catch it and reply.
-     * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too).
+     * `error.limit` is "day" when its owner's AI is used up (a preview's builder budget too).
+     * `error.backAt` is when the AI comes back by itself (epoch ms), when known.
      */
     ai(request: string | AiRequest): Promise<{ text: string; json?: unknown }>;
     /**
@@ -1121,7 +1128,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      * small daily allowance first ($0.25 by default), then the owner's shared bots pool and credits. Use it to moderate, classify, route,
      * triage or score (spam, toxicity, topic, urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
      * Throws as ctx.ai does (the budget used, no answer 5 s before the event's time limit, a request it refused).
-     * `error.limit` is "day" when today's AI budget is used up. Previews use the builder's daily budget.
+     * `error.limit` is "day" when its owner's AI is used up. Previews use the builder's daily budget.
      *
      *   const { answers } = await ctx.decide({ state: event.message.content, questions: {
      *     spam: { type: "noul", instructions: "This message is spam or a scam." },
@@ -1827,7 +1834,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export interface Agent {
     /** Start a turn and return once it is accepted; the answer streams and comes as an agent event. `text` may be "" with audio or images.
-     * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too). */
+     * `error.limit` is "day" when its owner's AI is used up (a preview's builder budget too). */
     send(text: string, options?: AgentSendOptions): Promise<{ turn: string }>;
     stop(): Promise<void>;
     reset(): Promise<void>;

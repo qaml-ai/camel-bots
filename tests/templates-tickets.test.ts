@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { LocalWorkerdExec, workerdAvailable } from "../src/runtime/index.ts";
+import { botAiUsed } from "../src/app/ai-back.ts";
+import { HostError } from "../src/discord/manage.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { ChannelInfo, FetchedMessage, GuildMember } from "../src/types.ts";
@@ -483,7 +485,7 @@ test("32-35, 39: the AI answers from the FAQ when the triage says it can (the st
   } finally { rig.close(); }
 });
 
-test("36-38, 40, 41: a second answer, then a person; staff writing stops the AI; out of budget hands off silently for the day; Report asks urgency only, and urgent reminds sooner", { skip, timeout: 60_000 }, async () => {
+test("36-38, 40, 41: a second answer, then a person; staff writing stops the AI; out of AI hands off silently for the hour; Report asks urgency only, and urgent reminds sooner", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["tickets"], pool);
   try {
     const { panelId } = await panel(rig);
@@ -515,15 +517,16 @@ test("36-38, 40, 41: a second answer, then a person; staff writing stops the AI;
     await rig.message("thanks", { channel: thread2, user: bo });
     assert.deepEqual(await drain(rig), []);
 
-    // 38: ai out of budget: a silent hand-off, the staff card's footer, and no more AI that day.
+    // 38: ai out of budget: a silent hand-off, the staff card's footer, and no more AI that hour.
     set(rig, { logChannel: STAFF, maxOpen: 5 });
-    rig.ai = async () => { throw new Error("the bot's AI budget for today is used up"); };
+    const words = botAiUsed({ period: "month", at: Date.UTC(2026, 11, 1) });
+    rig.ai = async () => { throw new HostError(words, "day"); };
     rig.exec("delete from core_cooldowns");
     const third = await openSupport(rig, panelId);
     const [spent] = await drain(rig);
     assert.equal(sends(spent!, madeIn(third)).length, 0);
-    assert.equal(rig.query<{ ai_off_day: string }>("select ai_off_day from tickets_state")[0]!.ai_off_day, new Date().toISOString().slice(0, 10));
-    assert.ok(edits(spent!).some(edit => /The AI is off until tomorrow because today's AI budget is used up\./.test(textOf(edit.message))));
+    assert.equal(rig.query<{ ai_off_day: string }>("select ai_off_day from tickets_state")[0]!.ai_off_day, new Date().toISOString().slice(0, 13));
+    assert.ok(edits(spent!).some(edit => /The AI is off for now because this bot is out of AI\. It tries again every hour\./.test(textOf(edit.message))));
     const asked = decides(rig, 1, 0.95);
     rig.exec("delete from core_cooldowns");
     await openSupport(rig, panelId);

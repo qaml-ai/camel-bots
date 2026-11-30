@@ -13,7 +13,7 @@ import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
 import type { Versions } from "./versions.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { DAILY_BACK, aiBack, botAiUsed } from "./ai-back.ts";
+import { DAILY_BACK, botAiRefusalFor, botAiUsed } from "./ai-back.ts";
 
 /** Limits on a bot's agents and their turns (docs/agents.md, "Limits and billing"). */
 export const TURN_LIMITS = Object.freeze({
@@ -212,15 +212,6 @@ export class BotAgents {
   private readonly env: string;
   /** The bots' model as bot_agent_definitions records it: "" for camelRun's default. */
   private readonly model: string;
-
-  /**
-   * What a turn refused for credit says (`used`). A live bot's (`subject`, its payer), under the monthly free tier, says
-   * when its owner's AI comes back (src/app/ai-back.ts: the 1st, or more credits on a paid plan), read only once refused.
-   */
-  private async usedWords(used: string, subject: string | undefined): Promise<string> {
-    if (used !== dailyLimit() || !subject || this.options.credits?.isMonthlyCovered?.(subject) !== true) return used;
-    return botAiUsed(await aiBack(this.options.db, subject, true));
-  }
 
   constructor(options: AgentsOptions) {
     this.options = options;
@@ -475,11 +466,8 @@ export class BotAgents {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
     files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
-    /**
-     * The end user's bucket the turn spends from (src/app/credits.ts), and what to say when camelRun refuses it for that
-     * credit; `subject`, a live bot's payer, whose AI comes back when usedWords says.
-     */
-    credit: { bucket: string; used: string; since?: number; subject?: string };
+    /** The bucket that pays for the turn and the refusal its payer sees when out of credit. */
+    credit: { bucket: string; refusal(): HostError | Promise<HostError>; since?: number };
     /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts). */
     chain?: number;
     /** Its tools' own lines for while they run (toolWorking), kept with its stream. */
@@ -527,7 +515,7 @@ export class BotAgents {
       if (creditRefused(error)) {
         if (turn.credit.since !== undefined) await noteCreditRefusal(db, bot, turn.credit.since, error);
         limitHit(turn.credit.bucket === BUILDER_BUCKET ? "builder_budget" : "ai_budget", bot, null);
-        throw new HostError(await this.usedWords(turn.credit.used, turn.credit.subject), "day");
+        throw await turn.credit.refusal();
       }
       if (status === 402) throw new HostError(SERVICE_LIMIT);
       if (status === 429) throw new HostError("The AI service is busy; try again in a moment");
@@ -623,10 +611,11 @@ export class BotAgents {
     const { name, config, manifest } = await this.declared(bot, request.name);
     // camelRun keeps the day (src/app/credits.ts): the turn is refused at its start, or stopped, at the line.
     const [dailyUsd, { credit, out, since }] = await Promise.all([botDailyUsd(db, bot, this.options.dailyUsd), botCreditNow(db, bot)]);
+    const refusal = () => botAiRefusalFor(db, credit.subject, this.options.credits);
     // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused here as camelRun would.
     if (out) {
       limitHit("ai_budget", bot, null);
-      throw new HostError(await this.usedWords(dailyLimit(dailyUsd), credit.subject), "day");
+      throw await refusal();
     }
     let creditCap = Number.POSITIVE_INFINITY;
     if (this.options.credits) {
@@ -634,7 +623,7 @@ export class BotAgents {
       if (!rem.allowed) {
         await noteCreditRefusal(db, bot, since, creditError(rem.refusal!));
         limitHit("ai_budget", bot, null);
-        throw new HostError(await this.usedWords(dailyLimit(dailyUsd), credit.subject), "day");
+        throw await refusal();
       }
       if (rem.enabled) creditCap = this.options.credits.gptSpendLimitUsd(rem.rawUsd);
     }
@@ -649,7 +638,7 @@ export class BotAgents {
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since, subject: credit.subject }, chain: sendDepth(event), working: toolWorking(manifest, config),
+      credit: { bucket: botBucket(bot), refusal, since }, chain: sendDepth(event), working: toolWorking(manifest, config),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
     return { turn };
@@ -742,10 +731,11 @@ export class BotAgents {
     // The answer's run: shown at once, as the agent working.
     const run = await runs.start({ bot, owner: preview.owner, actor: preview.actor, code: preview.code, request: { kind: "agent", agent: name, key } });
     try {
+      const used = previewBudgetUsed(daily);
       const turn = await this.start({
         bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
-        credit: { bucket: BUILDER_BUCKET, used: previewBudgetUsed(daily) }, working: toolWorking(manifest, config),
+        credit: { bucket: BUILDER_BUCKET, refusal: () => new HostError(used, "day") }, working: toolWorking(manifest, config),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
       });
       await this.options.db.query("update preview_runs set request = request || jsonb_build_object('turn', $3::text) where bot = $1 and seq = $2", [bot, run, turn]);

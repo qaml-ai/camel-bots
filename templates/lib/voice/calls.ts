@@ -12,7 +12,7 @@ import { endCall, getCall, ignoreList, ignoredOf, joinedCall, MODERATOR, queuePo
 
 export const QUIET_TIMER = "quiet";
 
-/** camel's refusals that mean the day's AI budget is used up. */
+/** camel's refusals that mean the bot is out of AI. */
 export const isBudget = (error: unknown) => isDayBudget(error, /budget/i);
 
 /** The bot's call in this server, as camel says (one per server), or null. */
@@ -82,7 +82,7 @@ export async function joinCommand(event: CommandEvent, ctx: Ctx, core: VoiceCore
     await ctx.voice.join(picked ?? undefined, ignore.length ? { ignore } : undefined);
   } catch (error) {
     // camel refused: the call it was in (if any) goes on as it was.
-    return ctx.reply(privately(isBudget(error) ? resting() : JOIN.refused(errorText(error))));
+    return ctx.reply(privately(isBudget(error) ? resting(error) : JOIN.refused(errorText(error))));
   }
   // In: the next speech starts a new call record (cleanup, the notes line), and the quiet clock starts now.
   const now = Date.now();

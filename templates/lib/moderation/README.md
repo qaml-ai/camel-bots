@@ -250,6 +250,6 @@ by the daily sweep.
 
 ## Not built in this version
 
-Lockdown, saving mode near the AI budget (cut for size: a server past about 140,000 messages a day pauses its AI
-until midnight UTC, when camel's budget error comes), and the 3-hour raid question. Images, stickers and voice
-aren't checked.
+Lockdown, saving mode near the AI budget (cut for size: a bot that runs out of AI just pauses its AI check, and tries
+again every hour; the pause card and the `ai-budget` problem give camel's own words for when AI is back), and the
+3-hour raid question. Images, stickers and voice aren't checked.
