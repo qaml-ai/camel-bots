@@ -26,6 +26,17 @@ An authorized scanner can open `https://<deployment-host>/__scan/login?t=<token>
 
 The ingress Worker rejects requests carrying `CF-Worker` or `X-Real-IP` before signing `CF-Connecting-IP`. Cloudflare adds `CF-Worker` to Worker subrequests and can strip `X-Real-IP` after using it to set `CF-Connecting-IP` in same-zone subrequests. The Worker forwards the IP, a keyed token hash, and a separate HMAC over both. It replaces the incoming headers and removes the entire query string. The app verifies the HMAC before counting or redeeming. An actor with control of the zone can still spoof the IP. Treat the single-use token as the credential and the IP allowlist as a secondary restriction. [Cloudflare HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/)
 
+### Two things the first live deployment taught us
+
+- **The ingress must fetch a hostname its own route does not cover.** A Workers route matches by path, so fetching
+  `HOST/__scan/login` back from the Worker that is bound to `HOST/__scan/login*` re-enters the same Worker; the
+  subrequest then carries `cf-worker`, which the guard refuses, and every scan gets `403`. Set
+  `SCAN_LOGIN_ORIGIN=<app hostname>` on the ingress Worker (a name the route does not cover) and it reaches the app
+  directly. The session is server-side, so the cookie the scanner receives is still valid for the host it talks to.
+- **`x-real-ip` is not a usable subrequest marker.** The edge sets it on ordinary external requests too (observed:
+  an external scan arrived with `x-real-ip` equal to `cf-connecting-ip`), so rejecting it refuses every real scan.
+  `cf-worker` is the marker Cloudflare adds to fetch subrequests; that is what the guard checks.
+
 ## Admin MCP
 
 After applying the account and token migrations, set the admin bearer with `wrangler secret put OPS_ADMIN_TOKEN --config "$APP_WRANGLER_CONFIG"`. Use a value distinct from `OPS_TOKEN` and every value in `OPS_READ_TOKEN`. Connect to `/ops/admin/mcp` over HTTPS with `Authorization: Bearer <OPS_ADMIN_TOKEN>`. The team endpoint at `/ops/mcp` continues to use its existing OAuth and tool access rules.
