@@ -1414,11 +1414,11 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
     };
   `);
   const { host } = fakeHost({ ai: () => new Promise(() => {}) });
-  const outcome = await run(bot, events.message, host, { wallMs: 400, waitingWallMs: 400 });
+  const outcome = await run(bot, events.message, host, { wallMs: 1_500, waitingWallMs: 1_500 });
   assert.equal(outcome.reason, "wall");
-  assert.match(outcome.error!, /over 400 ms while ai was still running/);
-  // Node's timers keep whole milliseconds on a cached clock, so one may fire a fraction of one early: 399 ms has been seen.
-  assert.ok(outcome.wallMs >= 399 && outcome.wallMs < 2_000, `${outcome.wallMs} ms`);
+  assert.match(outcome.error!, /over 1500 ms while ai was still running/);
+  // Node's timers keep whole milliseconds on a cached clock, so one may fire a fraction of one early.
+  assert.ok(outcome.wallMs >= 1_499 && outcome.wallMs < 5_000, `${outcome.wallMs} ms`);
   assert.equal((await run(bot, events.command, host, { wallMs: 300 })).reason, "wall");
   assert.equal(pool.running, 0);
 });
