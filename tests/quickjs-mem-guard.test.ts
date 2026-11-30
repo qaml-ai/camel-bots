@@ -267,6 +267,90 @@ test("QuickJS memory guard blocks Symbol.iterator TOCTOU, padStart/padEnd, and T
   assert.equal(vm.runInContext('"a".padEnd(4, "y")', ctx), "ayyy");
   assert.equal(vm.runInContext('"a".padStart(1e9, "")', ctx), "a");
 
+  // ECMA-262: padStart/padEnd must NOT coerce fillString when targetLen <= s.length
+  const padUnusedFiller = vm.runInContext(`(() => {
+    const throwing = { toString() { throw new Error("unused filler evaluated"); } };
+    return {
+      startLess: "abc".padStart(2, throwing),
+      startEq: "abc".padStart(3, throwing),
+      endLess: "abc".padEnd(2, throwing),
+      endEq: "abc".padEnd(3, throwing),
+      startNeg: "abc".padStart(-1, throwing),
+      startNaN: "abc".padStart(NaN, throwing),
+    };
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(padUnusedFiller)), {
+    startLess: "abc",
+    startEq: "abc",
+    endLess: "abc",
+    endEq: "abc",
+    startNeg: "abc",
+    startNaN: "abc",
+  });
+  assert.throws(
+    () => vm.runInContext('"abc".padStart(4, { toString() { throw new Error("filler used"); } })', ctx),
+    /filler used/,
+  );
+
+  // String.prototype.repeat accounts for 2 bytes per UTF-16 code unit (200_000 * 2 = 400_000 > 256 KiB limit)
+  assert.throws(
+    () => vm.runInContext('"a".repeat(200_000)', ctx),
+    /Codemode memory limit exceeded/,
+  );
+  assert.equal(vm.runInContext('"ab".repeat(3)', ctx), "ababab");
+
+  // guardTypedArraySource must NOT bypass hostCheckMem via Array.isArray() fast path
+  // 1) Plain array with Symbol.iterator getter that mutates length to 64 MiB
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const a = [];
+      Object.defineProperty(a, Symbol.iterator, {
+        get() { a.length = 64 * 1024 * 1024; return undefined; },
+      });
+      return new Uint8Array(a);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+  assert.throws(
+    () => vm.runInContext(`(() => {
+      const a = [];
+      Object.defineProperty(a, Symbol.iterator, {
+        get() { a.length = 64 * 1024 * 1024; return undefined; },
+      });
+      return Uint8Array.from(a);
+    })()`, ctx),
+    /Codemode memory limit exceeded/,
+  );
+  // 2) Proxy([], ...) where Array.isArray(proxy) === true and length changes between reads
+  const proxyArrResult = vm.runInContext(`(() => {
+    let n1 = 0;
+    const p1 = new Proxy([], {
+      get(t, k) {
+        if (k === Symbol.iterator) return undefined;
+        if (k === "length") return n1++ === 0 ? 0 : 64 * 1024 * 1024;
+        return 0;
+      },
+    });
+    let n2 = 0;
+    const p2 = new Proxy([], {
+      get(t, k) {
+        if (k === Symbol.iterator) return undefined;
+        if (k === "length") return n2++ === 0 ? 0 : 64 * 1024 * 1024;
+        return 0;
+      },
+    });
+    return {
+      isArr: Array.isArray(p1),
+      ctorLen: new Uint8Array(p1).length,
+      fromLen: Uint8Array.from(p2).length,
+    };
+  })()`, ctx);
+  assert.deepEqual(JSON.parse(JSON.stringify(proxyArrResult)), {
+    isArr: true,
+    ctorLen: 0,
+    fromLen: 0,
+  });
+
   // TypedArray.prototype.{toReversed, toSorted, with} invoke hostCheckMem
   for (const expr of [
     "new Uint8Array(100_000).toReversed()",

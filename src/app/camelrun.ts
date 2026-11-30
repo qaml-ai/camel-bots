@@ -411,10 +411,10 @@ export class CamelRun {
   }
 
   /** Delete the agent (`DELETE /v2/agents/:id`). */
-  async deleteAgent(agentId: string) {
+  async deleteAgent(agentId: string, signal?: AbortSignal) {
     const builder = await this.config.builderV2?.(agentId);
-    if (builder) { await builder.delete(); return; }
-    await this.call("DELETE", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true });
+    if (builder) { await builder.delete(signal); return; }
+    await this.call("DELETE", `/v2/agents/${encodeURIComponent(agentId)}`, { ok404: true, ...(signal ? { signal } : {}) });
   }
 
   /** Upsert a CamelRun v2 agent (`PUT /v2/agents/:key`), including optional `skills` slugs/globs. */

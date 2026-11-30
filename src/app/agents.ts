@@ -359,8 +359,8 @@ export class BotAgents {
     }
   }
 
-  private async deleteRemoteAgent(agentId: string): Promise<void> {
-    await this.camelRun.deleteAgent(agentId).catch(error => {
+  private async deleteRemoteAgent(agentId: string, signal?: AbortSignal): Promise<void> {
+    await this.camelRun.deleteAgent(agentId, signal).catch(error => {
       if ((error as CamelRunError | undefined)?.status !== 404) throw error;
     });
   }
@@ -539,7 +539,7 @@ export class BotAgents {
     const botName = row?.name ?? bot;
     const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
     const key = `voice-${guild}`;
-    const known = await db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, voice.name, key]);
+    const known = await db.query("update bot_agents set last_used_at = now() where bot = $1 and name = $2 and key = $3 returning agent_id", [bot, voice.name, key]);
     if (!known.rows[0]) {
       const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
       if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
@@ -758,7 +758,7 @@ export class BotAgents {
     const { generation, code } = preview;
     const config = manifest.agents![name];
     const tools = (manifest.tools ?? []).filter(tool => !config.tools || config.tools.includes(tool.name));
-    const known = await db.query("select agent_id from preview_agents where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5", [bot, generation, code, name, key]);
+    const known = await db.query("update preview_agents set last_used_at = now() where bot = $1 and generation = $2 and code = $3 and name = $4 and key = $5 returning agent_id", [bot, generation, code, name, key]);
     if (!known.rows[0]) {
       const count = await db.query("select count(*)::int as n from preview_agents where bot = $1", [bot]);
       if (count.rows[0].n >= TURN_LIMITS.previewAgentsPerBot) {
@@ -865,45 +865,24 @@ export class BotAgents {
       order by last_used_at limit $2`, [idleDays, limit]);
     for (const row of rows) {
       try {
-        // Atomically claim the idle row in Postgres BEFORE deleting remotely so a concurrent send()
-        // that reactivates this agent cannot lose its live remote agent & running turn.
-        const claimed = await db.query<{
-          bot: string;
-          name: string;
-          key: string;
-          agent_id: string;
-          created_at: Date;
-          last_used_at: Date;
-          subject?: string | null;
-        }>(`
-          delete from bot_agents
-          where bot = $1 and name = $2 and key = $3 and agent_id = $4
-            and last_used_at < now() - $5 * interval '1 day'
-            and not exists (select 1 from bot_agent_turns t where t.agent_id = bot_agents.agent_id and t.state <> 'delivered')
-          returning *`,
-          [row.bot, row.name, row.key, row.agent_id, idleDays]);
-        const saved = claimed.rows[0];
-        if (!saved) continue;
-        try {
-          await this.deleteRemoteAgent(row.agent_id);
-          deleted++;
-        } catch (error) {
-          // Transient non-404 remote failure: restore the claimed row so the next sweep retries instead of leaking an orphan.
-          const hasSubject = Object.prototype.hasOwnProperty.call(saved, "subject");
-          await db.query(
-            hasSubject
-              ? `insert into bot_agents (bot, name, key, agent_id, created_at, last_used_at, subject)
-                 values ($1, $2, $3, $4, $5, $6, $7) on conflict (bot, name, key) do nothing`
-              : `insert into bot_agents (bot, name, key, agent_id, created_at, last_used_at)
-                 values ($1, $2, $3, $4, $5, $6) on conflict (bot, name, key) do nothing`,
-            hasSubject
-              ? [saved.bot, saved.name, saved.key, saved.agent_id, saved.created_at, saved.last_used_at, saved.subject ?? null]
-              : [saved.bot, saved.name, saved.key, saved.agent_id, saved.created_at, saved.last_used_at],
-          ).catch(restoreErr => {
-            console.error(JSON.stringify({ type: "agent_idle_restore_failed", bot: row.bot, agent: row.agent_id, error: (restoreErr as Error).message }));
-          });
-          throw error;
-        }
+        // Hold a per-row FOR UPDATE SKIP LOCKED lock across the bounded remote delete and local DELETE
+        // so concurrent send()/voiceAgent() UPDATEs on the same deterministic key block until remote deletion
+        // finishes (or roll back cleanly on transient failure) and never reactivate an agent mid-delete.
+        const swept = await transaction(db, async sql => {
+          const locked = await sql.query<{ agent_id: string }>(`
+            select agent_id from bot_agents
+            where bot = $1 and name = $2 and key = $3 and agent_id = $4
+              and last_used_at < now() - $5 * interval '1 day'
+              and not exists (select 1 from bot_agent_turns t where t.agent_id = bot_agents.agent_id and t.state <> 'delivered')
+            for update skip locked`,
+            [row.bot, row.name, row.key, row.agent_id, idleDays]);
+          if (!locked.rows[0]) return false;
+          await this.deleteRemoteAgent(row.agent_id, AbortSignal.timeout(10_000));
+          await sql.query("delete from bot_agents where bot = $1 and name = $2 and key = $3 and agent_id = $4",
+            [row.bot, row.name, row.key, row.agent_id]);
+          return true;
+        });
+        if (swept) deleted++;
       } catch (error) {
         console.error(JSON.stringify({ type: "agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
       }
@@ -915,39 +894,20 @@ export class BotAgents {
       order by last_used_at limit $1`, [limit]);
     for (const row of idle) {
       try {
-        const claimed = await db.query<{
-          bot: string;
-          generation: number;
-          code: string;
-          name: string;
-          key: string;
-          agent_id: string;
-          tools: unknown;
-          created_at: Date;
-          last_used_at: Date;
-        }>(`
-          delete from preview_agents
-          where agent_id = $1
-            and last_used_at < now() - interval '7 days'
-            and not exists (select 1 from bot_agent_turns t where t.agent_id = preview_agents.agent_id and t.state <> 'delivered')
-          returning *`,
-          [row.agent_id]);
-        const saved = claimed.rows[0];
-        if (!saved) continue;
-        try {
-          await this.deleteRemoteAgent(row.agent_id);
-          deleted++;
-        } catch (error) {
-          await db.query(
-            `insert into preview_agents (bot, generation, code, name, key, agent_id, tools, created_at, last_used_at)
-             values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
-             on conflict (bot, generation, code, name, key) do nothing`,
-            [saved.bot, saved.generation, saved.code, saved.name, saved.key, saved.agent_id, JSON.stringify(saved.tools ?? []), saved.created_at, saved.last_used_at],
-          ).catch(restoreErr => {
-            console.error(JSON.stringify({ type: "preview_agent_idle_restore_failed", bot: row.bot, agent: row.agent_id, error: (restoreErr as Error).message }));
-          });
-          throw error;
-        }
+        const swept = await transaction(db, async sql => {
+          const locked = await sql.query<{ agent_id: string }>(`
+            select agent_id from preview_agents
+            where agent_id = $1
+              and last_used_at < now() - interval '7 days'
+              and not exists (select 1 from bot_agent_turns t where t.agent_id = preview_agents.agent_id and t.state <> 'delivered')
+            for update skip locked`,
+            [row.agent_id]);
+          if (!locked.rows[0]) return false;
+          await this.deleteRemoteAgent(row.agent_id, AbortSignal.timeout(10_000));
+          await sql.query("delete from preview_agents where agent_id = $1", [row.agent_id]);
+          return true;
+        });
+        if (swept) deleted++;
       } catch (error) {
         console.error(JSON.stringify({ type: "preview_agent_idle_delete_failed", bot: row.bot, error: (error as Error).message }));
       }

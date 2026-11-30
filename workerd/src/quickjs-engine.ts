@@ -267,7 +267,6 @@ const GUEST_SETUP_JS = `(function __setup__(
   const mathTrunc = Math.trunc;
   const mathMax = Math.max;
   const mathMin = Math.min;
-  const isArray = Array.isArray;
   const symIterator = Symbol.iterator;
   const symSpecies = Symbol.species;
 
@@ -368,10 +367,6 @@ const GUEST_SETUP_JS = `(function __setup__(
     if (isNativeTypedArray(source)) {
       const len = fnCall(origTaLength, source);
       if (len * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(len * bpe);
-      return source;
-    }
-    if (isArray(source)) {
-      if (source.length * bpe >= MEM_CHECK_THRESHOLD) hostCheckMem(source.length * bpe);
       return source;
     }
     const iter = source[symIterator];
@@ -488,7 +483,8 @@ const GUEST_SETUP_JS = `(function __setup__(
       if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
       const s = origString(this);
       const n = origNumber(count);
-      if (s.length * n >= MEM_CHECK_THRESHOLD) hostCheckMem(s.length * n);
+      const bytes = s.length * n * 2;
+      if (bytes >= MEM_CHECK_THRESHOLD) hostCheckMem(bytes);
       return fnCall(origRepeat, s, n);
     },
     writable: true,
@@ -503,9 +499,11 @@ const GUEST_SETUP_JS = `(function __setup__(
         if (this == null) throw new origTypeError("Cannot convert undefined or null to object");
         const s = origString(this);
         const rawLen = origNumber(maxLength);
-        const targetLen = rawLen > 0 ? (rawLen === Infinity ? 0x1fffffffffffff : mathTrunc(rawLen)) : 0;
+        const targetLen = rawLen > 0 ? (rawLen >= 0x1fffffffffffff ? 0x1fffffffffffff : mathTrunc(rawLen)) : 0;
+        if (targetLen <= s.length) return s;
         const pad = fillString === undefined ? " " : origString(fillString);
-        if (pad.length > 0 && targetLen > s.length && targetLen >= MEM_CHECK_THRESHOLD) {
+        if (pad.length === 0) return s;
+        if (targetLen >= MEM_CHECK_THRESHOLD) {
           hostCheckMem(targetLen * 2);
         }
         return fnCall(origPad, s, targetLen, pad);
