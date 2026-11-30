@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createVoiceServer,
+  EMPTY_CALL_MS,
   decodeVoiceV2Rpc,
   isBlockedVoiceSourceIp,
   validateVoiceSourceUrl,
@@ -1004,7 +1005,8 @@ test("VoiceContainerDO does not drop keepalive on transient probeHealth() === nu
   assert.equal(state.alarmAt, null, "After consecutive null probe limit is reached, alarm should stop rescheduling");
 });
 
-test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, and auto-leaves on empty channel with reason='idle'", async () => {
+test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, and auto-leaves on empty channel with reason='empty'", async () => {
+  assert.equal(EMPTY_CALL_MS, 60_000, "Preserve the legacy 60-second grace period");
   const createdWorkers: FakeCallWorker[] = [];
   const emittedEvents: Array<{ type: string; session: string; guild: string; payload: any }> = [];
 
@@ -1165,7 +1167,7 @@ test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, a
     await new Promise((r) => setTimeout(r, 70));
     assert.equal(handle.activeCalls(), 1, "Human rejoining within EMPTY_CALL_MS must cancel auto-leave timer");
 
-    // 5) Bob leaves again and nobody rejoins -> auto-leaves after emptyCallMs with reason='idle' (even though u_other_bot is still there!)
+    // 5) Bob leaves again and nobody rejoins -> auto-leaves after emptyCallMs with reason='empty' (even though u_other_bot is still there!)
     await fetch(`${base}/voice/v2/gateway-event`, {
       method: "POST",
       headers,
@@ -1180,7 +1182,7 @@ test("voice-worker/server.ts tracks speaker names, ignores other Discord bots, a
     assert.equal(handle.activeCalls(), 0, "Empty channel (0 humans) must auto-leave after EMPTY_CALL_MS");
     const lost = emittedEvents.find((e) => e.type === "lost");
     assert.ok(lost, "Empty channel auto-leave must emit lost event");
-    assert.equal(lost.payload.reason, "idle");
+    assert.equal(lost.payload.reason, "empty");
   } finally {
     await handle.close();
   }
@@ -1353,7 +1355,7 @@ test("voice-worker/server.ts never falsely disconnects on partial occupant lists
     assert.equal(handle.activeCalls(), 0, "Complete snapshot must disconnect after emptyCallMs once Alice also leaves");
     const completeLost = emittedEvents.find((e) => e.type === "lost" && e.session === "vc_complete_1");
     assert.ok(completeLost);
-    assert.equal(completeLost.payload.reason, "idle");
+    assert.equal(completeLost.payload.reason, "empty");
   } finally {
     await handle.close();
   }
@@ -1735,7 +1737,7 @@ test("voice-worker/server.ts sync_occupants reconciles mid-autojoin users while 
     });
     await new Promise((r) => setTimeout(r, 120));
     assert.equal(handle.activeCalls(), 0, "call must disconnect once Alice, Bob, and Dave have all left");
-    assert.ok(emittedEvents.some((e) => e.type === "lost" && e.session === "vc_sync_1" && e.payload.reason === "idle"));
+    assert.ok(emittedEvents.some((e) => e.type === "lost" && e.session === "vc_sync_1" && e.payload.reason === "empty"));
   } finally {
     await handle.close();
   }
