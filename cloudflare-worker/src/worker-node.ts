@@ -247,10 +247,11 @@ import {
   PRODUCTION_URL,
   builderTemplates,
   builderWeb,
+  camelBuilderSkills,
   draftKey,
 } from "../../src/api/builder.ts";
 import { promptMode } from "../../src/api/guides.ts";
-import { camelRunSkillsEnabled } from "../../src/api/skills.ts";
+import { camelRunSkillsEnabled, type SyncSkillsResult } from "../../src/api/skills.ts";
 import { Drafts } from "../../src/api/drafts.ts";
 import { PublicLinks } from "../../src/api/public-links.ts";
 import { GuildAccess } from "../../src/api/guild-access.ts";
@@ -313,6 +314,7 @@ import {
 } from "./app-gateway-pool-do.ts";
 import { createWorkerVoice, staleWorkerVoiceCall, type WorkerVoiceController } from "./worker-voice.ts";
 import { createServerCommandWorker, enqueueJoinedGuild, roundJobs, runRound, type WorkerRounds } from "./worker-rounds.ts";
+import { syncBuilderSkills } from "./worker-skills.ts";
 import {
   WorkerBotChatBreaker,
   createBotChatBreakerState,
@@ -1463,6 +1465,11 @@ export interface WorkerNode {
   readonly runOwnerNotices?: () => Promise<void>;
   /** One money tick (src/app/money-tick.ts): the credit, reward, referral, creator and made-with rounds due, dry or on, under this invocation's lease. */
   readonly runMoneyTick?: (now?: Date) => Promise<MoneyTickResult>;
+  /**
+   * camel-builder's skills on camelRun (worker-skills.ts), as src/app/node.ts synced them at boot: the cron runs it.
+   * Absent without BUILDER_V2_TENANT or with CAMELRUN_SKILLS off.
+   */
+  readonly syncBuilderSkills?: (now?: Date) => Promise<SyncSkillsResult | null>;
   /** Once the referral qualifications a request started (builder turns) are done: drained before `close` ends the pool. */
   readonly referralsSettled?: () => Promise<void>;
   /**
@@ -1887,6 +1894,27 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     ...(boundFetch ? { fetch: boundFetch } : {}),
     v2: v2Tenant,
   };
+  // The builders' own tenant and client (BUILDER_V2_TENANT, the CAMELRUN_V2 binding), and the catalog their settings
+  // make, as src/app/node.ts syncs it: only with that tenant, and CAMELRUN_SKILLS on. A malformed switch leaves it off.
+  let syncBuilderSkillsImpl: WorkerNode["syncBuilderSkills"];
+  if (parsedBuilderV2Tenant) {
+    const { tenantId } = parsedBuilderV2Tenant;
+    try {
+      const templates = builderTemplates(env.BUILDER_TEMPLATES);
+      if (camelRunSkillsEnabled(env.CAMELRUN_SKILLS)) {
+        syncBuilderSkillsImpl = async (now = new Date()) => syncBuilderSkills({
+          db,
+          client: new CamelRun(camelRunConfig),
+          tenantId,
+          catalog: camelBuilderSkills({ templates, paid: paidOn }),
+          now,
+          signal: AbortSignal.timeout(30_000),
+        });
+      }
+    } catch (error) {
+      console.error(JSON.stringify({ type: "cf_worker_skills_sync_off", error: error instanceof Error ? error.message : String(error) }));
+    }
+  }
 
   let dispatcher: Dispatcher | undefined;
   let rounds: WorkerRounds | undefined;
@@ -3617,6 +3645,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     runTemplateUpdatesSweep,
     runOwnerNotices,
     runMoneyTick: runMoneyTickImpl,
+    syncBuilderSkills: syncBuilderSkillsImpl,
     referralsSettled,
     ...(db
       ? {
@@ -5344,6 +5373,8 @@ export interface ScheduledTickSummary {
   inboxAbandoned?: number;
   feedsTicked?: boolean;
   managersSwept?: boolean;
+  /** Set when the tick synced camel-builder's skills. Absent while the previous sync is fresh. */
+  skillsSynced?: { upserted: number; deleted: number };
   errors: string[];
 }
 
@@ -5586,12 +5617,15 @@ interface DueScheduleRow {
 }
 
 /**
- * 1-minute Cron Trigger handler:
+ * 1-minute Cron Trigger handler.
+ * 0. Enqueues housekeeping and claims the minute's schedules and alarms when `JOBS_QUEUE` is bound.
  * 1. Wakes/reconciles all `SharedGatewayDO` shards (`shared-shard-0..N-1`).
  * 2. Loads ready BYO apps via Hyperdrive PG + `WorkerAesTokenVault`, partitions across `AppGatewayPoolDO`
  *    (`app-pool-0..P-1`), and pushes `POST /reconcile`.
- * 3. Claims & triggers due `bot_schedules` rows (`next_at <= now()`).
- * 4. Flushes `AnalyticsSink` to Cloudflare Workers Analytics Engine.
+ * 3. Claims and triggers due schedules when `JOBS_QUEUE` is absent.
+ * 4. Sweeps pending inbox rows and gives up on exhausted retries.
+ * 5. Runs the hourly retention prunes.
+ * 6. Syncs camel-builder's skills when due, after step 0 and alongside steps 1 through 5.
  */
 export async function runWorkerScheduled(
   controller: WorkerScheduledControllerLike,
@@ -5703,6 +5737,25 @@ export async function runWorkerScheduled(
         }
       }
     }
+
+    // 6. camel-builder's skills (worker-skills.ts), which src/app/node.ts synced once at boot and nothing on Workers did
+    //    from the 11-26 cutover. From the cron, not an isolate's first request: a tick runs on the version deployed when
+    //    it fires, so an isolate still serving the last version during a deploy never writes its catalog back. It runs
+    //    beside the steps below and never fails the tick.
+    const skillsSync = node.syncBuilderSkills
+      ? node.syncBuilderSkills(now).then(
+          (result) => {
+            if (!result) return;
+            if (result.ok) summary.skillsSynced = { upserted: result.upserted.length, deleted: result.deleted.length };
+            else summary.errors.push(`skills_sync: ${result.error ?? "failed"}`);
+          },
+          (error) => {
+            const message = error instanceof Error ? error.message : String(error);
+            summary.errors.push(`skills_sync: ${message}`);
+            console.error(JSON.stringify({ type: "camelrun_skills_sync_failed", error: message }));
+          },
+        )
+      : undefined;
 
     // 1. Wake / ensure every SharedGatewayDO shard is running, with the camel app's intents (sharedIntents, as
     //    src/app/node.ts asked on Node): the DO's own default is the edge's, without Server Members, which lost every
@@ -6100,6 +6153,7 @@ export async function runWorkerScheduled(
       }
     }
 
+    await skillsSync;
     return summary;
   } finally {
     // Scheduled handlers have no waiting HTTP client; drain inside the handler's own budget instead of the 30s waitUntil cutoff.

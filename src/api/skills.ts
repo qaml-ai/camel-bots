@@ -630,13 +630,17 @@ export interface BuildSkillsOptions {
   sdk?: string;
 }
 
+let defaultSdkDeclarations: readonly ParsedSdkDeclaration[] | undefined;
+
 /**
  * Generate the full set of camel-bots CamelRun v2 skill packages directly from `docs/` and `src/runtime/bot-sdk.d.ts`.
  * Every top-level declaration in `bot-sdk.d.ts` and every guide topic in `TOPICS` is guaranteed to be included.
  */
 export function buildCamelBotSkills(options: BuildSkillsOptions = {}): SkillPackage[] {
   const templates = options.templates !== false;
-  const declarations = parseSdkDeclarations(options.sdk ?? BOT_SDK);
+  const declarations = options.sdk === undefined
+    ? (defaultSdkDeclarations ??= parseSdkDeclarations())
+    : parseSdkDeclarations(options.sdk);
   const declsBySkill = new Map<string, ParsedSdkDeclaration[]>();
   for (const decl of declarations) {
     const slug = skillForDeclaration(decl);
@@ -728,17 +732,26 @@ export function skillContentHash(skill: Pick<SkillPackage, "name" | "description
   return createHash("sha256").update(payload).digest("hex");
 }
 
+/** Identifies the exact catalog written by a sync. */
+export function skillCatalogHash(skills: readonly SkillPackage[]): string {
+  return createHash("sha256").update(JSON.stringify(skills.map(skill => [skill.slug, skillContentHash(skill)]))).digest("hex");
+}
+
+export type SkillSyncCacheEntry = { localHash: string; remoteHash: string };
+
 /**
  * In-process memory of `(client -> slug -> { localHash, remoteHash })` so repeated syncs stay idempotent
  * even if CamelRun computes `contentHash` with a different canonical serialization than `skillContentHash`.
  */
-const syncedHashes = new WeakMap<object, Map<string, { localHash: string; remoteHash: string }>>();
+const syncedHashes = new WeakMap<CamelRunSkillsClient, Map<string, SkillSyncCacheEntry>>();
 
 export interface SyncSkillsOptions {
   /** Prefix to list & prune stale skills under (defaults to `"camel-bots/"`). */
   prefix?: string;
   /** Explicit skills to sync (defaults to `CAMEL_BOT_SKILLS`). */
   skills?: readonly SkillPackage[];
+  /** Hash pairs remembered by slug from earlier syncs (defaults to the client's in-process cache). */
+  cache?: Map<string, SkillSyncCacheEntry>;
   /** Abort signal for all HTTP calls. */
   signal?: AbortSignal;
   /** Emit structured JSON logs (`camelrun_skills_synced` / `camelrun_skills_sync_failed`). Defaults to `true`. */
@@ -776,10 +789,10 @@ export async function syncCamelRunSkills(
   try {
     const remoteList = await client.listSkills(prefix, options.signal);
     const remoteBySlug = new Map<string, CamelRunSkillSummary>(remoteList.map(item => [item.slug, item]));
-    let cache = syncedHashes.get(client as object);
+    let cache = options.cache ?? syncedHashes.get(client);
     if (!cache) {
       cache = new Map();
-      syncedHashes.set(client as object, cache);
+      syncedHashes.set(client, cache);
     }
 
     const desiredSlugs = new Set<string>();

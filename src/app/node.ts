@@ -92,10 +92,10 @@ import { createScanLogin, type ScanLoginConfig } from "../api/scan-login.ts";
 import { SCAN_LOGIN_HEADERS, SCAN_LOGIN_PATH } from "../api/scan-login-shared.ts";
 import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
-import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, withMadeWithSwitch, type BuilderLimits } from "../api/builder.ts";
+import { BUILDER_LIMITS, Builder, PRODUCTION_URL, camelBuilderSkills, draftKey, type BuilderLimits } from "../api/builder.ts";
 import { BUILDER_V2_RUNTIME, v2RuntimeUrl, type BuilderV2Tenant } from "./builder-v2.ts";
 import type { PromptMode } from "../api/guides.ts";
-import { CAMEL_BOTS_SKILL_PREFIX, buildCamelBotSkills, syncCamelRunSkills } from "../api/skills.ts";
+import { CAMEL_BOTS_SKILL_PREFIX, syncCamelRunSkills } from "../api/skills.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue-reports.ts";
 import { ContactEmails } from "../api/contact-email.ts";
@@ -682,10 +682,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Idempotently sync camel-bots/* First-Class Skills to CamelRun v2 in the background (non-fatal on startup).
   if (config.builderV2Tenant && config.camelRun.skills !== false) {
     const skillsClient = new CamelRun(camelRunConfig);
-    const skillsCatalog = buildCamelBotSkills({
-      templates: config.camelRun.builderTemplates !== false,
-      ...(paidOn ? { transformBuilderChat: text => withMadeWithSwitch(text, true, "builder") } : {}),
-    });
+    const skillsCatalog = camelBuilderSkills({ templates: config.camelRun.builderTemplates !== false, paid: paidOn });
     void syncCamelRunSkills(skillsClient, {
       prefix: CAMEL_BOTS_SKILL_PREFIX,
       skills: skillsCatalog,

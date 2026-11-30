@@ -35,7 +35,7 @@ import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/h
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
 import { lintDraft } from "./draft-lint.ts";
 import { TEMPLATE_LINE, guideDoc, leanBuilderInstructions, leanBuilderV2Core, readGuide, topicNames, withoutTemplates, type PromptMode } from "./guides.ts";
-import { BUILDER_SKILL_SLUGS } from "./skills.ts";
+import { BUILDER_SKILL_SLUGS, buildCamelBotSkills, type SkillPackage } from "./skills.ts";
 import { offeredCatalog, templateModule } from "../templates/assemble.ts";
 import { templatesVersion } from "../templates/changelog.ts";
 import { recordCopies } from "../templates/record.ts";
@@ -111,6 +111,28 @@ export const MADE_WITH_SWITCH = `(its owner can take it off a bot: call set_made
 export const MADE_WITH_WORKER_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
 /** A prompt's or guide's text: only the person's builder can offer the approved tool. */
 export const withMadeWithSwitch = (text: string, on: boolean, audience: "builder" | "worker") => on ? text.replaceAll(MADE_WITH_FIXED, `"${MADE_WITH_LINE}" ${audience === "builder" ? MADE_WITH_SWITCH : MADE_WITH_WORKER_SWITCH}`) : text;
+
+const builderSkillCatalogs = new Map<string, readonly SkillPackage[]>();
+
+/**
+ * The skills camel-builder reads (src/api/skills.ts), as this node's settings make them: BUILDER_TEMPLATES' lines, and
+ * the made-with switch's words when paid credits are on (CREDIT_SKUS). src/app/node.ts (at boot) and the Worker's cron
+ * both sync this one, so they write the same catalog. Built once per settings.
+ */
+export function camelBuilderSkills(options: { templates: boolean; paid: boolean }): readonly SkillPackage[] {
+  const { templates, paid } = options;
+  const key = `${templates}:${paid}`;
+  let catalog = builderSkillCatalogs.get(key);
+  if (!catalog) {
+    catalog = Object.freeze(buildCamelBotSkills({
+      templates,
+      ...(paid ? { transformBuilderChat: text => withMadeWithSwitch(text, true, "builder") } : {}),
+    }));
+    builderSkillCatalogs.set(key, catalog);
+  }
+  return catalog;
+}
+
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
