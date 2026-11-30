@@ -2908,7 +2908,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     botsRef = bots;
     previewDeliver = (event, preview, costUsd) => bots!.previewAgentEvent(event, preview, costUsd);
 
-    // Lightweight routes (/api/me, /healthz, /events, /p/*) skip ensureTemplatesLoaded() on cold isolates;
+    // Lightweight routes (/api/me, /healthz, /events) skip ensureTemplatesLoaded() on cold isolates;
     // only construct TemplateUpdates when the templates bundle is loaded (or in non-R2 test environments).
     if (!env.BLOBS || hasBundledTemplates()) {
       templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions,
@@ -4845,7 +4845,6 @@ export async function handleWorkerRequest(
     pathname !== OPS_ADMIN_MCP_PATH &&
     !pathname.endsWith("/events") &&
     !pathname.endsWith("/live") &&
-    !pathname.startsWith("/p/") &&
     !pathname.startsWith("/api/billing") &&
     !pathname.startsWith("/api/credits") &&
     pathname !== "/api/me" &&
@@ -5291,26 +5290,11 @@ export async function handleWorkerRequest(
       return await node.agentTools!(request, toolsBot);
     }
 
-    // 12. R2-backed picture serving (`/p/:key`)
-    const pictureMatch = pathname.match(/^\/p\/(.+)$/);
-    if (request.method === "GET" && pictureMatch && node.picturesStore) {
-      const key = decodeURIComponent(pictureMatch[1]!);
-      const bytes = await node.picturesStore.get(key);
-      if (!bytes) return new Response("Not Found", { status: 404 });
-      return new Response(new Uint8Array(bytes), {
-        status: 200,
-        headers: {
-          "content-type": "image/jpeg",
-          "cache-control": "public, max-age=3600",
-        },
-      });
-    }
-
-    // 13. Discord Activity shell and assets. The Activity API is handled above.
+    // 12. Discord Activity shell and assets. The Activity API is handled above.
     const activity = env.ASSETS && await serveActivityAsset(request, env.ASSETS);
     if (activity) return activity;
 
-    // 14. Static SPA fallback (`env.ASSETS`)
+    // 13. Static SPA fallback (`env.ASSETS`)
     if (env.ASSETS) {
       return await env.ASSETS.fetch(request);
     }

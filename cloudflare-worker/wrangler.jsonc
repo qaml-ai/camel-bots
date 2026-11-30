@@ -165,7 +165,6 @@
       "/ops/*",
       "/healthz*",
       "/_internal/*",
-      "/p/*",
       "/i/*",
       "/b/*",
       "/bots/*/add",

@@ -811,9 +811,10 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(noVoiceRes.status, 503);
   });
 
-  it("wires Ops API (/ops/workerd) to CfWorkerdClient service binding and /p/:key to R2 PICTURES bucket", async () => {
+  it("wires /ops/workerd to the service binding and keeps pictures bucket keys private", async () => {
     const { bucket: pictures, store } = makeMockR2();
-    store.set("avatar-1.jpg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+    const keys = ["avatar-1.jpg", "image-assets/bot/ast_x.png"];
+    for (const key of keys) store.set(key, new Uint8Array([1, 2, 3]));
 
     const env: WorkerEnv = {
       OPS_TOKEN: "ops-token-123",
@@ -843,10 +844,12 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(opsBody.ok, true);
     assert.equal(opsBody.workerd.runtime, "workerd-do");
 
-    const picRes = await handleWorkerRequest(new Request("https://bots.camelai.com/p/avatar-1.jpg"), env);
-    assert.equal(picRes.status, 200);
-    assert.equal(picRes.headers.get("content-type"), "image/jpeg");
-    assert.deepEqual(new Uint8Array(await picRes.arrayBuffer()), new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+    for (const key of keys) {
+      const path = "/p/" + key;
+      const res = await handleWorkerRequest(new Request("https://bots.camelai.com" + path), env);
+      assert.equal(res.status, 404);
+      assert.deepEqual(await res.json(), { error: "not_found", path });
+    }
   });
 
   it("scheduled() reconciles no pool when the BYO load fails, and names an app whose token will not open as unresolved", async (t) => {
