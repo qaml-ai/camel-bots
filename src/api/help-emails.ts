@@ -52,7 +52,7 @@ export interface HelpContext {
   errors: Array<{ kind: string; reason: string; error: string; count: number; lastAt: string; example: string | null }> | null;
   /** The user's last camel-builder reports (report_issue). */
   reports: Array<{ id: string; kind: string; summary: string; at: string; replied: boolean }> | null;
-  usage: { spentUsd: number; dailyUsd: number } | null;
+  usage: { spentUsd: number; dailyUsd: number; period?: "month" } | null;
   page: string | null;
   browser: string | null;
   screen: string | null;
@@ -180,7 +180,7 @@ export function helpInternalEmail(row: HelpRow): Email {
   const contextRows: Rows = [
     ["Bot errors, 24 h", errors],
     ["report_issue", reports],
-    ["AI usage today", context.usage ? `${dollars(context.usage.spentUsd)} of ${dollars(context.usage.dailyUsd)}` : UNKNOWN],
+    [context.usage?.period === "month" ? "Free AI used this month" : "AI usage today", context.usage ? `${dollars(context.usage.spentUsd)} of ${dollars(context.usage.dailyUsd)}` : UNKNOWN],
     ["Page", context.page ? link(context.page) : "not sent"],
     ["Browser", context.browser ?? "unknown"],
     ["Screen", context.screen ? context.screen.replace("x", " × ") : "not sent"],

@@ -297,9 +297,9 @@ test("monthly notices name the UTC reset, use one incident per month, and exclud
   const publicUrl = "https://bots.example";
   assert.match(freeAiNotice(0, "store", publicUrl, false, now, { monthly: true }).dm, /monthly allowance resets on December 1/);
   assert.match(freeAiNotice(5, "store", publicUrl, false, now, { monthly: true }).dm, /Your bots and camel-builder are using your credits now/);
-  const reset = new Date(december).toISOString(), runsOut = new Date(now + 3_600_000).toISOString();
-  assert.match(creditsLowNotice(5, runsOut, reset, december - 2 * DAY, { monthly: true }), /Free AI resets on December 1\./);
-  assert.match(creditsLowNotice(5, runsOut, reset, december - DAY, { monthly: true }), /Free AI resets in 24 hours\./);
+  const reset = new Date(december).toISOString(), runsOut = new Date(december - 3_600_000).toISOString();
+  assert.match(creditsLowNotice(5, runsOut, reset, december - DAY, { monthly: true }), /at this pace they run out in about 23 hours\. Free AI resets on December 1\./);
+  assert.match(creditsLowNotice(5, runsOut, reset, december - DAY / 2, { monthly: true }), /at this pace they run out in about 11 hours\. Free AI resets in 12 hours\./);
 
   const c = service({ monthlyFreeTier: "team" });
   await c.configure();

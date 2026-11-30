@@ -2095,11 +2095,10 @@ export class Builder {
   }
 
   /**
-   * GET /api/builder/budget: the owner's camel-builder budget today, and what their builder and previews spent of it:
-   * their "builder" bucket, as camelRun counts it (previews' part from our rows). camelRun busy after its retries is a
-   * 503 to try again, not a server error. `tell`: the web chat's read, which takes today's freeLow if it's due.
+   * The daily builder budget or the shared monthly free allowance. Preview spend is always today's.
+   * The web chat sets `tell` to take today's freeLow if it's due.
    */
-  async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; freeLow?: string }> {
+  async budget(owner: string, tell = false): Promise<{ dailyUsd: number; spentUsd: number; previewsUsd: number; period?: "month"; freeLow?: string }> {
     const deadline = AbortSignal.timeout(15_000);
     const [user, previews, drawings] = await Promise.all([
       readBuilder("credits", deadline, () => this.config.credits.today(owner, [BUILDER_BUCKET], deadline)).catch(error => {
@@ -2112,8 +2111,12 @@ export class Builder {
       this.drawingsToday(owner),
     ]);
     const freeLow = tell ? await this.freeLow(owner, user) : null;
+    const monthly = this.config.credits.isMonthlyCovered?.(owner) === true;
+    const bucket = monthly ? user.today.buckets.find(row => row.bucket === BUILDER_BUCKET) : undefined;
+    const dailyUsd = bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd;
+    const spentUsd = bucket ? (bucket.allowance - bucket.allowanceLeft) / 1e6 : bucketSpent(user, BUILDER_BUCKET);
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
-    return { dailyUsd: bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd, spentUsd: bucketSpent(user, BUILDER_BUCKET), previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(freeLow ? { freeLow } : {}) };
+    return { dailyUsd, spentUsd, previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(monthly ? { period: "month" as const } : {}), ...(freeLow ? { freeLow } : {}) };
   }
 
   /** builder_sends kept a day, deleted now and then. */

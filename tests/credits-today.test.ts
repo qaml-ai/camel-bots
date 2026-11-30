@@ -225,6 +225,7 @@ test("the shared snapshot is counted once; bot spend is its own, the recent-AI f
 });
 
 test("monthly-covered owners get period='month', resetsAt on the 1st of next UTC month, and the monthly shared pool", async () => {
+  const start = Date.parse("2026-11-01"), now = start + 3 * HOUR;
   const db = { query: async (sql: string) => ({ rows: sql.includes("bot_ai_spend") ? [{ bot: "a" }] : [{ bot: "a", name: "A" }] }) } as unknown as CreditLedger["db"];
   const monthlyPool = { key: "monthly", allowance: 571_429, allowanceSpent: 100_000, held: 0, allowanceLeft: 471_429 };
   const credits = {
@@ -233,18 +234,80 @@ test("monthly-covered owners get period='month', resetsAt on the 1st of next UTC
       balance: 0,
       available: 0,
       today: {
-        day: "2026-11-04",
+        day: "2026-11-01",
         pools: [monthlyPool],
         buckets: [
-          { bucket: "builder", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 0, allowanceLeft: monthlyPool.allowanceLeft },
+          { bucket: "builder", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 240_000, allowanceLeft: monthlyPool.allowanceLeft },
           { bucket: "bot:a", allowance: monthlyPool.allowance, allowanceSpent: 50_000, paidSpent: 0, allowanceLeft: monthlyPool.allowanceLeft },
         ],
       },
     }),
-    usage: async () => ({ rows: [] }),
+    usage: async (_owner: string, range: unknown) => {
+      assert.deepEqual(range, { from: start, to: now, step: "day" });
+      return { rows: [{ bucket: "builder", raw: 200_000, paid: 240_000 }] };
+    },
   } as unknown as EndUserCredits;
-  const today = await new CreditLedger({ db, credits }).today("owner", NOW);
+  const today = await new CreditLedger({ db, credits }).today("owner", now);
   assert.equal(today.period, "month");
   assert.equal(today.resetsAt, "2026-12-01T00:00:00.000Z");
   assert.equal(today.botsPool?.freeCredits, 100);
+  assert.equal(today.pace, 1, "24 credits in the first three hours are averaged over 24 hours");
+  assert.equal(today.pools[0].paidCredits, 24, "missing days keeps today's paid spend");
+});
+
+test("monthly forecasts and both ledger views use the shared pace and each bucket's month-to-date spend", async () => {
+  const now = Date.parse("2026-11-14T03:30:00Z");
+  const db = { query: async (sql: string) => ({ rows: sql.includes("bot_agents") ? [] : [{ bot: "a", name: "A" }] }) } as unknown as CreditLedger["db"];
+  const pool = { key: "monthly", allowance: 571_429, allowanceLeft: 160_000, allowanceSpent: 400_000, held: 11_429 };
+  const daysRead: unknown[] = [], usageRead: unknown[] = [];
+  let balance = 120, failDays = false;
+  const credits = {
+    isMonthlyCovered: () => true,
+    get: async () => ({ balance: balance * 10_000, available: balance * 10_000, today: { day: "2026-11-14", pools: [pool], buckets: [
+      { ...pool, bucket: "builder", allowanceSpent: 80_000, paidSpent: 20_000 },
+      { ...pool, bucket: "bot:a", allowanceSpent: 320_000, paidSpent: 30_000 },
+      { bucket: decideBucket("a"), allowance: 100_000, allowanceLeft: 40_000, allowanceSpent: 60_000, paidSpent: 0 },
+    ] } }),
+    days: async (owner: string, options: { limit?: number; from?: string }) => {
+      daysRead.push({ owner, options });
+      if (failDays) throw new Error("days unavailable");
+      const day = (date: string, builder: number, bot: number) => ({ day: date, writtenOff: 0, buckets: [
+        { bucket: "builder", paidCharged: builder, freeRaw: 0 }, { bucket: "bot:a", paidCharged: bot, freeRaw: 0 },
+      ] });
+      return { days: [day("2026-11-14", 20_000, 30_000), day("2026-11-13", 400_000, 390_000), day("2026-11-01", 100_000, 200_000),
+        ...(options.limit ? [day("2026-10-31", 1_000_000, 1_000_000)] : [])] };
+    },
+    usage: async (owner: string, range: unknown) => {
+      usageRead.push({ owner, range });
+      return { rows: [
+        { bucket: "builder", raw: 800_000, paid: 420_000 }, { bucket: "bot:a", raw: 1_120_000, paid: 420_000 },
+        { bucket: decideBucket("a"), raw: 480_000, paid: 840_000 },
+      ].map(row => ({ ...row, at: now - HOUR, allowance: 0 })) };
+    },
+    endUsers: { ledger: async () => ({ entries: [] }) },
+  } as unknown as EndUserCredits;
+  const ledger = new CreditLedger({ db, credits });
+  const today = await ledger.today("owner", now);
+  assert.deepEqual(usageRead, [{ owner: "owner", range: { from: now - 7 * 24 * HOUR, to: now, step: "day" } }]);
+  assert.deepEqual(daysRead, [{ owner: "owner", options: { from: "2026-11-01" } }]);
+  assert.equal(today.pace, 1);
+  assert.equal(today.forecast?.runsOutAt, new Date(now + 5 * 24 * HOUR).toISOString());
+  assert.equal(today.low, false);
+  // Builder and bot spend 2 credits/hour of free AI. Decisions spend 0.5 credits/hour from the wallet.
+  assert.deepEqual(today.botsForecast, { poolRunsOutAt: new Date(now + 14 * HOUR).toISOString(),
+    repliesStopAt: new Date(now + 59.2 * HOUR).toISOString(), lastsUntilReset: false });
+  assert.deepEqual(today.pools.map(row => [row.pool, row.usedCredits, row.paidCredits]), [["builder", 14, 52], ["bot:a", 56, 62]]);
+  assert.deepEqual(today.bots, [{ bot: "a", freeCredits: 56, paidCredits: 62, usesAi: true }]);
+  const view = await ledger.view("owner", { now });
+  assert.deepEqual(view.today?.pools.map(({ decide, ...row }) => row), today.pools);
+  assert.deepEqual(view.today?.pools[1].decide, { freeCredits: 17.5, usedCredits: 10.5, leftCredits: 7 });
+  assert.deepEqual(daysRead.slice(1), [{ owner: "owner", options: { limit: 31 } }]);
+
+  balance = 48;
+  failDays = true;
+  const low = await ledger.today("owner", now, true);
+  assert.equal(low.forecast?.runsOutAt, new Date(now + 2 * 24 * HOUR).toISOString());
+  assert.equal(low.low, true);
+  assert.deepEqual(low.pools.map(row => row.paidCredits), [2, 3]);
+  assert.equal(low.bots[0].paidCredits, 3);
 });

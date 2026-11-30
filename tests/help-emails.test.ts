@@ -80,6 +80,11 @@ test("the internal email with no email: [NO EMAIL] in the subject, the red banne
   assert.ok(!email.text.includes("We got your request"));
 });
 
+test("the internal email labels shared monthly free AI usage", () => {
+  const email = helpInternalEmail(row({}, { usage: { period: "month", spentUsd: 0.35, dailyUsd: 0.57 } }));
+  assert.ok(email.text.includes("Free AI used this month: $0.35 of $0.57"));
+});
+
 test("not about a bot, and lookups that failed, are said so (unknown, not empty)", () => {
   const email = helpInternalEmail(row({}, { bot: null, errors: null, usage: null, reports: null, unavailable: ["reports", "usage"] }));
   assert.ok(email.text.includes("Bot: Not about a specific bot"));
