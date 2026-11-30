@@ -1576,11 +1576,15 @@ test("wall: a handler waiting past its time ends, naming the call it waited on",
   const bot = await version(`
     export const manifest = {};
     export default {
-      async message(event, ctx) { await ctx.ai("slow"); },
+      async message(event, ctx) { if (event.message.content === "warm") return; await ctx.ai("slow"); },
       async command(event, ctx) { await new Promise(() => {}); },
     };
   `);
   const { host } = fakeHost({ ai: () => new Promise(() => {}) });
+  // A cold isolate boot on a loaded runner can take longer than the wall under test: boot and load the bot with one
+  // trivial event first, so the timed runs below measure the wait and not the start.
+  const warm = await run(bot, { ...events.message, message: { ...events.message.message, content: "warm" } }, host);
+  assert.equal(warm.ok, true, warm.error);
   const outcome = await run(bot, events.message, host, { wallMs: 1_500, waitingWallMs: 1_500 });
   assert.equal(outcome.reason, "wall");
   assert.match(outcome.error!, /over 1500 ms while ai was still running/);
