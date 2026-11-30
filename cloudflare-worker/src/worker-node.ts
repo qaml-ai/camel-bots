@@ -51,7 +51,7 @@ import {
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
-import type { CapObservation } from "../../src/storage/cap-observed.ts";
+import { recordCapObserved, type CapObservation } from "../../src/storage/cap-observed.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
 import { createBotLimitsSync, createBotLimitsSyncState } from "./bot-limits-do.ts";
 import { deleteBatched, PRUNE_BATCH } from "../../src/storage/batched-delete.ts";
@@ -1689,13 +1689,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const workerdToken = env.CF_WORKERD_AUTH_TOKEN?.trim() || env.WORKERD_AUTH_TOKEN?.trim();
   const onCapObserved = db
     ? (bot: string, o: CapObservation) => {
-        const work = opsEvent(
-          db,
-          "sqlite_cap_observed",
-          bot,
-          { cap: o.cap, limit: o.limit, value: o.value, day: o.day },
-          WORKER_NODE_NAME,
-        );
+        const work = recordCapObserved(db, bot, { cap: o.cap, limit: o.limit, value: o.value, day: o.day }, WORKER_NODE_NAME);
         if (options.background) options.background(work, "sqlite_cap_observed");
         else void work;
       }
