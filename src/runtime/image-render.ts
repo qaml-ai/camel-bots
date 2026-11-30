@@ -171,6 +171,7 @@ const FORBIDDEN_ELEMENTS = new Map([
   ["script", ""], ["foreignobject", ""], ["iframe", ""], ["embed", ""],
   ["object", ""], ["audio", ""], ["video", ""], ["include", ""],
   ["marker", ": draw dots and arrowheads as shapes."], ["tref", ": write the text itself."],
+  ["feimage", ": place pictures with <image>."],
 ]);
 
 function checkCssBlock(value: string, where: string): string[] {

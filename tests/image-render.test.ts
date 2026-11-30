@@ -390,8 +390,11 @@ test("sanitizeSvg accepts listed picture keys only as image hrefs", () => {
     assert.throws(() => sanitizeSvg(svg), /must only reference/);
     assert.equal(sanitizeSvg(svg, { imageKeys }).toString(), svg);
   }
-  for (const element of ['<image href="img_1"/>', '<use href="img_0"/>', '<feImage href="img_0"/>', '<a href="img_0"/>', '<image src="img_0"/>']) {
+  for (const element of ['<image href="img_1"/>', '<use href="img_0"/>', '<a href="img_0"/>', '<image src="img_0"/>']) {
     assert.throws(() => sanitizeSvg(`<svg>${element}</svg>`, { imageKeys }), /must only reference/);
+  }
+  for (const element of ['<feImage href="img_0"/>', '<filter><feImage href="#x"/></filter>', '<svg:FEIMAGE/>']) {
+    assert.throws(() => sanitizeSvg(`<svg>${element}</svg>`, { imageKeys }), /<[^>]*feimage> is not allowed: place pictures with <image>/i);
   }
   for (const element of ['<image style="fill:url(img_0)"/>', '<image fill="url(img_0)"/>', '<style>p{fill:url(img_0)}</style>']) {
     assert.throws(() => sanitizeSvg(`<svg>${element}</svg>`, { imageKeys }), /must not reference external resources/);
