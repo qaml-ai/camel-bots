@@ -53,8 +53,8 @@ export const decideBucket = (bot: string) => bot.length <= 93 ? `decide:${bot}` 
  */
 export const V2_RUN_BILLING_CUTOFF_MS = Date.parse("2026-11-22T04:00:00Z");
 
-/** Stale `running` v2 runs older than this are settled for their accrued cost and removed from tracking. */
-export const V2_RUN_STALE_RUNNING_MS = 24 * 3600_000;
+/** Zombie `running` v2 runs still nonterminal past this age are settled for accrued spend and abandoned with an ops event. */
+export const V2_RUN_MAX_RUNNING_MS = 7 * 24 * 3600_000;
 
 /** Persistently unreadable (`unknown`) v2 runs older than this are quarantined/dropped with an ops event. */
 export const V2_RUN_MAX_UNKNOWN_MS = 7 * 24 * 3600_000;
@@ -510,11 +510,17 @@ export class EndUserCredits {
           await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id, run.startedAt);
           settled++;
         } else if (run.state === "running") {
-          if (ageMs > V2_RUN_STALE_RUNNING_MS) {
-            // Bill any positive accrued spend before deleting a stale >24h running run.
+          if (ageMs > V2_RUN_MAX_RUNNING_MS) {
+            // Zombie run still nonterminal past 7 days: settle accrued spend so it cannot hold credit or linger forever.
             await this.settleV2Run(row.run_id, row.end_user, row.bucket, run.costUsd, row.agent_id, run.startedAt);
             settled++;
+            await opsEvent(this.options.db, "v2_run_abandoned", row.end_user, {
+              runId: row.run_id, agentId: row.agent_id, bucket: row.bucket, ageMs, state: "running", costUsd: run.costUsd,
+            }).catch(() => {});
+            console.error(JSON.stringify({ type: "local_credit_v2_run_stale_settled", owner: row.end_user, run: row.run_id, agent: row.agent_id, ageMs, costUsd: run.costUsd }));
           } else {
+            // Keep polling active runs until terminal/missing (never settle prematurely under final `v2run:<id>` key)
+            // while advancing `last_checked_at` so long-running jobs cannot wedge newer runs behind them.
             await this.options.db.query("update end_user_v2_runs set last_checked_at = $2 where run_id = $1", [row.run_id, checkedAt]);
           }
         } else if (run.state === "unknown" && ageMs > V2_RUN_MAX_UNKNOWN_MS) {
@@ -554,7 +560,7 @@ export class EndUserCredits {
       if (run.state === "missing") counts.missing++;
       else if (run.state === "unknown") counts.unknown++;
       else if (run.state === "running") {
-        if (now - new Date(row.created_at).getTime() > V2_RUN_STALE_RUNNING_MS) {
+        if (now - new Date(row.created_at).getTime() > V2_RUN_MAX_RUNNING_MS) {
           counts.stale++;
           const predatesCutoff = run.startedAt !== undefined && Number.isFinite(run.startedAt) && run.startedAt > 0 && run.startedAt < V2_RUN_BILLING_CUTOFF_MS;
           if (!predatesCutoff && run.costUsd > 0) { counts.rawUsd += run.costUsd; counts.settleUsd += this.scaleGptCost(run.costUsd); }

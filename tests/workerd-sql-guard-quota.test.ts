@@ -51,6 +51,7 @@ interface BotShardDoExports {
     commit(depth?: number): Promise<null>;
     rollback(depth?: number): Promise<null>;
     commitEvent(options?: { delivery?: string }): { wrote: boolean; deliveryRecorded: boolean };
+    hasCommittedWrites(): boolean;
     abortAll(): void;
     stats(): {
       stmts: number;
@@ -65,6 +66,26 @@ interface BotShardDoExports {
     env: Record<string, string | undefined>,
   ) => {
     fetch(request: Request): Promise<Response>;
+    createExecSession(opts: {
+      nativeSql: boolean;
+      readOnly: boolean;
+      maxStorageBytes: number;
+      delivery?: string;
+      directWrites: boolean;
+      memoryLimitBytes?: number;
+    }): {
+      onBeforeExecute?: (
+        signal: AbortSignal,
+        notifyQueued: () => void,
+      ) => Promise<Record<string, unknown> | void> | Record<string, unknown> | void;
+      onAfterExecute?: (
+        outcome:
+          | { ok: true; result: Record<string, unknown> }
+          | { ok: false; error: unknown },
+      ) => Promise<void> | void;
+      interceptTool?: (name: string, rawArgs: unknown) => Promise<unknown> | undefined;
+      onCleanup?: () => Promise<void> | void;
+    };
   };
 }
 
@@ -231,6 +252,37 @@ describe("BotShardDO SQL single-statement guard (BEGIN bypass fix)", () => {
     // Semicolons inside string literals and trailing semicolons remain valid.
     assert.equal(checkSqlStatement("SELECT 'a;b';;;", true).isQuery, true);
   });
+
+  it("blocks single-quoted host tables and temp schema qualifiers in DML/DDL", () => {
+    assert.throws(
+      () => checkSqlStatement("DELETE FROM '_camel_deliveries'", false),
+      /cannot modify host table _camel_deliveries/,
+    );
+    assert.throws(
+      () => checkSqlStatement("UPDATE '_camel_quota' SET rows_written = 0", false),
+      /cannot modify host table _camel_quota/,
+    );
+    assert.throws(
+      () => checkSqlStatement("DROP TABLE '_camel_migrations'", false),
+      /cannot modify host table _camel_migrations/,
+    );
+    assert.throws(
+      () => checkSqlStatement("INSERT INTO 'main'.'_camel_deliveries' (id, at) VALUES ('x', 1)", false),
+      /cannot modify host table _camel_deliveries/,
+    );
+    assert.throws(
+      () => checkSqlStatement("ALTER TABLE items RENAME TO '_camel_hijack'", false),
+      /cannot modify host table _camel_hijack/,
+    );
+    assert.throws(
+      () => checkSqlStatement("CREATE TABLE 'temp'.t (x INT)", false),
+      /temporary objects are not permitted/,
+    );
+    assert.throws(
+      () => checkSqlStatement("CREATE TABLE 'temporary'.'t' (x INT)", false),
+      /temporary objects are not permitted/,
+    );
+  });
 });
 
 describe("NativeSqlSession staged quota checks (batch, exec/query, rollback, commitEvent)", () => {
@@ -396,5 +448,175 @@ describe("BotShardDO POST /v1/shards/:shardId/sql quota tracking & trusted exemp
     assert.equal(smuggleRes.status, 400);
     const smuggleBody = (await smuggleRes.json()) as { ok: boolean; error: string };
     assert.match(smuggleBody.error, /Run one statement per call/);
+  });
+});
+
+describe("BotShardDO failed handler delivery recording (staged vs directWrites)", () => {
+  const failedPreludeResult = (): Record<string, unknown> => ({
+    output: [JSON.stringify({ ok: false, error: "handler boom" })],
+    truncated: false,
+    returned: { index: 0, json: true, truncated: false },
+    cpuMs: 1,
+  });
+
+  it("staged failed write rolls back writes and leaves deliveryRecorded unset", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const shard = new BotShardDO({ storage }, {});
+    const ac = new AbortController();
+
+    const sess = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-staged-fail",
+      directWrites: false,
+    });
+
+    assert.equal(await sess.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await sess.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (1, 'staged')" });
+    const result = failedPreludeResult();
+    await sess.onAfterExecute!({ ok: true, result });
+    await sess.onCleanup!();
+
+    assert.equal(result.deliveryRecorded, undefined);
+    assert.deepEqual(storage.sql.exec("SELECT id FROM items").toArray(), []);
+    const hasDeliveries =
+      storage.sql
+        .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_deliveries'")
+        .toArray().length > 0;
+    assert.equal(hasDeliveries, false, "staged failure must not create/write _camel_deliveries");
+
+    // Re-running with the same delivery key does not short-circuit because no receipt was recorded.
+    const retry = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-staged-fail",
+      directWrites: false,
+    });
+    assert.equal(await retry.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await retry.onCleanup!();
+  });
+
+  it("directWrites committed write + handler throw records delivery under the lock so queued duplicates short-circuit", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const shard = new BotShardDO({ storage }, {});
+    const ac = new AbortController();
+
+    const first = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-fail",
+      directWrites: true,
+    });
+    const duplicate = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-fail",
+      directWrites: true,
+    });
+
+    assert.equal(await first.onBeforeExecute!(ac.signal, () => {}), undefined);
+    // 1. Direct write commits immediately to DO SQLite.
+    await first.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (1, 'committed')" });
+    // 2. Also open a transaction and stage a second write to verify abortAll() still rolls back staged ops.
+    await first.interceptTool!("sql_begin", {});
+    await first.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (2, 'uncommitted')" });
+
+    // 3. Queue a duplicate delivery while the first event still holds the DO turn lock.
+    let dupQueued = false;
+    const dupPromise = Promise.resolve(
+      duplicate.onBeforeExecute!(ac.signal, () => {
+        dupQueued = true;
+      }),
+    );
+    await Promise.resolve();
+    assert.equal(dupQueued, true, "duplicate must wait behind the active DO turn lock");
+
+    // 4. First handler fails (prelude returns ok:false): staged write rolled back, delivery recorded in lock!
+    const result = failedPreludeResult();
+    await first.onAfterExecute!({ ok: true, result });
+    assert.equal(result.deliveryRecorded, true);
+    await first.onCleanup!();
+
+    // 5. Queued duplicate acquires the lock and MUST immediately short-circuit as alreadyDelivered!
+    const dupShortCircuit = await dupPromise;
+    await duplicate.onCleanup!();
+    assert.equal(dupShortCircuit?.alreadyDelivered, true);
+    assert.equal(dupShortCircuit?.deliveryRecorded, true);
+
+    // Row 1 survived (committed direct write), row 2 rolled back, delivery recorded in _camel_deliveries.
+    assert.deepEqual(
+      storage.sql.exec("SELECT id, val FROM items ORDER BY id").toArray().map((r) => ({ ...r })),
+      [{ id: 1, val: "committed" }],
+    );
+    assert.deepEqual(
+      storage.sql.exec("SELECT id FROM _camel_deliveries WHERE id = 'del-direct-fail'").toArray().map((r) => ({ ...r })),
+      [{ id: "del-direct-fail" }],
+    );
+  });
+
+  it("directWrites runtime abort (outcome.ok=false) after committed write still records delivery under lock, while no-write or rolled-back batch failure does not", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const shard = new BotShardDO({ storage }, {});
+    const ac = new AbortController();
+
+    // Case A: Failed directWrites event with NO committed write (read + rolled-back batch error).
+    const noWrite = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-nowrite",
+      directWrites: true,
+    });
+    assert.equal(await noWrite.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await noWrite.interceptTool!("sql_query", { sql: "SELECT * FROM items" });
+    await assert.rejects(
+      () =>
+        noWrite.interceptTool!("sql_batch", {
+          statements: [
+            { sql: "INSERT INTO items (id, val) VALUES (10, 'rolled-back')" },
+            { sql: "INSERT INTO items (id, val) VALUES (10, 'pk-conflict')" },
+          ],
+        })!,
+    );
+    const noWriteResult = failedPreludeResult();
+    await noWrite.onAfterExecute!({ ok: true, result: noWriteResult });
+    await noWrite.onCleanup!();
+    assert.equal(noWriteResult.deliveryRecorded, undefined, "rolled-back batch must not mark deliveryRecorded");
+    assert.deepEqual(storage.sql.exec("SELECT id FROM items").toArray(), []);
+
+    // Case B: Committed direct write followed by runtime abort (outcome.ok === false, e.g. timeout/disconnect).
+    const aborted = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-abort",
+      directWrites: true,
+    });
+    assert.equal(await aborted.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await aborted.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (20, 'persisted')" });
+    await aborted.onAfterExecute!({ ok: false, error: new Error("Execution timed out") });
+    await aborted.onCleanup!();
+
+    const replay = shard.createExecSession({
+      nativeSql: true,
+      readOnly: false,
+      maxStorageBytes: 1024 * 1024,
+      delivery: "del-direct-abort",
+      directWrites: true,
+    });
+    const shortCircuit = await replay.onBeforeExecute!(ac.signal, () => {});
+    await replay.onCleanup!();
+    assert.equal(shortCircuit?.alreadyDelivered, true);
+    assert.deepEqual(
+      storage.sql.exec("SELECT id FROM _camel_deliveries WHERE id = 'del-direct-abort'").toArray().map((r) => ({ ...r })),
+      [{ id: "del-direct-abort" }],
+    );
   });
 });

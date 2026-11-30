@@ -37,7 +37,11 @@ test("cron: fields, lists, ranges, steps and the either-day rule, in UTC", () =>
   assert.equal(next("0 9 */2 * 1", "2026-10-07T00:00:00Z"), "2026-10-19T09:00:00.000Z");
   // */2 with wildcard weekday still steps every 2nd day (1, 3, 5, 7, 9, ...).
   assert.equal(next("0 9 */2 * *", "2026-10-07T10:00:00Z"), "2026-10-09T09:00:00.000Z");
-  // Impossible calendar dates fail validation in spec() as a HostError.
+  // Sparse valid schedules >4 years out (e.g. Feb 1 on a Sunday, or Feb 29 across a century non-leap year) resolve cleanly.
+  assert.equal(next("0 0 */31 2 0", "2026-11-30T00:00:00Z"), "2032-02-01T00:00:00.000Z");
+  assert.equal(next("0 0 29 2 *", "2096-03-01T00:00:00Z"), "2104-02-29T00:00:00.000Z");
+  // Impossible calendar dates still fail in nextCron() and spec() as a HostError.
+  assert.throws(() => nextCron(parseCron("0 0 30 2 *"), at("2026-11-30T00:00:00Z")), /never runs/);
   assert.throws(() => spec("0 0 30 2 *"), (err: unknown) => err instanceof HostError && /never runs/.test(err.message));
   assert.throws(() => spec("0 0 31 4 *"), (err: unknown) => err instanceof HostError && /never runs/.test(err.message));
 });

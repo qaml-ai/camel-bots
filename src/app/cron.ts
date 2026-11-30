@@ -28,16 +28,24 @@ export function parseCron(spec: string): Cron {
   return cron;
 }
 
-/** The first minute after `after` that `cron` matches (within four years, which any valid spec has). */
+/**
+ * The first minute after `after` that `cron` matches (within 40 years, covering a full 28-year
+ * Gregorian weekday/leap-year cycle plus century non-leap skips such as 2096 -> 2104).
+ */
 export function nextCron(cron: Cron, after: Date): Date {
   const at = new Date(after);
   at.setUTCSeconds(0, 0);
   at.setUTCMinutes(at.getUTCMinutes() + 1);
-  const limit = after.getTime() + 4 * 366 * 24 * 3600_000;
+  const limit = after.getTime() + 40 * 366 * 24 * 3600_000;
   while (at.getTime() <= limit) {
+    if (!cron.month.has(at.getUTCMonth() + 1)) {
+      at.setUTCMonth(at.getUTCMonth() + 1, 1);
+      at.setUTCHours(0, 0);
+      continue;
+    }
     const day = cron.day.has(at.getUTCDate()), weekday = cron.weekday.has(at.getUTCDay());
     const dayMatches = (cron.anyDay || cron.anyWeekday) ? (day && weekday) : (day || weekday);
-    if (!cron.month.has(at.getUTCMonth() + 1) || !dayMatches) {
+    if (!dayMatches) {
       at.setUTCDate(at.getUTCDate() + 1);
       at.setUTCHours(0, 0);
       continue;

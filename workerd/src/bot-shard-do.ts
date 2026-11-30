@@ -433,13 +433,20 @@ function isNameToken(t: SqlToken | undefined): t is SqlToken {
   return !!t && (t.kind === "word" || t.kind === "ident");
 }
 
+// SQLite accepts single-quoted string literals in table/schema/object-name positions
+// (e.g. `DELETE FROM '_camel_deliveries'`, `CREATE TABLE 'temp'.t ...`), so qualified-name
+// checks MUST unquote and inspect `string` tokens too.
+function isObjectNameToken(t: SqlToken | undefined): t is SqlToken {
+  return !!t && (t.kind === "word" || t.kind === "ident" || t.kind === "string");
+}
+
 function readQualifiedName(
   tokens: SqlToken[],
   idx: number,
 ): { schema: string | null; name: string; nextIdx: number } | null {
   const first = tokens[idx];
-  if (!isNameToken(first)) return null;
-  if (tokens[idx + 1]?.kind === "punct" && tokens[idx + 1]?.raw === "." && isNameToken(tokens[idx + 2])) {
+  if (!isObjectNameToken(first)) return null;
+  if (tokens[idx + 1]?.kind === "punct" && tokens[idx + 1]?.raw === "." && isObjectNameToken(tokens[idx + 2])) {
     return { schema: first.raw, name: tokens[idx + 2]!.raw, nextIdx: idx + 3 };
   }
   return { schema: null, name: first.raw, nextIdx: idx + 1 };
@@ -1393,7 +1400,8 @@ export class NativeSqlSession {
     // Direct-write fast path (used on Cloudflare DOs when outside an explicit ctx.sql.transaction()):
     // executes 1x directly against DO SQLite with zero O(N^2) runDry() replay amplification.
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
-      return this.storage.transactionSync(() => {
+      let wroteInTx = false;
+      const res = this.storage.transactionSync(() => {
         this.checkStorageCap();
         const cursor = this.execStatementInternal(sql, params);
         try {
@@ -1404,7 +1412,7 @@ export class NativeSqlSession {
         if (this.storage.sql.databaseSize > this.maxStorageBytes) {
           throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
         }
-        if (cursor.rowsWritten > 0) this.directWrote = true;
+        if (cursor.rowsWritten > 0) wroteInTx = true;
         const metaCursor = this.storage.sql.exec(
           "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
         );
@@ -1418,6 +1426,8 @@ export class NativeSqlSession {
         const lastInsertRowid = changes > 0 ? Number(meta?.lastInsertRowid ?? 0) : null;
         return { changes, lastInsertRowid };
       });
+      if (wroteInTx) this.directWrote = true;
+      return res;
     }
 
     let stagedWritten = 0;
@@ -1477,7 +1487,8 @@ export class NativeSqlSession {
     if (isWrite) {
       this.quota?.checkBeforeWrite(this.rowsWritten + this.stagedRowsWritten);
       if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
-        return this.storage.transactionSync(() => {
+        let wroteInTx = false;
+        const res = this.storage.transactionSync(() => {
           this.checkStorageCap();
           const cursor = this.execStatementInternal(sql, params);
           let collected: Record<string, unknown>[];
@@ -1489,9 +1500,11 @@ export class NativeSqlSession {
           if (this.storage.sql.databaseSize > this.maxStorageBytes) {
             throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
           }
-          if (cursor.rowsWritten > 0) this.directWrote = true;
+          if (cursor.rowsWritten > 0) wroteInTx = true;
           return collected;
         });
+        if (wroteInTx) this.directWrote = true;
+        return res;
       }
     }
 
@@ -1533,7 +1546,8 @@ export class NativeSqlSession {
 
     // Direct atomic batch path (1x execution inside a single transactionSync, zero runDry replays).
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length === 0) {
-      return this.storage.transactionSync(() => {
+      let wroteInTx = false;
+      const res = this.storage.transactionSync(() => {
         const out: Array<{ rows: Record<string, unknown>[]; changes: number; lastInsertRowid: number | null }> = [];
         for (const item of statements) {
           const { isWrite, readOnlyNoop } = checkSqlStatement(item.sql, this.readOnly, {
@@ -1561,7 +1575,7 @@ export class NativeSqlSession {
             if (this.storage.sql.databaseSize > this.maxStorageBytes) {
               throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
             }
-            if (cursor.rowsWritten > 0) this.directWrote = true;
+            if (cursor.rowsWritten > 0) wroteInTx = true;
             const metaCursor = this.storage.sql.exec(
               "SELECT changes() AS changes, last_insert_rowid() AS lastInsertRowid",
             );
@@ -1580,6 +1594,8 @@ export class NativeSqlSession {
         }
         return out;
       });
+      if (wroteInTx) this.directWrote = true;
+      return res;
     }
 
     const runAll = (): {
@@ -1671,6 +1687,7 @@ export class NativeSqlSession {
     // In directWrites mode, flush the outermost explicit transaction immediately so subsequent
     // statements execute 1x directly without replaying committed transaction ops.
     if (this.directWrites && this.savepoints.length === 0 && this.pendingOps.length > 0) {
+      let wroteInTx = false;
       try {
         this.storage.transactionSync(() => {
           this.checkStorageCap();
@@ -1682,12 +1699,13 @@ export class NativeSqlSession {
             } finally {
               this.recordCursor(cursor, "committed");
             }
-            if (cursor.rowsWritten > 0) this.directWrote = true;
+            if (cursor.rowsWritten > 0) wroteInTx = true;
           }
           if (this.storage.sql.databaseSize > this.maxStorageBytes) {
             throw new Error(`The database is full (${this.maxStorageBytes} bytes at most)`);
           }
         });
+        if (wroteInTx) this.directWrote = true;
       } finally {
         this.pendingOps.length = 0;
         this.stagedRowsWritten = 0;
@@ -1835,6 +1853,39 @@ export class NativeSqlSession {
       this.stagedRowsWritten = 0;
     }
     return { wrote, deliveryRecorded };
+  }
+
+  /** Whether any write has already committed directly to DO SQLite during this event and cannot be rolled back by `abortAll()`. */
+  hasCommittedWrites(): boolean {
+    return this.directWrote;
+  }
+
+  /**
+   * Persists a delivery receipt into `_camel_deliveries` without committing any staged writes.
+   * Used when an event fails after direct writes already committed so queued replays cannot repeat them.
+   */
+  recordDelivery(options: {
+    delivery: string;
+    deliveriesReady?: boolean;
+    onDeliveriesReady?: () => void;
+    pruneDeliveries?: boolean;
+    onDeliveriesPruned?: (now: number) => void;
+  }): boolean {
+    if (this.readOnly) return false;
+    let initializedDeliveries = false;
+    let prunedDeliveriesAt: number | null = null;
+    this.storage.transactionSync(() => {
+      const res = this.persistDeliveryInTx(options.delivery, options);
+      if (res.initializedDeliveries) initializedDeliveries = true;
+      if (res.prunedDeliveriesAt !== null) prunedDeliveriesAt = res.prunedDeliveriesAt;
+    });
+    if (initializedDeliveries) {
+      options.onDeliveriesReady?.();
+    }
+    if (prunedDeliveriesAt !== null) {
+      options.onDeliveriesPruned?.(prunedDeliveriesAt);
+    }
+    return true;
   }
 
   /** Discards all staged uncommitted writes and open savepoints. */
@@ -2328,6 +2379,212 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     return work;
   }
 
+  private recordDeliveryUnderLock(sqlSession: NativeSqlSession, delivery: string): boolean {
+    const now = Date.now();
+    const shouldPrune =
+      this.lastDeliveryPruneAt === 0 ||
+      this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+      now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
+    const recorded = sqlSession.recordDelivery({
+      delivery,
+      deliveriesReady: this.deliveriesReady,
+      onDeliveriesReady: () => {
+        this.deliveriesReady = true;
+      },
+      pruneDeliveries: shouldPrune,
+      onDeliveriesPruned: (prunedAt) => {
+        this.lastDeliveryPruneAt = prunedAt;
+        this.deliveryWritesSincePrune = 0;
+      },
+    });
+    if (recorded) {
+      this.rememberDelivery(delivery);
+      if (!shouldPrune) this.deliveryWritesSincePrune++;
+    }
+    return recorded;
+  }
+
+  /**
+   * Builds the per-event execution hooks (`onBeforeExecute`, `onAfterExecute`, `interceptTool`, `onCleanup`)
+   * passed to `attachExecWebSocket`. Extracted so unit tests can exercise the real DO turn lock and SQL
+   * session lifecycle directly under Node without mocking Cloudflare's `WebSocketPair`.
+   */
+  createExecSession(opts: {
+    nativeSql: boolean;
+    readOnly: boolean;
+    maxStorageBytes: number;
+    delivery?: string;
+    directWrites: boolean;
+    memoryLimitBytes?: number;
+  }): Parameters<typeof attachExecWebSocket>[1] {
+    const { nativeSql, readOnly, maxStorageBytes, delivery, directWrites, memoryLimitBytes } = opts;
+    const sqlSession = nativeSql
+      ? new NativeSqlSession(this.ctx.storage, {
+          readOnly,
+          maxStorageBytes,
+          directWrites,
+          quota: this.quota.enabled ? this.quota : undefined,
+        })
+      : null;
+
+    let releaseTurn: (() => void) | null = null;
+    const needsWriteTurn = Boolean(sqlSession && !readOnly);
+
+    return {
+      memoryLimitBytes,
+      onBeforeExecute: needsWriteTurn
+        ? async (signal, notifyQueued) => {
+            if (this.turnDepth > 0) notifyQueued();
+            releaseTurn = await this.acquireTurn();
+            if (signal.aborted) return;
+            if (delivery && this.hasDelivery(delivery)) {
+              // Include a legacy-compatible no-op prelude result alongside `alreadyDelivered: true` so older
+              // control-plane callers during a rolling deploy (which ignore `alreadyDelivered` and parse
+              // `output[returned.index]`) treat the short-circuit as a clean no-op with `deliveryRecorded: true`
+              // instead of throwing "The sandbox returned no result".
+              return {
+                output: [JSON.stringify({ ok: true, handled: false })],
+                truncated: false,
+                returned: { index: 0, json: true, truncated: false },
+                cpuMs: 0,
+                deliveryRecorded: true,
+                alreadyDelivered: true,
+              };
+            }
+          }
+        : undefined,
+      onAfterExecute: sqlSession
+        ? (outcome) => {
+            if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
+              sqlSession.abortAll();
+              // In directWrites mode, SQL writes executed outside an open transaction already committed to DO SQLite
+              // and cannot be rolled back by `abortAll()`. Record the delivery receipt atomically under the same DO
+              // lock BEFORE releasing the turn so a queued duplicate cannot acquire the lock and repeat the mutation.
+              if (!readOnly && delivery && sqlSession.hasCommittedWrites()) {
+                try {
+                  const recorded = this.recordDeliveryUnderLock(sqlSession, delivery);
+                  if (recorded && outcome.ok) outcome.result.deliveryRecorded = true;
+                } catch {
+                  // Keep original failure outcome intact; caller's fallback delivery path will still run.
+                }
+              }
+            } else {
+              const now = Date.now();
+              const shouldPrune =
+                this.lastDeliveryPruneAt === 0 ||
+                this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
+                now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
+              let wrote = false;
+              let deliveryRecorded = false;
+              try {
+                ({ wrote, deliveryRecorded } = sqlSession.commitEvent(
+                  delivery
+                    ? {
+                        delivery,
+                        deliveriesReady: this.deliveriesReady,
+                        onDeliveriesReady: () => {
+                          this.deliveriesReady = true;
+                        },
+                        pruneDeliveries: shouldPrune,
+                        onDeliveriesPruned: (prunedAt) => {
+                          this.lastDeliveryPruneAt = prunedAt;
+                          this.deliveryWritesSincePrune = 0;
+                        },
+                      }
+                    : undefined,
+                ));
+              } catch (commitErr) {
+                if (delivery && sqlSession.hasCommittedWrites()) {
+                  try {
+                    this.recordDeliveryUnderLock(sqlSession, delivery);
+                  } catch {
+                    // Best-effort under lock before propagating the commit failure.
+                  }
+                }
+                throw commitErr;
+              }
+              if (delivery && deliveryRecorded) {
+                this.rememberDelivery(delivery);
+                if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
+              }
+              if (wrote) outcome.result.sqlWrote = true;
+              if (deliveryRecorded) outcome.result.deliveryRecorded = true;
+            }
+            const stats = sqlSession.stats();
+            if (this.quota.enabled) {
+              this.quota.recordEvent(
+                stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
+                stats.rowsRead,
+              );
+              // A failed event has no result to carry them; they stay queued for the shard's next event.
+              if (outcome.ok) {
+                const capsObserved = this.quota.drainObservations();
+                if (capsObserved.length > 0) outcome.result.capsObserved = capsObserved;
+              }
+            }
+            if (outcome.ok) {
+              outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
+              outcome.result.sqlStats = stats;
+            }
+          }
+        : undefined,
+      interceptTool: sqlSession
+        ? (name, rawArgs) => {
+            const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
+              string,
+              unknown
+            >;
+            if (args.shared !== true) {
+              if (name === "sql_exec") {
+                return sqlSession.exec(
+                  String(args.sql ?? ""),
+                  Array.isArray(args.params) ? args.params : [],
+                );
+              }
+              if (name === "sql_query") {
+                return sqlSession.query(
+                  String(args.sql ?? ""),
+                  Array.isArray(args.params) ? args.params : [],
+                );
+              }
+              if (name === "sql_batch") {
+                const stmts = Array.isArray(args.statements) ? args.statements : [];
+                return sqlSession.batch(
+                  stmts.map((s) => {
+                    const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+                    return {
+                      sql: String(item.sql ?? ""),
+                      params: Array.isArray(item.params) ? item.params : [],
+                    };
+                  }),
+                );
+              }
+              if (name === "sql_begin") {
+                return sqlSession.begin();
+              }
+              if (name === "sql_commit") {
+                const depth = typeof args.depth === "number" ? args.depth : undefined;
+                return sqlSession.commit(depth);
+              }
+              if (name === "sql_rollback") {
+                const depth = typeof args.depth === "number" ? args.depth : undefined;
+                return sqlSession.rollback(depth);
+              }
+            }
+            return undefined;
+          }
+        : undefined,
+      onCleanup: () => {
+        sqlSession?.abortAll();
+        if (releaseTurn) {
+          const fn = releaseTurn;
+          releaseTurn = null;
+          fn();
+        }
+      },
+    };
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -2360,151 +2617,21 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             ? false
             : this.env.WORKERD_DIRECT_WRITES === "1";
 
-      const sqlSession = nativeSql
-        ? new NativeSqlSession(this.ctx.storage, {
-            readOnly,
-            maxStorageBytes,
-            directWrites,
-            quota: this.quota.enabled ? this.quota : undefined,
-          })
-        : null;
-
-      let releaseTurn: (() => void) | null = null;
-      const needsWriteTurn = Boolean(sqlSession && !readOnly);
-
       const pair = new WebSocketPair();
       const client = pair[0];
       const server = pair[1];
 
-      attachExecWebSocket(server, {
-        memoryLimitBytes,
-        onBeforeExecute: needsWriteTurn
-          ? async (signal, notifyQueued) => {
-              if (this.turnDepth > 0) notifyQueued();
-              releaseTurn = await this.acquireTurn();
-              if (signal.aborted) return;
-              if (delivery && this.hasDelivery(delivery)) {
-                // Include a legacy-compatible no-op prelude result alongside `alreadyDelivered: true` so older
-                // control-plane callers during a rolling deploy (which ignore `alreadyDelivered` and parse
-                // `output[returned.index]`) treat the short-circuit as a clean no-op with `deliveryRecorded: true`
-                // instead of throwing "The sandbox returned no result".
-                return {
-                  output: [JSON.stringify({ ok: true, handled: false })],
-                  truncated: false,
-                  returned: { index: 0, json: true, truncated: false },
-                  cpuMs: 0,
-                  deliveryRecorded: true,
-                  alreadyDelivered: true,
-                };
-              }
-            }
-          : undefined,
-        onAfterExecute: sqlSession
-          ? (outcome) => {
-              if (!outcome.ok || readOnly || shouldRollbackFromResult(outcome.result)) {
-                sqlSession.abortAll();
-              } else {
-                const now = Date.now();
-                const shouldPrune =
-                  this.lastDeliveryPruneAt === 0 ||
-                  this.deliveryWritesSincePrune >= DELIVERIES_PRUNE_EVERY_WRITES ||
-                  now - this.lastDeliveryPruneAt >= DELIVERIES_PRUNE_INTERVAL_MS;
-                const { wrote, deliveryRecorded } = sqlSession.commitEvent(
-                  delivery
-                    ? {
-                        delivery,
-                        deliveriesReady: this.deliveriesReady,
-                        onDeliveriesReady: () => {
-                          this.deliveriesReady = true;
-                        },
-                        pruneDeliveries: shouldPrune,
-                        onDeliveriesPruned: (prunedAt) => {
-                          this.lastDeliveryPruneAt = prunedAt;
-                          this.deliveryWritesSincePrune = 0;
-                        },
-                      }
-                    : undefined,
-                );
-                if (delivery && deliveryRecorded) {
-                  this.rememberDelivery(delivery);
-                  if (!shouldPrune && wrote) this.deliveryWritesSincePrune++;
-                }
-                if (wrote) outcome.result.sqlWrote = true;
-                if (deliveryRecorded) outcome.result.deliveryRecorded = true;
-              }
-              const stats = sqlSession.stats();
-              if (this.quota.enabled) {
-                this.quota.recordEvent(
-                  stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten,
-                  stats.rowsRead,
-                );
-                // A failed event has no result to carry them; they stay queued for the shard's next event.
-                if (outcome.ok) {
-                  const capsObserved = this.quota.drainObservations();
-                  if (capsObserved.length > 0) outcome.result.capsObserved = capsObserved;
-                }
-              }
-              if (outcome.ok) {
-                outcome.result.databaseSizeBytes = this.ctx.storage.sql.databaseSize;
-                outcome.result.sqlStats = stats;
-              }
-            }
-          : undefined,
-        interceptTool: sqlSession
-          ? (name, rawArgs) => {
-              const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<
-                string,
-                unknown
-              >;
-              if (args.shared !== true) {
-                if (name === "sql_exec") {
-                  return sqlSession.exec(
-                    String(args.sql ?? ""),
-                    Array.isArray(args.params) ? args.params : [],
-                  );
-                }
-                if (name === "sql_query") {
-                  return sqlSession.query(
-                    String(args.sql ?? ""),
-                    Array.isArray(args.params) ? args.params : [],
-                  );
-                }
-                if (name === "sql_batch") {
-                  const stmts = Array.isArray(args.statements) ? args.statements : [];
-                  return sqlSession.batch(
-                    stmts.map((s) => {
-                      const item = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
-                      return {
-                        sql: String(item.sql ?? ""),
-                        params: Array.isArray(item.params) ? item.params : [],
-                      };
-                    }),
-                  );
-                }
-                if (name === "sql_begin") {
-                  return sqlSession.begin();
-                }
-                if (name === "sql_commit") {
-                  const depth = typeof args.depth === "number" ? args.depth : undefined;
-                  return sqlSession.commit(depth);
-                }
-                if (name === "sql_rollback") {
-                  const depth = typeof args.depth === "number" ? args.depth : undefined;
-                  return sqlSession.rollback(depth);
-                }
-              }
-              return undefined;
-            }
-          : undefined,
-        onCleanup: () => {
-          sqlSession?.abortAll();
-          if (releaseTurn) {
-            const fn = releaseTurn;
-            releaseTurn = null;
-            fn();
-          }
-        },
-      });
+      attachExecWebSocket(
+        server,
+        this.createExecSession({
+          nativeSql,
+          readOnly,
+          maxStorageBytes,
+          delivery,
+          directWrites,
+          memoryLimitBytes,
+        }),
+      );
 
       return new Response(null, { status: 101, webSocket: client });
     }

@@ -531,7 +531,7 @@ test("local credits: remaining() clamps expired-lot subtraction identically to e
   assert.equal((await credits.local!.get(owner, [BUILDER_BUCKET], expAt + 1)).balance, 0);
 });
 
-test("sweepV2Runs bills stale >24h running runs, rotates past unknown/running runs without wedging, and quarantines >7d unknown runs", async t => {
+test("sweepV2Runs retains & rotates >24h active running runs until terminal, settles >7d zombie running runs, and quarantines >7d unknown runs", async t => {
   const credits = makeCredits();
   await credits.configure();
   const owner = "local-sweep-rotate";
@@ -573,20 +573,79 @@ test("sweepV2Runs bills stale >24h running runs, rotates past unknown/running ru
   assert.equal((await credits.get(owner)).balance, microUsd(1.65));
   assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_done_behind'")).rowCount, 0);
 
-  // 2) Stale >24h running run with positive costUsd MUST be billed via settleV2Run before deletion.
+  // 2) Active >24h (25h) running run MUST NOT be prematurely settled under `v2run:<id>` or deleted:
+  //    rotate its last_checked_at so newer runs behind it still sweep, retain tracking, and bill the full final
+  //    cost once it actually finishes later at a higher spend.
   await db.query("delete from end_user_v2_runs");
   await db.query(
-    "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values ('run_stale_running', 'agt_1', $1, $2, $3)",
-    [owner, BUILDER_BUCKET, new Date(baseNow - 25 * 3600_000)],
+    `insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values
+      ('run_long_running', 'agt_1', $1, $2, $3),
+      ('run_after_long', 'agt_1', $1, $2, $4)`,
+    [owner, BUILDER_BUCKET, new Date(baseNow - 25 * 3600_000), new Date(baseNow - 1 * 3600_000)],
   );
-  const staleFetch: typeof fetch = async () => Response.json({ status: "running", startedAt: baseNow - 25 * 3600_000, usage: { costUsd: 0.2 } });
-  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", staleFetch, 10, baseNow), 1);
-  // $0.20 raw * 1.75 = $0.35 charged -> $1.30 balance left, row deleted.
-  assert.equal((await credits.get(owner)).balance, microUsd(1.3));
-  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_stale_running'")).rowCount, 0);
+  let longFinished = false;
+  const longSeen: string[] = [];
+  const longFetch: typeof fetch = async (input) => {
+    const id = String(input).split("/").pop()!;
+    longSeen.push(id);
+    if (id === "run_long_running") {
+      return Response.json(
+        longFinished
+          ? { status: "completed", startedAt: baseNow - 25 * 3600_000, usage: { costUsd: 0.5 } }
+          : { status: "running", startedAt: baseNow - 25 * 3600_000, usage: { costUsd: 0.2 } },
+      );
+    }
+    if (id === "run_after_long") {
+      return Response.json({ status: "completed", startedAt: baseNow - 3600_000, usage: { costUsd: 0.1 } });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const previewLong = await credits.previewV2Runs(db, "https://v2.invalid", "key", longFetch, 1, baseNow);
+  assert.equal(previewLong.running, 1);
+  assert.equal(previewLong.stale, 0);
+  assert.equal(previewLong.settleUsd, 0);
+  longSeen.length = 0;
 
-  // 3) Persistently unknown run >7 days old is quarantined/deleted and writes a v2_run_abandoned ops event.
+  // Sweep with limit=1 checks the 25h running run, rotates it without settling/deleting.
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", longFetch, 1, baseNow), 0);
+  assert.deepEqual(longSeen, ["run_long_running"]);
+  assert.equal((await credits.get(owner)).balance, microUsd(1.65));
+  const { rows: [keptLong] } = await db.query("select last_checked_at from end_user_v2_runs where run_id = 'run_long_running'");
+  assert.ok(keptLong?.last_checked_at, "25h running run must stay tracked with updated last_checked_at");
+
+  // Next sweep with limit=1 rotates past run_long_running and settles run_after_long ($0.10 * 1.75 = $0.175 -> $1.475 left).
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", longFetch, 1, baseNow + 60_000), 1);
+  assert.deepEqual(longSeen.slice(1), ["run_after_long"]);
+  assert.equal((await credits.get(owner)).balance, microUsd(1.475));
+
+  // Once run_long_running actually finishes at 26h with higher final cost ($0.50), full $0.50 is billed ($0.875 charged -> $0.60 left).
+  longFinished = true;
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", longFetch, 10, baseNow + 3600_000), 1);
+  assert.equal((await credits.get(owner)).balance, microUsd(0.6));
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_long_running'")).rowCount, 0);
+
+  // 3) Zombie >7d running run settles accrued cost, removes tracking row, and writes a v2_run_abandoned ops event.
   const errLog = t.mock.method(console, "error", () => {});
+  await db.query(
+    "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values ('run_zombie_running', 'agt_1', $1, $2, $3)",
+    [owner, BUILDER_BUCKET, new Date(baseNow - 8 * 24 * 3600_000)],
+  );
+  const zombieFetch: typeof fetch = async () => Response.json({ status: "running", startedAt: baseNow - 8 * 24 * 3600_000, usage: { costUsd: 0.2 } });
+  const previewZombie = await credits.previewV2Runs(db, "https://v2.invalid", "key", zombieFetch, 10, baseNow);
+  assert.equal(previewZombie.stale, 1);
+  assert.equal(previewZombie.running, 0);
+  assert.equal(previewZombie.rawUsd, 0.2);
+  assert.equal(previewZombie.settleUsd, 0.2);
+  assert.equal(await credits.sweepV2Runs("https://v2.invalid", "key", zombieFetch, 10, baseNow), 1);
+  // $0.20 raw * 1.75 = $0.35 charged -> $0.25 balance left, row deleted, ops event recorded.
+  assert.equal((await credits.get(owner)).balance, microUsd(0.25));
+  assert.equal((await db.query("select 1 from end_user_v2_runs where run_id = 'run_zombie_running'")).rowCount, 0);
+  const { rows: zombieAbandoned } = await db.query("select subject, detail from ops_events where kind = 'v2_run_abandoned' and detail->>'runId' = 'run_zombie_running'");
+  assert.equal(zombieAbandoned.length, 1);
+  assert.equal(zombieAbandoned[0].subject, owner);
+  assert.equal(zombieAbandoned[0].detail.state, "running");
+
+  // 4) Persistently unknown run >7 days old is quarantined/deleted and writes a v2_run_abandoned ops event.
   await db.query(
     "insert into end_user_v2_runs (run_id, agent_id, end_user, bucket, created_at) values ('run_unk_old', 'agt_1', $1, $2, $3)",
     [owner, BUILDER_BUCKET, new Date(baseNow - 8 * 24 * 3600_000)],
@@ -598,7 +657,7 @@ test("sweepV2Runs bills stale >24h running runs, rotates past unknown/running ru
   assert.equal(abandoned.length, 1);
   assert.equal(abandoned[0].subject, owner);
   assert.equal(abandoned[0].detail.status, 502);
-  assert.ok(errLog.mock.callCount() >= 1);
+  assert.ok(errLog.mock.callCount() >= 2);
 });
 
 test("configure isolates per-user applyAllowances failures, still applies remaining users, and throws AggregateError", async t => {

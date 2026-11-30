@@ -32,7 +32,7 @@ import { cleanIdea, cleanRef, type Ideas } from "./ideas.ts";
 import type { TemplateStarts } from "./template-starts.ts";
 import { TEMPLATE_STARTS } from "../shared/template-starts.ts";
 import { startPath } from "../shared/create-flow-steps.ts";
-import { CHAT_PATH, type Builder } from "./builder.ts";
+import { CHAT_PATH, PICTURE_LIMITS, type Builder } from "./builder.ts";
 import { BUILDER_V2_MANAGER_TOOLS_PATH, BUILDER_V2_TOOLS_PATH } from "../app/builder-v2.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
@@ -41,7 +41,9 @@ import { ClientLimit, clientNetwork, createClientLimitState, type ClientLimitSta
 import { routeOf } from "../ops/events.ts";
 import { PublicApiLimits, TELEMETRY_BODY_BYTES, type PublicRequestLimiter } from "./public-limits.ts";
 import type { Help } from "./help.ts";
-import { ApiError, badRequest, body, bodyLimited, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
+import { ApiError, badRequest, body, bodyLimited, errorResponse, json, matcher, notFound, readBodyBytes, type Params, type Route } from "./http.ts";
+import { PREVIEW_FILE_LIMITS } from "../app/preview-files.ts";
+import { DICTATION_LIMITS } from "../shared/dictation.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
 import { ConfigKeySchema } from "../runtime/config-schema.ts";
 import { selectedTestSettings, testSettingsHash } from "../app/bot-config.ts";
@@ -141,8 +143,10 @@ export interface ApiConfig {
   pagesEnabled?: boolean;
   pageImageHost?: string;
   pagePictures?: PagePictures;
-  /** Optional isolate-persistent pure-data state for per-minute client limits, page guards, and Activities caches/holds. */
+  /** Optional isolate-persistent pure-data state for per-minute client limits, page guards, live stream caps, and Activities caches/holds. */
   state?: ApiState;
+  /** Optional overrides for `/api/bots/:id/live` polling, access re-check interval, max lifetime, and concurrent stream cap. */
+  live?: { pollMs?: number; maxMs?: number; accessCheckMs?: number; maxPerUser?: number };
 }
 
 /**
@@ -158,9 +162,11 @@ export interface ApiState {
   readonly rewardRedemptions: ClientLimitState;
   readonly appErrors: ClientLimitState;
   readonly reportLimit: ClientLimitState;
+  readonly dictations: ClientLimitState;
   readonly imageGuard: PageGuardState;
   readonly pageGuard: PageGuardState;
   readonly activities: ActivitiesState;
+  readonly liveStreams: Map<string, Array<{ token: symbol; expiresAt: number }>>;
 }
 
 export function createApiState(): ApiState {
@@ -173,9 +179,11 @@ export function createApiState(): ApiState {
     rewardRedemptions: createClientLimitState(),
     appErrors: createClientLimitState(),
     reportLimit: createClientLimitState(),
+    dictations: createClientLimitState(),
     imageGuard: createPageGuardState(),
     pageGuard: createPageGuardState(),
     activities: createActivitiesState(),
+    liveStreams: new Map(),
   };
 }
 
@@ -203,6 +211,8 @@ const installBindFailed = "Something went wrong adding it to that channel. Try a
 const INSTALL_PICK_PATH = "/auth/install/channel";
 const LIVE_POLL_MS = 1_000;
 const LIVE_MAX_MS = 10 * 60_000;
+const LIVE_ACCESS_CHECK_MS = 30_000;
+const LIVE_MAX_PER_USER = 5;
 /** When to ask again after a 503 because the database could not be reached (a failover takes seconds behind RDS Proxy). */
 const DATABASE_RETRY_AFTER_S = 5;
 
@@ -324,6 +334,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   /** Public invite lookups, per client per minute. */
   const clock = config.now ?? Date.now;
   const apiState = config.state;
+  const liveStreams = apiState?.liveStreams ?? new Map<string, Array<{ token: symbol; expiresAt: number }>>();
+  const livePollMs = config.live?.pollMs ?? LIVE_POLL_MS;
+  const liveMaxMs = config.live?.maxMs ?? LIVE_MAX_MS;
+  const liveAccessCheckMs = config.live?.accessCheckMs ?? LIVE_ACCESS_CHECK_MS;
+  const liveMaxPerUser = config.live?.maxPerUser ?? LIVE_MAX_PER_USER;
   const referralLookups = new ClientLimit(30, clock, apiState?.referralLookups);
   /** Code attempts, per signed-in user per minute. */
   const creatorApplications = new ClientLimit(10, clock, apiState?.creatorApplications);
@@ -331,6 +346,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock, apiState?.testServerEvents);
   const creatorVideos = new ClientLimit(10, clock, apiState?.creatorVideos);
   const rewardRedemptions = new ClientLimit(10, clock, apiState?.rewardRedemptions);
+  const dictations = new ClientLimit(20, clock, apiState?.dictations);
+  const decodeFileNameHeader = (request: Request): string => {
+    const raw = request.headers.get("x-file-name") ?? "";
+    if (!raw) return "file";
+    try {
+      return decodeURIComponent(raw) || "file";
+    } catch {
+      throw badRequest("Invalid x-file-name header encoding");
+    }
+  };
   /**
    * POST /api/app-error and /activity/api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send
    * one). An Activity's client is its person when it has a session: everyone in Discord comes through its proxy's addresses.
@@ -1827,10 +1852,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.PreviewRuns, await bots.previewRuns(signedIn(context).user.id, params.id, after, query.get("wait") ? { waitMs: PREVIEW_WAIT_MS, signal: request.signal } : {}));
   });
   route("POST", "/api/bots/:id/preview/files", async (request, params, context) => {
-    const name = decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file";
+    const { session, bot } = await worked(context, params);
+    const name = decodeFileNameHeader(request);
     const seconds = request.headers.get("x-voice-seconds");
-    return ok(S.PreviewFile, await bots.uploadPreviewFile(signedIn(context).user.id, params.id, {
-      name, contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
+    const data = await readBodyBytes(request, PREVIEW_FILE_LIMITS.bytes, "file_too_large");
+    return ok(S.PreviewFile, await bots.uploadPreviewFile(session.user.id, bot, {
+      name, contentType: request.headers.get("content-type") ?? undefined, data,
       ...(seconds ? { voiceSeconds: Number(seconds) } : {}),
     }), 201);
   });
@@ -2059,7 +2086,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("GET", "/api/bots/:id/logs", async (request, params, context) =>
     ok(S.LogPage, await bots.logs((await worked(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
-  route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await worked(context, params)).bot));
+  route("GET", "/api/bots/:id/live", async (request, params, context) => {
+    const { session, bot } = await worked(context, params);
+    return live(request, session.user.id, bot);
+  });
   route("GET", "/api/bots/:id/export", async (_request, params, context) => {
     const { bot } = await owned(context, params);
     const exported = await bots.exportData(bot);
@@ -2079,7 +2109,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/dictation", async (request, _params, context) => {
     const user = signedIn(context).user.id;
     if (!config.dictate) throw new ApiError(503, "dictation_unavailable", "Dictation isn't set up on this server");
-    const audio = new Uint8Array(await request.arrayBuffer());
+    if (!dictations.take(user)) {
+      throw new ApiError(429, "rate_limited", "Too many dictation requests at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+    }
+    const audio = await readBodyBytes(request, DICTATION_LIMITS.bytes);
     if (!audio.byteLength) throw badRequest("The recording is empty");
     const started = Date.now();
     try {
@@ -2096,9 +2129,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
   route("GET", "/api/builder/budget", async (_request, _params, context) => ok(S.BuilderBudget, await builder().budget(signedIn(context).user.id, true)));
   route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
-  route("POST", "/api/builder/files", async (request, _params, context) => ok(S.BuilderFile, await builder().uploadFile(signedIn(context).user.id, {
-    name: decodeURIComponent(request.headers.get("x-file-name") ?? "") || "file", contentType: request.headers.get("content-type") ?? undefined, data: new Uint8Array(await request.arrayBuffer()),
-  }), 201));
+  route("POST", "/api/builder/files", async (request, _params, context) => {
+    const user = signedIn(context).user.id;
+    const name = decodeFileNameHeader(request);
+    const data = await readBodyBytes(request, PICTURE_LIMITS.fileBytes, "file_too_large");
+    return ok(S.BuilderFile, await builder().uploadFile(user, {
+      name, contentType: request.headers.get("content-type") ?? undefined, data,
+    }), 201);
+  });
   route("GET", "/api/builder/briefs/:brief", async (_request, params, context) => {
     const state = await builder().managers.state(signedIn(context).user.id, params.brief);
     if (!state) throw notFound("No such brief");
@@ -2126,31 +2164,105 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
 
   /** SSE: each new event (`event: event`) and log (`event: log`) as it is recorded, by polling the tables. */
-  async function live(request: Request, bot: string) {
-    let { event: eventId, log: logId } = await bots.latestIds(bot);
-    const encoder = new TextEncoder();
+  async function live(request: Request, userId: string, bot: string) {
+    const started = clock();
+    // Prune any stale stream slots whose max lifetime elapsed and enforce per-user concurrency cap.
+    const existing = (liveStreams.get(userId) ?? []).filter(entry => entry.expiresAt > started);
+    if (existing.length >= liveMaxPerUser) {
+      liveStreams.set(userId, existing);
+      throw new ApiError(429, "too_many_live_streams", "Too many live streams open; close another tab and try again");
+    }
+    const slotToken = Symbol("live");
+    existing.push({ token: slotToken, expiresAt: started + liveMaxMs });
+    liveStreams.set(userId, existing);
+
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const started = Date.now();
+    let released = false;
+    let onAbort: (() => void) | undefined;
+    const releaseSlot = () => {
+      if (released) return;
+      released = true;
+      clearTimeout(timer);
+      if (onAbort) request.signal.removeEventListener("abort", onAbort);
+      const current = liveStreams.get(userId);
+      if (!current) return;
+      const now = clock();
+      const kept = current.filter(entry => entry.token !== slotToken && entry.expiresAt > now);
+      if (kept.length) liveStreams.set(userId, kept);
+      else liveStreams.delete(userId);
+    };
+
+    let eventId: string;
+    let logId: string;
+    try {
+      ({ event: eventId, log: logId } = await bots.latestIds(bot));
+    } catch (error) {
+      releaseSlot();
+      throw error;
+    }
+
+    const encoder = new TextEncoder();
+    let lastAccessCheck = started;
+    let closed = false;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
+        const closeStream = () => {
+          if (closed) return;
+          closed = true;
+          releaseSlot();
+          try { controller.close(); } catch { /* stream already closed or errored */ }
+        };
+        onAbort = closeStream;
+        if (request.signal.aborted) {
+          closeStream();
+          return;
+        }
+        request.signal.addEventListener("abort", closeStream, { once: true });
         controller.enqueue(encoder.encode(": live\n\n"));
         const tick = async () => {
-          if (request.signal.aborted || Date.now() - started > LIVE_MAX_MS) return controller.close();
+          const now = clock();
+          if (closed || request.signal.aborted || now - started > liveMaxMs) return closeStream();
           try {
+            // Re-check session validity (ban / sign-out) and bot access (revoked sharing / transfer / delete) periodically.
+            if (now - lastAccessCheck >= liveAccessCheckMs) {
+              lastAccessCheck = now;
+              const currentSession = await auth.session(request);
+              if (!currentSession || currentSession.user.id !== userId) return closeStream();
+              try {
+                await bots.worked(userId, bot);
+              } catch (error) {
+                if (error instanceof ApiError) return closeStream();
+                throw error;
+              }
+            }
+            if (closed || request.signal.aborted) return closeStream();
             const { events, logs } = await bots.after(bot, eventId, logId);
+            if (closed || request.signal.aborted) return closeStream();
             for (const item of events) controller.enqueue(encoder.encode(`id: e${item.id}\nevent: event\ndata: ${JSON.stringify(item)}\n\n`));
             for (const item of logs) controller.enqueue(encoder.encode(`id: l${item.id}\nevent: log\ndata: ${JSON.stringify(item)}\n\n`));
             if (events.length) eventId = events.at(-1)!.id;
             if (logs.length) logId = logs.at(-1)!.id;
             if (!events.length && !logs.length) controller.enqueue(encoder.encode(": keepalive\n\n"));
           } catch (error) {
-            return controller.error(error);
+            if (!closed) {
+              closed = true;
+              releaseSlot();
+              try { controller.error(error); } catch { /* already closed */ }
+            }
+            return;
           }
-          timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+          if (!closed && !request.signal.aborted) {
+            timer = setTimeout(() => void tick(), livePollMs);
+          } else {
+            closeStream();
+          }
         };
-        timer = setTimeout(() => void tick(), LIVE_POLL_MS);
+        timer = setTimeout(() => void tick(), livePollMs);
       },
-      cancel() { clearTimeout(timer); },
+      cancel() {
+        closed = true;
+        releaseSlot();
+      },
     });
     return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
   }
