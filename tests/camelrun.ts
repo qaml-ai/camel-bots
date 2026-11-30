@@ -1102,7 +1102,14 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
         if (body?.expectedCommit && body.expectedCommit !== currentCommit) return refuse(409, "cas_conflict", "Commit conflict");
         const next = new Map(repo.commits.get(currentCommit)!);
         const changed: string[] = [];
-        for (const d of body?.deletes ?? []) { next.delete(String(d).replace(/^\/+/, "")); changed.push(String(d)); }
+        // Keep the fake workspace maps in sync with this repo's files.
+        const mirrors = [...agents.values()].filter(a => (a as any).repoId === repoId).map(a => workspaces.get(workspaceOf(a.id)));
+        for (const d of body?.deletes ?? []) {
+          const clean = String(d).replace(/^\/+/, "");
+          next.delete(clean);
+          changed.push(clean);
+          for (const ws of mirrors) ws?.files.delete(`/${clean}`);
+        }
         for (const p of body?.puts ?? []) {
           const clean = String(p.path).replace(/^\/+/, "");
           const rawBuf = p.base64 !== undefined ? Buffer.from(p.base64, "base64") : Buffer.from(String(p.content ?? ""), "utf8");
@@ -1110,13 +1117,7 @@ export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean;
           const binary = p.base64 !== undefined && !Buffer.from(utf8, "utf8").equals(rawBuf);
           next.set(clean, { content: utf8, binary, base64: binary ? p.base64 : null });
           changed.push(clean);
-          // Mirror workspace repo writes into the agent's fake workspace map so legacy workspace assertions see them.
-          for (const a of agents.values()) {
-            if ((a as any).repoId === repoId) {
-              const ws = workspaces.get(workspaceOf(a.id));
-              if (ws) ws.files.set(`/${clean}`, { content: rawBuf, version: ++ws.seq });
-            }
-          }
+          for (const ws of mirrors) if (ws) ws.files.set(`/${clean}`, { content: rawBuf, version: ++ws.seq });
         }
         repo.seq++;
         const nextCommit = repoCommitHash(repoId, repo.seq, next);

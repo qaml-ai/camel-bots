@@ -4,6 +4,8 @@ import { managerFixture, managerTool } from "./manager-fixture.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import sharp from "sharp";
+import { Bots } from "../src/api/bots.ts";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { BuilderV2 } from "../src/app/builder-v2.ts";
 import { Builder, CHAT_PATH, MAX_MESSAGE, definitionKey, userAgentKey } from "../src/api/builder.ts";
@@ -554,13 +556,22 @@ test("pictures sent by the preview tool", async t => {
   const bot = await create(ana, "cards");
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAAAAACcgYFdAAAADUlEQVR4nGP4/58BjAAa7gX7ulLyWwAAAABJRU5ErkJggg==", "base64");
+  const jpeg = await sharp(png).jpeg().toBuffer();
+  const folder = `/previews/${bot.id.replace(/[^\w-]/g, "_")}/`;
+  const workspace = camelRun.workspace(agentId).volume.files;
+  const slots = () => [...workspace.keys()].filter(path => path.startsWith(folder)).sort();
+  const writesSince = (index: number) => camelRun.calls.slice(index).filter(call => /^\/v2\/repos\/[^/]+\/write$/.test(call.path));
   camelRun.writeRepoFile((await repoIdOf(bot.id))!, "/bot.ts", `
     import type { Bot, Manifest } from "camel-bots";
     export const manifest = { storage: "server", commands: [
-      { name: "cards", description: "Send five cards" }, { name: "notes", description: "Send notes" },
+      { name: "cards", description: "Send five cards" }, { name: "portrait", description: "Send one JPEG" }, { name: "notes", description: "Send notes" },
     ] } satisfies Manifest;
     export default { async command(event, ctx) {
       const data = new Uint8Array([${[...png].join(",")}]);
+      if (event.name === "portrait") {
+        await ctx.reply({ files: [{ name: "portrait.jpg", contentType: "image/jpeg", data: new Uint8Array([${[...jpeg].join(",")}]) }] });
+        return;
+      }
       const files = event.name === "cards"
         ? [1, 2, 3, 4, 5].map(n => ({ name: "card-" + n + ".png", contentType: "image/png", data }))
         : [{ name: "notes.txt", contentType: "text/plain", data: new Uint8Array([65]) }];
@@ -572,24 +583,42 @@ test("pictures sent by the preview tool", async t => {
 
   await t.test("saves the first four cards in the builder's workspace", async t => {
     t.mock.method(Builder.prototype, "seesImages", async () => true);
+    const before = camelRun.calls.length;
     const { value: run } = await tool("preview", args);
     assert.equal(run.outcome.ok, true, run.outcome.error);
     assert.equal(run.actions[0].message.files.length, 5);
     assert.equal(run.pictures.length, 4);
     for (const [i, picture] of run.pictures.entries()) {
-      assert.match(picture.path, /^\/workspace\/previews\/[^/]+$/);
-      assert.deepEqual(picture, { name: `card-${i + 1}.png`, width: 2, height: 3, path: picture.path });
-      assert.deepEqual(camelRun.workspace(agentId).volume.files.get(picture.path.slice("/workspace".length))!.content, png);
+      const path = folder + (i + 1) + ".png";
+      assert.deepEqual(picture, { name: `card-${i + 1}.png`, width: 2, height: 3, path: "/workspace" + path });
+      assert.deepEqual(workspace.get(path)!.content, png);
     }
+    assert.equal(writesSince(before).length, 1);
     assert.match(run.look, /Open each picture with view_image/);
     assert.equal(describe.mock.callCount(), 0);
   });
 
-  await t.test("a later preview with only a text file has no pictures", async () => {
+  await t.test("one JPEG replaces all four PNGs in one write", async () => {
+    const before = camelRun.calls.length;
+    const { value: run } = await tool("preview", { ...args, command: "portrait" });
+    const path = folder + "1.jpg";
+    assert.deepEqual(run.pictures, [{ name: "portrait.jpg", width: 2, height: 3, path: "/workspace" + path }]);
+    assert.deepEqual(slots(), [path]);
+    assert.deepEqual(workspace.get(path)!.content, jpeg);
+    const writes = writesSince(before);
+    assert.equal(writes.length, 1);
+    const relative = folder.slice(1);
+    assert.deepEqual(writes[0]!.body.deletes.sort(), ["1.png", "2.jpg", "2.png", "3.jpg", "3.png", "4.jpg", "4.png"].map(file => relative + file));
+  });
+
+  await t.test("a later preview with only a text file has no pictures, and writes nothing", async () => {
+    const before = camelRun.calls.length;
     const { value: run } = await tool("preview", { ...args, command: "notes" });
     assert.equal(run.actions[0].message.files[0].name, "notes.txt");
     assert.equal(run.pictures, undefined);
     assert.equal(run.look, undefined);
+    assert.equal(writesSince(before).length, 0);
+    assert.deepEqual(slots(), [folder + "1.jpg"]);
   });
 
   await t.test("an editor with a text-only builder gets paths and the first picture described", async t => {
@@ -614,12 +643,51 @@ test("pictures sent by the preview tool", async t => {
     const run = JSON.parse(result.content[0].text);
     assert.deepEqual(run.pictures, [{ name: "card-1.png", width: 2, height: 3, shows: "A white rectangle" }]);
     assert.match(run.look, /Read shows/);
-    assert.equal(camelRun.calls.slice(before).some(call => /^\/v2\/repos\/[^/]+\/write$/.test(call.path)), false);
+    assert.equal(writesSince(before).length, 0);
+  });
+
+  await t.test("a large card counts toward the limit without reading it", async t => {
+    const preview = Bots.prototype.preview;
+    t.mock.method(Bots.prototype, "preview", async function (this: Bots, ...params: Parameters<typeof preview>) {
+      const run = await preview.apply(this, params);
+      const action = run.actions?.[0];
+      assert.ok(action && "message" in action && action.message.files?.length);
+      action.message.files[0]!.size = 5.5 * 1024 * 1024;
+      return run;
+    });
+    const read = t.mock.method(Bots.prototype, "previewFileOfBot");
+    t.mock.method(Builder.prototype, "seesImages", async () => false);
+    const { value: run } = await tool("preview", args);
+    const large = { name: "card-1.png", tooLarge: "5.5 MB: over the 5 MB a preview picture can be for you to look at. Draw the card smaller (fewer pixels) to check it." };
+    assert.deepEqual(run.pictures[0], large);
+    assert.deepEqual(run.pictures.slice(1).map((p: { path: string }) => p.path),
+      [2, 3, 4].map(n => "/workspace" + folder + n + ".png"));
+    assert.match(run.pictures[1].shows, /couldn't be described/);
+    assert.match(run.look, /Read shows/);
+    assert.deepEqual(read.mock.calls.map(call => call.arguments[1]), run.actions[0].message.files.slice(1, 4).map((f: { url: string }) => f.url));
+
+    const before = camelRun.calls.length;
+    const result = await managerTool(db, camelRun, mcp, tools, asAna(), bot.id, "preview", args);
+    assert.ok(!result.isError, result.content[0].text);
+    const manager = JSON.parse(result.content[0].text);
+    assert.deepEqual(manager.pictures, [large]);
+    assert.equal(manager.look, undefined);
+    assert.equal(read.mock.callCount(), 3);
+    assert.equal(writesSince(before).length, 0);
+
+    // Nothing to look at: no write, so the last preview's pictures stay.
+    const kept = slots();
+    const { value: portrait } = await tool("preview", { ...args, command: "portrait" });
+    assert.deepEqual(portrait.pictures, [{ ...large, name: "portrait.jpg" }]);
+    assert.equal(portrait.look, undefined);
+    assert.equal(read.mock.callCount(), 3);
+    assert.deepEqual(kept, [2, 3, 4].map(n => folder + n + ".png"));
+    assert.deepEqual(slots(), kept);
   });
 
   await t.test("a failed workspace write leaves the original preview and file links", async t => {
     const errors = t.mock.method(console, "error", () => {});
-    t.mock.method(BuilderV2.prototype, "upload", async () => { throw new Error("workspace unavailable"); });
+    t.mock.method(BuilderV2.prototype, "putFiles", async () => { throw new Error("workspace unavailable"); });
     const { value: run } = await tool("preview", args);
     assert.equal(run.outcome.ok, true, run.outcome.error);
     assert.match(run.actions[0].message.files[0].url, /\/preview-files\//);

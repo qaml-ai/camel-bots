@@ -352,7 +352,8 @@ test("owners and editors manage images from their own workspaces, and managers c
   const input = { bot, name: "card", path: "/workspace/uploads/card" };
   const found = { id: bot, name: bot + "-bot" };
   const saved = (bytes: Buffer, width: number, height: number) => ({ name: "card", width, height, sizeBytes: bytes.length, reference: "asset:card" });
-  const save = async (who: ToolContext, args = input) => tools.save_image_asset.execute(args, who);
+  const save = async (who: ToolContext, args = input) =>
+    await tools.save_image_asset.execute(args, who) as { next: string; note?: string };
   const list = async (who: ToolContext, target = bot) => tools.list_image_assets.execute({ bot: target }, who);
   const remove = async (who: ToolContext) => tools.remove_image_asset.execute({ bot, name: "card" }, who);
 
@@ -365,9 +366,14 @@ test("owners and editors manage images from their own workspaces, and managers c
   await assert.rejects(save(owner, { ...input, path: "/workspace/huge.png" }), { message: "That picture is over 5 MB. Use a smaller one, or draw_picture a new one." });
   await assert.rejects(save(owner, { ...input, name: "BAD" }), { code: "image_asset_name", message: "A saved image's name is lowercase letters, digits, - and _ (up to 40 characters, starting with a letter or digit), like card or badge-gold." });
 
-  assert.deepEqual(await save(owner), { bot: found, ...saved(storedPng, 1, 2) });
+  const { next, note, ...ownerSave } = await save(owner);
+  assert.match(next, /asset:card/);
+  assert.match(note!, /Saved at 1 by 2 \(from 2 by 3\)/);
+  assert.deepEqual(ownerSave, { bot: found, ...saved(storedPng, 1, 2) });
   assert.deepEqual(await list(editor), { bot: found, assets: [saved(storedPng, 1, 2)], used: 1, max: 50 });
-  assert.deepEqual(await save(editor), { bot: found, ...saved(storedJpeg, 3, 2), replaced: true });
+  const { next: editorNext, ...editorSave } = await save(editor);
+  assert.match(editorNext, /asset:card/);
+  assert.deepEqual(editorSave, { bot: found, ...saved(storedJpeg, 3, 2), replaced: true });
   assert.deepEqual(reads, [OWNER, OWNER, OWNER, EDITOR]);
   const expected = { bot: found, assets: [saved(storedJpeg, 3, 2)], used: 1, max: 50 };
   assert.deepEqual(await list(owner), expected);

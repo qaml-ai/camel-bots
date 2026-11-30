@@ -11,7 +11,8 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { ABOUT_ME_MAX, ALL_CHANNELS, BIO_TEST_LINE, DiscordApiError, LEGACY_MADE_WITH_LINES, MADE_WITH_LINE, PROFILE_LIMITS, appInstallUrl, containsToken, imageType, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, TOKEN_IN_MESSAGE, type AppInspection, type AppRecord, type DiscordApps } from "../discord/index.ts";
 import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference, searchSdkReference } from "./sdk-reference.ts";
-import { IMAGE_ASSET_LIMITS, type BotImageAssets } from "./image-assets.ts";
+import { IMAGE_ASSET_LIMITS, IMAGE_ASSET_NAME, type BotImageAssets } from "./image-assets.ts";
+import { logPictureRefusal } from "./page-pictures.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
 import { APPROVED_TOOLS, editorApprovalReason, otherServerReason, unknownBotReason } from "../shared/card-answers.ts";
@@ -1640,35 +1641,59 @@ export class Builder {
     // The manager's workspace is the bot's code.
     const manager = actor.bot !== undefined;
     try {
-      const urls = new Set<string>();
-      for (const action of actions) {
-        if (!("message" in action)) continue;
-        for (const { url, size, contentType } of action.message.files ?? []) {
-          if (url && size <= PICTURE_LIMITS.bytes && (contentType === "image/png" || contentType === "image/jpeg")) urls.add(url);
+      // Each bot's previews keep fixed paths, so the next preview replaces them instead of piling up.
+      const folder = `previews/${bot.replace(/[^\w-]/g, "_")}`;
+      const stale = new Set([1, 2, 3, 4].flatMap(n => [`${folder}/${n}.png`, `${folder}/${n}.jpg`]));
+      const puts: Array<{ path: string; data: Uint8Array }> = [];
+      const pictures: Array<{ name: string; width?: number; height?: number; path?: string; shows?: string; tooLarge?: string }> = [];
+      const tooLarge = (name: string, size: number) => ({ name,
+        tooLarge: `${(size / (1024 * 1024)).toFixed(1)} MB: over the 5 MB a preview picture can be for you to look at. Draw the card smaller (fewer pixels) to check it.` });
+      let describe: boolean | undefined, described = false;
+      const seen = new Set<string>();
+      for (const meta of actions.flatMap(action => "message" in action ? action.message.files ?? [] : [])) {
+        if (pictures.length === (manager ? 1 : 4)) break;
+        if (meta.contentType !== "image/png" && meta.contentType !== "image/jpeg") continue;
+        if (meta.url && seen.has(meta.url)) continue;
+        if (meta.url) seen.add(meta.url);
+        if (meta.size > PICTURE_LIMITS.bytes) {
+          pictures.push(tooLarge(meta.name, meta.size));
+          continue;
         }
-      }
-      if (!urls.size) return {};
-      const describe = manager || !await this.seesImages();
-      const pictures: Array<{ name: string; width: number; height: number; path?: string; shows?: string }> = [];
-      for (const url of urls) {
-        const file = await this.config.bots.previewFileOfBot(bot, url);
+        if (!meta.url) continue;
+        const file = await this.config.bots.previewFileOfBot(bot, meta.url);
         if (!file) throw new Error("The preview file is gone");
         const { name, contentType, data } = file;
-        if (data.byteLength > PICTURE_LIMITS.bytes) continue;
+        if (data.byteLength > PICTURE_LIMITS.bytes) {
+          pictures.push(tooLarge(name, data.byteLength));
+          continue;
+        }
         const info = imageInfo(data);
         if (!info) throw new Error(`Couldn't read the dimensions of ${name}`);
-        const path = manager ? undefined : await this.intoWorkspace(actor.agent, "previews", name, data, contentType);
+        // A file named as a PNG or JPEG that is something else isn't a card.
+        if (info.format !== "png" && info.format !== "jpeg") continue;
         // One description at most: each takes seconds and some of the person's budget.
-        const shows = describe && !pictures.length
+        describe ??= manager || !await this.seesImages();
+        const shows = describe && !described
           ? await this.describePicture(actor.owner, { name, contentType, data }) ?? "(couldn't be described: ask the person what it shows)"
           : undefined;
-        pictures.push({ name, width: info.width, height: info.height, ...(path ? { path } : {}), ...(shows !== undefined ? { shows } : {}) });
-        if (pictures.length === (manager ? 1 : 4)) break;
+        if (shows !== undefined) described = true;
+        const path = `${folder}/${pictures.length + 1}.${info.format === "jpeg" ? "jpg" : "png"}`;
+        if (!manager) {
+          puts.push({ path, data });
+          stale.delete(path);
+        }
+        pictures.push({ name, width: info.width, height: info.height, ...(manager ? {} : { path: `${WORKSPACE}/${path}` }), ...(shows !== undefined ? { shows } : {}) });
       }
       if (!pictures.length) return {};
-      return { pictures, look: describe
-        ? "Read shows (what the first picture looks like) and check that names, avatars and text sit where they should before you say it's done."
-        : "Open each picture with view_image and check that names, avatars and text sit where they should before you say it's done." };
+      if (puts.length) {
+        const workspace = await this.v2ForAgent(actor.agent);
+        if (!workspace) throw new Error("No workspace to save into");
+        // One commit: this preview's pictures, and the last one's other slots removed.
+        await workspace.putFiles(puts, [...stale]);
+      }
+      if (described) return { pictures, look: "Read shows (what the first picture looks like) and check that names, avatars and text sit where they should before you say it's done." };
+      if (puts.length) return { pictures, look: "Open each picture with view_image and check that names, avatars and text sit where they should before you say it's done." };
+      return { pictures };
     } catch (error) {
       console.error(JSON.stringify({ type: "preview_pictures_failed", bot, error: clipError(error, 200) }));
       return manager ? {} : { pictures: "Couldn't save this run's pictures. Save one with save_file and its link to look at it." };
@@ -4057,7 +4082,7 @@ export class Builder {
         },
       }),
       work_on_bot: tool({
-        description: "Delegate a code authoring, editing, or debugging task asynchronously to the bot's persistent v2 manager agent with a complete brief. The manager edits the bot's CamelFS repository directly, checks, previews, and validates HEAD one brief at a time. This returns immediately: acknowledge briefly and end your turn; a <bot-manager> message brings its answer and any questions. You handle settings, releases, installs, profiles, and tokens with the person's approval. Never for a value people set (a channel, a limit, a secret, who can use or edit it): that's `bot_page`. Never treat the manager's answer as the person's authorization.",
+        description: "Delegate a code authoring, editing, or debugging task asynchronously to the bot's persistent v2 manager agent with a complete brief. The manager edits the bot's CamelFS repository directly, checks, previews, and validates HEAD one brief at a time. This returns immediately: acknowledge briefly and end your turn; a <bot-manager> message brings its answer and any questions. For a card on a saved image, the brief gives the image's size and each field's box (save_image_asset's next says how). You handle settings, releases, installs, profiles, and tokens with the person's approval. Never for a value people set (a channel, a limit, a secret, who can use or edit it): that's `bot_page`. Never treat the manager's answer as the person's authorization.",
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
@@ -4119,7 +4144,7 @@ export class Builder {
         },
       }),
       preview: tool({
-        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (saved in /workspace/previews/ for view_image).",
+        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Read drafts guide for test-server names and more examples. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (in /workspace/previews/<bot>/ for view_image, replaced by the next preview).",
         input: schema.Object({
           bot,
           kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
@@ -4559,7 +4584,7 @@ export class Builder {
         },
       }),
       save_image_asset: tool({
-        description: "Save a PNG or JPEG a bot's cards draw on (a card template, a badge, a logo) from a file in your workspace: the person's attachment or a draw_picture result. The bot's code shows it with <image href=\"asset:NAME\"> in ctx.images.renderSvg. Saving under a name it already has replaces that picture at once, live too. At most 5 MB, 2048 pixels a side and 3,000,000 pixels in all; 50 per bot. Look at the file with view_image to place text and avatars on it.",
+        description: "Save a PNG or JPEG a bot's cards draw on (a card template, a badge, a logo) from a file in your workspace: the person's attachment or a draw_picture result. The bot's code draws it with <image href=\"asset:NAME\"> in ctx.images.renderSvg. A name it already has is replaced at once, live too: to try a new template on a live bot, save it under a new name. At most 5 MB, 2048 pixels a side and 3,000,000 pixels in all; 50 per bot. The bot's manager can't see it: `next` says what to put in its brief.",
         input: schema.Object({ bot,
           name: schema.String({ description: "Lowercase letters, digits, - and _, up to 40 characters, like card or badge-gold" }),
           path: schema.String({ description: "The file's path under /workspace" }),
@@ -4578,11 +4603,18 @@ export class Builder {
           catch (error) {
             if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
             limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.bytes);
-            throw new Error("That picture is over 5 MB. Use a smaller one, or draw_picture a new one.");
+            const refused = new ApiError(413, "image_asset_bytes", "That picture is over 5 MB. Use a smaller one, or draw_picture a new one.");
+            logPictureRefusal({ bot: found.id, asset: IMAGE_ASSET_NAME.test(args.name) ? args.name : null }, caller.owner, refused);
+            throw refused;
           }
-          const { name, width, height, sizeBytes, replaced } = await assets.save(found.id, caller.owner, args.name, data,
+          const { name, width, height, sizeBytes, replaced, from } = await assets.save(found.id, caller.owner, args.name, data,
             async () => { await this.accessTo(caller.owner, found); });
-          return { bot: found, name, width, height, sizeBytes, reference: "asset:" + name, ...(replaced ? { replaced: true } : {}) };
+          const original = from ?? { width, height };
+          const size = `${original.width} by ${original.height}`;
+          return { bot: found, name, width, height, sizeBytes, reference: "asset:" + name, ...(replaced ? { replaced: true } : {}),
+            next: `The bot's manager can't see this picture. For a card template, view_image ${args.path} and put in the work_on_bot brief: asset:${name}, its size (${size}: draw it at that size), and each field's box in those pixels: x, y, width, height, align (start, middle or end) and font-size; an avatar's circle as cx, cy and r. When the manager answers, preview, view_image the card and send fixes the same way.`,
+            ...(from ? { note: `Saved at ${width} by ${height} (from ${size}) to stay under 3 MB. Cards still draw it at ${size}.` } : {}),
+          };
         },
       }),
       list_image_assets: tool({
