@@ -45,9 +45,9 @@ const MAX_OUTPUT_CHARACTERS = 128_000;
 export const TOOL_RESULT_CHARACTERS = 64_000;
 /** A webhook body's text per webhook_body call: prelude.js reads parts of this size until a shorter one. */
 const WEBHOOK_BODY_PART = 16_384;
-/** Tools that wait on something slow: the event's clock stops while one runs (EventClock). Discord's calls are slow at times. */
-const AI_TOOLS: ReadonlySet<string> = new Set(["ai", "images_generate", "transcribe", "decide"]);
-const waits = (tool: string) => AI_TOOLS.has(tool) || tool.startsWith("discord_");
+/** Tools that wait on something slow: the event's clock stops while one runs (EventClock). AI, the SVG renderer, and Discord's calls at times. */
+const SLOW_TOOLS: ReadonlySet<string> = new Set(["ai", "images_generate", "images_render_svg", "images_encode_png", "transcribe", "decide"]);
+const waits = (tool: string) => SLOW_TOOLS.has(tool) || tool.startsWith("discord_");
 
 function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
   const resolved = { ...EVENT_LIMITS.defaults, ...limits };
@@ -573,7 +573,7 @@ class EventFiles {
     const entry = typeof handle === "string" ? this.#files.get(handle) : undefined;
     if (!entry) throw new TypeError(`${name} is no file of this event: an image or file is used in the event that made it`);
     if (entry.guild !== undefined && use) {
-      throw new TypeError(`${name} was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed from its events: ${use} can't take it.`);
+      throw new TypeError(`${name} was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed to its members: ${use} can't take it.`);
     }
     return entry;
   }
@@ -663,14 +663,14 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     return { data: stored.data, contentType: type };
   };
   /** An image for ctx.ai's or an agent's model: an attachment (camelRun fetches its URL) or an event's file; the host checks its type and size. */
-  const aiImage = (value: unknown, at: string): AiImage => {
+  const aiImage = (value: unknown, at: string, use?: string): AiImage => {
     const given = record(value, at);
     const name = optional(given.name, `${at}.name`, string), contentType = optional(given.contentType, `${at}.contentType`, string);
     if (given.handle === undefined) {
       const url = attachmentUrl(given, at, own);
       return { url, ...(name ? { name } : {}), ...(contentType ? { contentType } : {}), ...(typeof given.size === "number" ? { size: given.size } : {}) };
     }
-    const stored = files.get(given.handle, at);
+    const stored = files.get(given.handle, at, use);
     const file = name ?? stored.name, type = contentType ?? stored.contentType;
     return { data: stored.data, ...(file ? { name: file } : {}), ...(type ? { contentType: type } : {}) };
   };
@@ -733,9 +733,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     if (response.status !== 200 || !response.bytes) throw new TypeError(`image: Discord's CDN answered ${response.status} for ${url}`);
     return { data: response.bytes, ...(response.headers["content-type"] ? { contentType: response.headers["content-type"] } : {}) };
   };
-  const aiImages = (value: unknown) => {
+  const aiImages = (value: unknown, use?: string) => {
     if (!Array.isArray(value)) throw new TypeError("images must be an array of attachments or files");
-    return value.map((entry, index) => aiImage(entry, `images[${index}]`));
+    return value.map((entry, index) => aiImage(entry, `images[${index}]`, use));
   };
   let made = 0;
   let rendered = 0;
@@ -986,7 +986,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       });
       const prompt = optional(args.prompt, "prompt", string), system = optional(args.system, "system", string), model = optional(args.model, "model", string);
       const audio = optional(args.audio, "audio", toAudioList);
-      const images = optional(args.images, "images", aiImages);
+      const images = optional(args.images, "images", value => aiImages(value));
       // Images alone reach the host, which says what they need with them.
       if (prompt === undefined && !messages && !audio?.length && !images?.length) throw new TypeError("ctx.ai takes a prompt, messages or audio");
       return host.ai({
@@ -1049,7 +1049,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       });
       const audio = optional(options.audio, "audio", toAudioList);
       // As ctx.ai's: the host checks them, and what they need with them.
-      const images = optional(options.images, "images", aiImages);
+      const images = optional(options.images, "images", value => aiImages(value, "ctx.agent().send"));
       return host.agent.send(agentName(args.name), string(args.key, "key"), string(args.text, "text"), {
         ...(stream ? { stream } : {}), ...(user ? { user } : {}), ...(maxUsd !== undefined ? { maxUsd } : {}), ...(data ? { data } : {}), ...(audio?.length ? { audio } : {}),
         ...(images?.length ? { images } : {}),

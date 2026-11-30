@@ -325,6 +325,24 @@ test("an event timeout aborts the render in progress and skips queued renders", 
   assert.ok(signals[0].aborted);
 });
 
+test("the event clock waits for slow SVG renders and PNG encodes", { skip, timeout: 30_000 }, async t => {
+  const bot = await version(`export default { async message(_event, ctx) {
+    const card = await ctx.images.renderSvg("<svg/>");
+    const badge = await ctx.images.encodePng({ width: 1, height: 1, rgba: new Uint8Array(4) });
+    await ctx.reply({ files: [card, badge] });
+  } };`);
+  const draw = async () => {
+    await sleep(800);
+    return { data: Uint8Array.of(1), width: 1, height: 1 };
+  };
+  registerImageRenderer({ renderSvgToPng: draw, encodeRgbaToPng: draw });
+  t.after(() => registerImageRenderer(null));
+  const { host, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host, { wallMs: 400 });
+  assert.ok(outcome.ok, outcome.error);
+  assert.equal(calls.at(-1)?.[0], "reply");
+});
+
 test("cards made with server pictures keep their guild, while saved images and avatars can be read", { skip, timeout: 30_000 }, async t => {
   // renderSvg fetches Discord's default avatar from its CDN: answer here, not over the network.
   const realFetch = globalThis.fetch;
@@ -338,9 +356,14 @@ test("cards made with server pictures keep their guild, while saved images and a
     const card = await ctx.images.renderSvg(svg);
     await ctx.reply({ files: [card] });
     const info = await ctx.files.info(card);
-    if (!bound) { ctx.log((await ctx.files.read(card)).byteLength === info.size); return; }
+    if (!bound) {
+      ctx.log((await ctx.files.read(card)).byteLength === info.size);
+      await ctx.agent("cards").send("Save this card", { images: [card] });
+      return;
+    }
     await ctx.ai({ prompt: "Describe the card", images: [card] });
     for (const use of [
+      () => ctx.agent("cards").send("Save this card", { images: [card] }),
       () => ctx.files.read(card),
       () => ctx.images.generate({ prompt: "Make it blue", images: [card] }),
       () => ctx.discord.createEmoji({ name: "card", image: card }),
@@ -356,13 +379,16 @@ test("cards made with server pictures keep their guild, while saved images and a
   const render = (content: string) => run(bot, { ...events.message, message: { ...events.message.message, content } }, host);
   const server = await render("server");
   assert.ok(server.ok, server.error);
+  assert.equal(calls.filter(call => call[0] === "ai").length, 1);
+  assert.equal(calls.filter(call => call[0] === "agent_send").length, 0);
   assert.deepEqual(server.logs.map(log => log.message), [
-    ["the file", "ctx.files.read"], ["images[0]", "ctx.images.generate"], ["image", "an emoji or sticker"],
+    ["images[0]", "ctx.agent().send"], ["the file", "ctx.files.read"], ["images[0]", "ctx.images.generate"], ["image", "an emoji or sticker"],
     ["svg", "ctx.images.renderSvg"], ["rgba", "ctx.images.encodePng"],
-  ].map(([name, use]) => `${name} was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed from its events: ${use} can't take it.`));
+  ].map(([name, use]) => `${name} was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed to its members: ${use} can't take it.`));
   const other = await render("asset");
   assert.ok(other.ok, other.error);
   assert.equal(other.logs[0].message, "true");
+  assert.equal(calls.filter(call => call[0] === "agent_send").length, 1);
   const replies = calls.filter(call => call[0] === "reply").map(call => call[2] as { files: { guild?: string }[] });
   assert.deepEqual(replies.map(reply => reply.files[0].guild), [events.message.guild, undefined]);
 });
@@ -1058,7 +1084,7 @@ test("ctx.voice.say, prompt, play and audio reach the host, checked: text, URLs,
   assert.match(String(replies[3]), /ctx\.voice\.say takes 4000 at most/);
   assert.match(String(replies[4]), /volume must be a number from 0 to 1/);
   assert.equal(replies[5], "volume 0.8");
-  assert.equal(replies[6], "source was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed from its events: ctx.voice.play can't take it.");
+  assert.equal(replies[6], "source was drawn with a picture of this server (a pic_ id), so it can only be posted in this server or DMed to its members: ctx.voice.play can't take it.");
 });
 
 test("pins, emojis, stickers and scheduled events reach the host, an image's bytes fetched from Discord's CDN", { skip, timeout: 30_000 }, async () => {

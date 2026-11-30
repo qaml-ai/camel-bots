@@ -1050,12 +1050,14 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  readonly #messageWarning = (warning: string) => this.#log(warning, "warn");
+
   /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
-  async #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
+  async #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false, warn = this.#messageWarning) {
     await this.#serverModalsFor(message);
     try {
       return toDiscordMessage(message, {
-        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), serverModals: this.#serverModals, ...(line ? { line } : {}),
+        bot: this.#bot, allowEphemeral, edit, warn, ...(this.#modals ? { modals: this.#modals } : {}), serverModals: this.#serverModals, ...(line ? { line } : {}),
         ...(this.#ownApp ? { ownApp: true } : {}),
       });
     } catch (error) {
@@ -1065,8 +1067,8 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /** No new Discord lookup just to attach a picture. The channel checks have already resolved what they need. */
-  async #pictureGuild(channel: Snowflake | null): Promise<Snowflake | null> {
-    if (channel === null || channel === this.#event.channel) return this.#event.guild;
+  async #pictureGuild(channel: Snowflake): Promise<Snowflake | null> {
+    if (channel === this.#event.channel) return this.#event.guild;
     const known = await this.#directory.channelGuild(this.#bot, channel);
     if (known) return known;
     const raw = await this.#channels.get(channel);
@@ -1076,11 +1078,12 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #pictureMessage(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null,
-    edit = false, channel: Snowflake | null = null) {
+    { edit = false, targetGuild = this.#event.guild, warn = this.#messageWarning }:
+      { edit?: boolean; targetGuild?: Snowflake | null; warn?: (warning: string) => void } = {}) {
     try {
       return await this.#message(await attachPictures(message, this.#pictures,
-        { bot: this.#bot, guild: this.#event.guild ?? "", preview: false }, warning => this.#log(warning, "warn"),
-        { targetGuild: () => this.#pictureGuild(channel), reads: this.#pictureReads }), allowEphemeral, line, edit);
+        { bot: this.#bot, guild: this.#event.guild ?? "", preview: false }, warn,
+        { targetGuild, reads: this.#pictureReads }), allowEphemeral, line, edit, warn);
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
       throw error;
@@ -1094,7 +1097,7 @@ export class DiscordBotHost implements DiscordHost {
     const plain = hasPictures(message) ? null : await this.#message(message, allowEphemeral, line, edit);
     await this.#actionRoom(); this.#take();
     const nonce = this.#nonce();
-    return { built: plain ?? await this.#pictureMessage(message, allowEphemeral, line, edit, channel), nonce };
+    return { built: plain ?? await this.#pictureMessage(message, allowEphemeral, line, { edit, targetGuild: await this.#pictureGuild(channel) }), nonce };
   }
 
   /**
@@ -1552,9 +1555,9 @@ export class DiscordBotHost implements DiscordHost {
 
   /** Check consent before looking up membership or opening a DM. The existing server-owner exception needs a cooldown. */
   async #dmRules(user: string, guild: string | null, payload: Parameters<typeof hasDmInvite>[0], splitInvite = false) {
-    if (this.#ownApp) return { limited: false, ownerGuild: null };
+    if (this.#ownApp) return { limited: false, ownerGuild: null, allowInvite: true };
     const recipient = await this.#directory.dmRecipient(this.#bot, user, guild);
-    if (recipient.owner) return { limited: false, ownerGuild: null };
+    if (recipient.owner) return { limited: false, ownerGuild: null, allowInvite: true };
     const choseNow = this.#event.user?.id === user && (choseForDm(this.#event) || (this.#event.kind === "interaction" && this.#event.dmOpened === true));
     let ownerGuild: string | null = null;
     if (!recipient.chosen && !choseNow) {
@@ -1564,7 +1567,7 @@ export class DiscordBotHost implements DiscordHost {
     }
     if (splitInvite || hasDmInvite(payload)) return this.#refuseCamel("camel_app_dm_invite");
     if (ownerGuild && (await this.getServer(ownerGuild)).owner !== user) return this.#refuseCamel("camel_app_dm_not_used");
-    return { limited: !choseNow, ownerGuild };
+    return { limited: !choseNow, ownerGuild, allowInvite: false };
   }
 
   async dm(user: Snowflake, message: OutgoingMessage | string, options: { guild?: Snowflake } = {}): Promise<{ id: Snowflake }> {
@@ -1587,14 +1590,21 @@ export class DiscordBotHost implements DiscordHost {
     if (consentGuild && this.#capabilities.messages) await this.requirePublicCapability("messages", consentGuild);
     if (consentGuild && ownerGuild && await publicPermissions(this.#publicConsent, consentGuild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
     const line = await this.#line();
-    const { files, ...payload } = await this.#pictureMessage(message, false, line);
-    const rules = await this.#dmRules(user, requested, payload);
+    // A picture goes only through its own server, known once the recipient's is: the rules read the message without
+    // its pictures (none read, no warning), and it is built again with them once the DM's server is found.
+    const pictures = hasPictures(message);
+    const checked = pictures ? await this.#pictureMessage(message, false, line, { targetGuild: null, warn: () => {} })
+      : await this.#message(message, false, line);
+    const rules = await this.#dmRules(user, requested, checked);
     rules.ownerGuild ??= ownerGuild;
     const member = await this.#user(user, "DM");
     const guild = needsConsent ? consentGuild : await this.#sharedGuild(member);
     if (!guild && this.#pageScoped) throw new HostError(await this.#otherGuild(this.#event.guild!) ? PAGE_DM_LINKED : PAGE_DM_ELSEWHERE);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
     if (!needsConsent && this.#capabilities.messages) await this.requirePublicCapability("messages", guild);
+    const { files, ...payload } = pictures ? await this.#pictureMessage(message, false, line, { targetGuild: guild }) : checked;
+    // A gallery item or thumbnail put back with its picture can carry an invite in its description.
+    if (pictures && !rules.allowInvite && hasDmInvite(payload)) return this.#refuseCamel("camel_app_dm_invite");
     return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line, rules, nonce) };
   }
 
@@ -1847,7 +1857,7 @@ export class DiscordBotHost implements DiscordHost {
     const plain = forum && !hasPictures(opts.post ?? opts.name) ? await this.#message(opts.post ?? opts.name, false) : null;
     if (opts.private && !forum && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
     await this.#actionRoom(); this.#take();
-    const post = plain ?? (forum ? await this.#pictureMessage(opts.post ?? opts.name, false, null, false, parent) : null);
+    const post = plain ?? (forum ? await this.#pictureMessage(opts.post ?? opts.name, false, null, { targetGuild: guild }) : null);
     const reason = await this.#reason();
     const needs = forum ? "Send Messages" : opts.private ? "Create Private Threads" : "Create Public Threads";
     const id = await this.#create(
