@@ -27,7 +27,8 @@ export interface SchedulerDoEnv {
   WORKER_ORIGIN?: string;
 }
 
-const MIN_ALARM_DELAY_MS = 500;
+const MIN_COALESCED_DELAY_MS = 6_500;
+const MIN_PRECISE_DELAY_MS = 1_000;
 const MAX_ALARM_DELAY_MS = 60_000;
 const EARLIER_REARM_SLOP_MS = 250;
 
@@ -63,9 +64,10 @@ export class SchedulerDO {
     return this.#armedAt;
   }
 
-  async #armEarlier(targetMs: number): Promise<{ armed: boolean; alarmAt: number }> {
+  async #armEarlier(targetMs: number, precise = false): Promise<{ armed: boolean; alarmAt: number }> {
     const now = this.#now();
-    const clamped = Math.max(now + MIN_ALARM_DELAY_MS, Math.min(targetMs, now + MAX_ALARM_DELAY_MS));
+    const minDelay = precise ? MIN_PRECISE_DELAY_MS : MIN_COALESCED_DELAY_MS;
+    const clamped = Math.max(now + minDelay, Math.min(targetMs, now + MAX_ALARM_DELAY_MS));
     const current = await this.#currentAlarm();
     // If an alarm is already armed in the future and no later than targetMs + slop, skip the storage write.
     if (current !== null && current >= now && current <= clamped + EARLIER_REARM_SLOP_MS) {
@@ -100,18 +102,18 @@ export class SchedulerDO {
       } | null;
       const nextDueMs = typeof data?.nextDueMs === "number" && Number.isFinite(data.nextDueMs) ? data.nextDueMs : null;
       if (nextDueMs !== null && nextDueMs < MAX_ALARM_DELAY_MS) {
-        // Only arm when the next schedule falls inside the current 60s window (let the 1-min cron backstop
-        // wake SchedulerDO when a distant schedule enters the next minute — true zero-idle when nothing is due soon).
-        const nextAt = this.#now() + Math.max(MIN_ALARM_DELAY_MS, nextDueMs);
-        await this.#armEarlier(nextAt);
+        // Coalesce repeating schedules to >=6.5s so staggered bots batch into <=9 alarms/min (zero CF >10/min
+        // billing alerts, 25% fewer ticks than the old 5s cron when busy, and 0 alarms when idle).
+        const nextAt = this.#now() + Math.max(MIN_COALESCED_DELAY_MS, nextDueMs);
+        await this.#armEarlier(nextAt, false);
       }
       return { ok: true, claimed: data?.claimed ?? 0, nextDueMs };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       console.error(JSON.stringify({ type: "cf_scheduler_do_tick_failed", error: msg }));
-      // Reconcile a 5s retry alarm via `#armEarlier` so transient HTTP/network failures retry promptly
+      // Reconcile a coalesced retry alarm via `#armEarlier` so transient HTTP/network failures retry promptly
       // without clobbering any earlier alarm; propagate if setting the retry alarm itself fails.
-      await this.#armEarlier(this.#now() + 5_000);
+      await this.#armEarlier(this.#now() + MIN_COALESCED_DELAY_MS, false);
       return { ok: false, error: msg };
     }
   }
@@ -138,10 +140,10 @@ export class SchedulerDO {
       return json({ ok: true, alarmAt });
     }
     if (request.method === "POST" && url.pathname === "/arm") {
-      const body = (await request.json().catch(() => null)) as { atMs?: unknown } | null;
+      const body = (await request.json().catch(() => null)) as { atMs?: unknown; precise?: unknown } | null;
       const atMs = typeof body?.atMs === "number" && Number.isFinite(body.atMs) ? body.atMs : null;
       if (atMs === null) return json({ ok: false, error: "invalid_at_ms" }, 400);
-      const res = await this.#armEarlier(atMs);
+      const res = await this.#armEarlier(atMs, body?.precise === true);
       return json({ ok: true, ...res });
     }
     if (request.method === "POST" && url.pathname === "/kick") {

@@ -679,19 +679,37 @@ describe("Tier 2 zero-PG hot path, direct WAE binding, and SchedulerDO dynamic a
     assert.equal(tickCount, 1);
     assert.equal(storage.alarm, clock + 12_000);
 
-    // When nextDueMs >= 60s, no alarm is armed (minute cron reconciles it -> 0 idle wakeups!)
-    nextDueResponse = 120_000;
+    // Rapid staggered repeating schedules (nextDueMs = 500ms) coalesce to >= 6.5s (<= 9 alarms/min, zero CF warning!)
+    nextDueResponse = 500;
     clock += 12_000;
     await scheduler.alarm();
     assert.equal(tickCount, 2);
-    assert.equal(storage.setAlarmCalls, 2, "far-future schedule (>=60s) must rely on minute cron, not arm an alarm");
+    assert.equal(storage.alarm, clock + 6_500);
+
+    // Explicit one-shot alarm (`precise: true`) can still wake earlier (e.g. +2s)
+    const preciseArm = await scheduler.fetch(
+      new Request("https://scheduler.internal/arm", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-sched" },
+        body: JSON.stringify({ atMs: clock + 2_000, precise: true }),
+      }),
+    );
+    assert.equal((await preciseArm.json() as { armed: boolean; alarmAt: number }).alarmAt, clock + 2_000);
+
+    // When nextDueMs >= 60s, no alarm is armed (minute cron reconciles it -> 0 idle wakeups!)
+    nextDueResponse = 120_000;
+    clock += 2_000;
+    const callsBeforeIdle = storage.setAlarmCalls;
+    await scheduler.alarm();
+    assert.equal(tickCount, 3);
+    assert.equal(storage.setAlarmCalls, callsBeforeIdle, "far-future schedule (>=60s) must rely on minute cron, not arm an alarm");
 
     // When nextDueMs is null (idle), no alarm is armed (0 idle polling!)
     nextDueResponse = null;
     clock += 60_000;
     await scheduler.alarm();
-    assert.equal(tickCount, 3);
-    assert.equal(storage.setAlarmCalls, 2, "idle scheduler must arm zero alarms");
+    assert.equal(tickCount, 4);
+    assert.equal(storage.setAlarmCalls, callsBeforeIdle, "idle scheduler must arm zero alarms");
 
     // runWorkerScheduled with SCHEDULER bound skips the 11×5s schedule_claim queue jobs!
     const sentFast: unknown[] = [];

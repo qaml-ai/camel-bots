@@ -2299,7 +2299,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     if (env.SCHEDULER && env.SCHEDULE_ALARM_WAKE !== "off") {
       const schedulerNs = env.SCHEDULER;
       let earliestArmed = Infinity;
-      schedules.onSet = (at) => {
+      schedules.onSet = (at, source) => {
+        if (source !== "alarm") return;
         const atMs = at.getTime();
         if (atMs - Date.now() > ALARM_WAKE_WITHIN_MS) return;
         if (atMs >= earliestArmed - 250) return;
@@ -2311,7 +2312,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           .fetch("https://scheduler.internal/arm", {
             method: "POST",
             headers,
-            body: JSON.stringify({ atMs }),
+            body: JSON.stringify({ atMs, precise: true }),
           })
           .then((res) => res.arrayBuffer().catch(() => {}))
           .catch((error) => console.error(JSON.stringify({ type: "cf_worker_scheduler_arm_failed", at: at.toISOString(), error: error instanceof Error ? error.message : String(error) })));
@@ -6020,7 +6021,7 @@ export async function runWorkerScheduled(
               const armRes = await stub.fetch("https://scheduler.internal/arm", {
                 method: "POST",
                 headers,
-                body: JSON.stringify({ atMs: Date.now() + Math.max(500, nextDueMs) }),
+                body: JSON.stringify({ atMs: Date.now() + Math.max(6_500, nextDueMs) }),
               });
               if (!armRes.ok) {
                 const text = await armRes.text().catch(() => "");
