@@ -12,6 +12,9 @@
 
 export { SharedGatewayDO } from "./gateway-do.ts";
 export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
+export { GatewayControlDO, type GatewayWorkflowParams } from "./gateway-control-do.ts";
+export { GatewayBucketEngine, appSpecFromPoolSpec, sharedSpecFromConfig } from "./gateway-engine.ts";
+export { runGatewayWorkflow, DEFAULT_WORKFLOW_MAX_CYCLES } from "./gateway-workflow.ts";
 export { BotLimitsDO } from "./bot-limits-do.ts";
 export { PublicRateLimitDO } from "./public-rate-limit-do.ts";
 export {

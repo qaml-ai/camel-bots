@@ -60,6 +60,12 @@ function voiceMemberName(member?: RawMember & { user?: RawUser }): string {
   return raw.replace(/[\[\]\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
 }
 
+/** Serializable snapshot of `VoiceStates` so Workflow step rotations preserve seeded voice occupancy. */
+export interface VoiceStatesSnapshot {
+  seeded: Snowflake[];
+  guilds: Record<Snowflake, VoiceOccupant[]>;
+}
+
 /** Who is in which voice channel, per server, as one gateway has seen it. */
 export class VoiceStates {
   readonly #guilds = new Map<Snowflake, Map<Snowflake, TrackedVoiceMember>>();
@@ -69,6 +75,51 @@ export class VoiceStates {
   clear(): void {
     this.#guilds.clear();
     this.#seeded.clear();
+  }
+
+  /** Serializes seeded guild IDs and current occupants for handoff across step rotations. */
+  snapshot(): VoiceStatesSnapshot {
+    const guilds: Record<Snowflake, VoiceOccupant[]> = {};
+    for (const [guildId, users] of this.#guilds) {
+      if (users.size === 0) continue;
+      const list: VoiceOccupant[] = [];
+      for (const [userId, entry] of users) {
+        list.push({
+          userId,
+          channelId: entry.channelId,
+          ...(entry.bot !== undefined ? { bot: entry.bot } : {}),
+          ...(entry.name ? { name: entry.name } : {}),
+        });
+      }
+      if (list.length > 0) guilds[guildId] = list;
+    }
+    return { seeded: [...this.#seeded], guilds };
+  }
+
+  /** Hydrates seeded guild IDs and current occupants from a prior step's snapshot. */
+  restore(snap: VoiceStatesSnapshot | null | undefined): void {
+    this.clear();
+    if (!snap || typeof snap !== "object") return;
+    if (Array.isArray(snap.seeded)) {
+      for (const guildId of snap.seeded) {
+        if (typeof guildId === "string" && guildId) this.#seeded.add(guildId);
+      }
+    }
+    if (snap.guilds && typeof snap.guilds === "object") {
+      for (const [guildId, occupants] of Object.entries(snap.guilds)) {
+        if (!guildId || !Array.isArray(occupants)) continue;
+        const users = new Map<Snowflake, TrackedVoiceMember>();
+        for (const occ of occupants) {
+          if (!occ || typeof occ.userId !== "string" || typeof occ.channelId !== "string") continue;
+          users.set(occ.userId, {
+            channelId: occ.channelId,
+            ...(typeof occ.bot === "boolean" ? { bot: occ.bot } : {}),
+            ...(typeof occ.name === "string" && occ.name ? { name: occ.name } : {}),
+          });
+        }
+        if (users.size > 0) this.#guilds.set(guildId, users);
+      }
+    }
   }
 
   /**

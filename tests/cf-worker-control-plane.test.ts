@@ -206,12 +206,19 @@ describe("Cloudflare Workers pure control plane", () => {
       [
         ["SHARED_GATEWAY", "SharedGatewayDO"],
         ["APP_GATEWAY_POOL", "AppGatewayPoolDO"],
+        ["GATEWAY_CONTROL", "GatewayControlDO"],
         ["BOT_LIMITS", "BotLimitsDO"],
         ["PUBLIC_LIMITS", "PublicRateLimitDO"],
       ],
     );
+    const workflows = config.workflows as Array<{ name: string; binding: string; class_name: string }>;
+    assert.deepEqual(
+      workflows.map((w) => [w.name, w.binding, w.class_name]),
+      [["gateway-workflow", "GATEWAY_WORKFLOW", "GatewayWorkflow"]],
+    );
     assert.deepEqual((config.triggers as { crons: string[] }).crons, ["* * * * *"]);
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("PublicRateLimitDO")));
+    assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("GatewayControlDO")));
   });
 
   it("public health routes expose only status and latency while still checking the database", async () => {

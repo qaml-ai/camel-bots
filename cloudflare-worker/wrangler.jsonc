@@ -6,10 +6,9 @@
   "minify": true,
   "compatibility_date": "2026-11-20",
   "compatibility_flags": ["nodejs_compat"],
-  // CPU time per invocation (default 30 s). camel-builder's pure-JS typecheck and bundle (WorkerBuilds) and the agent
-  // turns run inside request and queue invocations; at the default they died mid-build under load ("Connection
-  // terminated due to connection timeout", "Codemode timed out"). Billing is by CPU time used, not by this ceiling.
-  "limits": { "cpu_ms": 300000 },
+  // CPU time per invocation (300 s) + subrequests per invocation/Workflow instance (1,000,000 so long-lived
+  // GatewayWorkflow instances can forward hundreds of thousands of Discord events before continue-as-new rollover).
+  "limits": { "cpu_ms": 300000, "subrequests": 1000000 },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -106,7 +105,7 @@
 
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
 
-  // Durable Objects for persistent outbound Discord Gateways (shared shards + 16-pool BYO apps):
+  // Durable Objects (GatewayControlDO hibernating control plane + legacy gateway DOs during Phase A cutover):
   "durable_objects": {
     "bindings": [
       {
@@ -116,6 +115,10 @@
       {
         "name": "APP_GATEWAY_POOL",
         "class_name": "AppGatewayPoolDO"
+      },
+      {
+        "name": "GATEWAY_CONTROL",
+        "class_name": "GatewayControlDO"
       },
       // One per bot: its abuse caps' windows across every isolate serving it (src/bot-limits-do.ts).
       {
@@ -130,6 +133,15 @@
     ]
   },
 
+  // Unified Cloudflare Workflows engine for persistent outbound Discord Gateways (shared shards + BYO app buckets):
+  "workflows": [
+    {
+      "name": "gateway-workflow",
+      "binding": "GATEWAY_WORKFLOW",
+      "class_name": "GatewayWorkflow"
+    }
+  ],
+
   "migrations": [
     {
       "tag": "v1",
@@ -142,6 +154,10 @@
     {
       "tag": "v3",
       "new_sqlite_classes": ["PublicRateLimitDO"]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": ["GatewayControlDO"]
     }
   ],
 
@@ -263,6 +279,9 @@
     "APP_GATEWAY_POOLS": "16",
     "GATEWAY_CRON_ENABLED": "true",
     "APP_POOL_COUNT": "16",
+    "SHARED_GATEWAY_BACKEND": "do",
+    "APP_GATEWAY_BACKEND": "workflow",
+    "GATEWAY_APP_BUCKETS": "64",
     "WORKER_ORIGIN": "https://bots.camelai.com"
   }
 }

@@ -111,6 +111,10 @@ export interface PresencesOptions {
   timeoutMs?: number;
 }
 
+export interface PresencesSnapshot {
+  guilds: Record<Snowflake, { whole: boolean; members: Array<[Snowflake, MemberPresence]> }>;
+}
+
 export class Presences {
   readonly #guilds = new Map<Snowflake, Guild>();
   readonly #pending = new Map<string, Pending>();
@@ -118,6 +122,38 @@ export class Presences {
   readonly #watch: (guild: Snowflake) => boolean;
   readonly #timeoutMs: number;
   #size = 0;
+
+  /** Serializes current in-memory presences for handoff across Workflow step rotations (kept in memory only). */
+  snapshot(): PresencesSnapshot {
+    const guilds: PresencesSnapshot["guilds"] = {};
+    for (const [guildId, guild] of this.#guilds) {
+      guilds[guildId] = {
+        whole: guild.whole,
+        members: [...guild.members.entries()],
+      };
+    }
+    return { guilds };
+  }
+
+  /** Restores presences from a prior step's in-memory snapshot, respecting `#max`. */
+  restore(snap: PresencesSnapshot | null | undefined): void {
+    this.#guilds.clear();
+    this.#size = 0;
+    if (!snap || typeof snap !== "object" || !snap.guilds || typeof snap.guilds !== "object") return;
+    for (const [guildId, entry] of Object.entries(snap.guilds)) {
+      if (!guildId || !entry || !Array.isArray(entry.members)) continue;
+      if (this.#size + entry.members.length > this.#max) continue;
+      const members = new Map<Snowflake, MemberPresence>();
+      for (const pair of entry.members) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const [userId, presence] = pair;
+        if (typeof userId !== "string" || !presence || typeof presence !== "object") continue;
+        members.set(userId, presence);
+      }
+      this.#guilds.set(guildId, { whole: entry.whole === true, members });
+      this.#size += members.size;
+    }
+  }
   #nonce = 0;
 
   constructor(options: PresencesOptions = {}) {
@@ -321,7 +357,7 @@ export interface PresenceFeedOptions {
 /** Gathers each member's changes for `delayMs`, then delivers one when it still differs (see the top of this file). */
 export class PresenceFeed {
   readonly #options: PresenceFeedOptions;
-  readonly #pending = new Map<string, NodeJS.Timeout>();
+  readonly #pending = new Map<string, { timer: NodeJS.Timeout; flush: () => Promise<void> }>();
 
   constructor(options: PresenceFeedOptions) {
     this.#options = options;
@@ -337,20 +373,41 @@ export class PresenceFeed {
     const delayMs = this.#options.delayMs ?? 10_000;
     // Two nodes holding the same connection for a moment (a handoff) gather the same change: one key, run once.
     const key = `${scope}:PRESENCE:${change.guild}:${change.user}:${Math.floor(Date.now() / delayMs)}`;
-    this.#pending.set(id, setTimeout(() => {
+    const deliverNow = async () => {
       this.#pending.delete(id);
       const after = presences.get(change.guild, change.user) ?? change.after;
       if (!differs(change.before, after)) return;
-      this.#options.deliver({ ...change, after }, key).catch((error) => this.#options.onError?.(error));
-    }, delayMs));
+      try {
+        await this.#options.deliver({ ...change, after }, key);
+      } catch (error) {
+        this.#options.onError?.(error);
+      }
+    };
+    const timer = setTimeout(() => {
+      void deliverNow();
+    }, delayMs);
+    this.#pending.set(id, { timer, flush: deliverNow });
+  }
+
+  /** Immediately delivers any pending debounced changes (e.g. before Workflow step rotation) and clears their timers. */
+  async flush(scope?: string): Promise<void> {
+    const prefix = scope === undefined ? null : `${scope}:`;
+    const tasks: Array<Promise<void>> = [];
+    for (const [id, entry] of [...this.#pending.entries()]) {
+      if (prefix !== null && !id.startsWith(prefix)) continue;
+      clearTimeout(entry.timer);
+      this.#pending.delete(id);
+      tasks.push(entry.flush());
+    }
+    if (tasks.length > 0) await Promise.all(tasks);
   }
 
   /** Cancels pending changes for one scope, or for the whole feed when no scope is supplied. */
   stop(scope?: string): void {
     const prefix = scope === undefined ? null : `${scope}:`;
-    for (const [id, timer] of this.#pending) {
+    for (const [id, entry] of this.#pending) {
       if (prefix !== null && !id.startsWith(prefix)) continue;
-      clearTimeout(timer);
+      clearTimeout(entry.timer);
       this.#pending.delete(id);
     }
   }

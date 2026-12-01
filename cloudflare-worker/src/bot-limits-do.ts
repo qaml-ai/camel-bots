@@ -15,7 +15,7 @@
  * so an eviction loses nothing. The DO never refuses anything: the limiters do, in the invocation, as before.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { DurableObjectStateLike, DurableObjectStorageLike } from "./gateway-do.ts";
+import type { DurableObjectStateLike, DurableObjectStorageLike } from "./gateway-protocol.ts";
 import { unionWindows } from "../../src/shared/time-windows.ts";
 
 /** The longest limiter window (@everyone pings: an hour): default fallback for unknown limiters. */
