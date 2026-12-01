@@ -14,13 +14,19 @@ import { cloneTemplateDatabase, dropClonedDatabase, isLocalDatabaseUrl } from ".
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55432/postgres";
 
 const cleanups: Array<() => Promise<void> | void> = [];
-after(async () => {
-  const errors: unknown[] = [];
-  for (const cleanup of cleanups.reverse()) {
-    try { await cleanup(); } catch (error) { errors.push(error); }
-  }
-  if (errors.length) throw new AggregateError(errors, "Storage test cleanup failed");
-});
+let cleanupRegistered = false;
+function addCleanup(cleanup: () => Promise<void> | void): void {
+  cleanups.push(cleanup);
+  if (cleanupRegistered) return;
+  cleanupRegistered = true;
+  after(async () => {
+    const errors: unknown[] = [];
+    for (const fn of cleanups.reverse()) {
+      try { await fn(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, "Storage test cleanup failed");
+  });
+}
 
 /**
  * A fresh schema with every migration applied (or those up to `upTo`), so test files running in parallel never share rows.
@@ -43,8 +49,13 @@ export async function testDatabase(options: { upTo?: string; now?: Date } = {}) 
     url.searchParams.set("application_name", schema);
     const urlString = url.toString();
     const pools: pg.Pool[] = [];
-    const pool = () => { const created = new pg.Pool({ connectionString: urlString, max: 4 }); pools.push(created); return created; };
-    cleanups.push(async () => {
+    const pool = () => {
+      const created = new pg.Pool({ connectionString: urlString, max: 4 });
+      created.on("error", () => {});
+      pools.push(created);
+      return created;
+    };
+    addCleanup(async () => {
       for (const created of pools) await created.end().catch(() => {});
       await dropClonedDatabase(TEST_DATABASE_URL, schema);
     });
@@ -66,10 +77,15 @@ export async function testDatabase(options: { upTo?: string; now?: Date } = {}) 
   url.searchParams.set("application_name", schema);
   const urlString = url.toString();
   const pools: pg.Pool[] = [];
-  const pool = () => { const created = new pg.Pool({ connectionString: urlString, max: 4 }); pools.push(created); return created; };
+  const pool = () => {
+    const created = new pg.Pool({ connectionString: urlString, max: 4 });
+    created.on("error", () => {});
+    pools.push(created);
+    return created;
+  };
   // Register before migration: failed setup must still drop its schema. Neither setup-only connection stays open
   // between worlds; concurrent test files otherwise exhaust Postgres before their file-level after hooks run.
-  cleanups.push(async () => {
+  addCleanup(async () => {
     for (const created of pools) await created.end().catch(() => {});
     const cleanup = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
     try {
@@ -96,7 +112,7 @@ export const lastTenth = () => new Date(Math.floor(Date.now() / 86_400_000) * 86
 
 export function tempDir() {
   const dir = mkdtempSync(join(tmpdir(), "camel-bots-storage-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  addCleanup(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
