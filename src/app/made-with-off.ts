@@ -3,7 +3,7 @@
  * src/shared/made-with.ts). Only while paid credits are on (CREDIT_SKUS: node.ts makes this with the node's
  * PaidCredits). Founders' bots always go without the line.
  *
- * - **Who goes without it.** Plus covers up to three bots and Pro covers all bots. A covered bot keeps its
+ * - **Who goes without it.** Plus covers up to five bots and Pro covers all bots. A covered bot keeps its
  *   place in `plan_at`. Switching off another bot costs MADE_WITH_OFF_CREDITS (100) for each
  *   MADE_WITH_OFF_DAYS (30) days, through PaidCredits.spend with the key
  *   `made-with:<bot>:<period start ISO>`, so each period is paid once however often it's asked (a second click, a
@@ -13,7 +13,7 @@
  * - **A plan that starts** fills its places: first with bots already switched off and paid for (the longest off
  *   first; their paid days stay, and nothing is charged while they keep the place), then with the person's live bots
  *   that still show the line, the ones in the most servers first (the newest on a tie). A Pro upgrade also fills
- *   the remaining places. A downgrade to Plus keeps the three longest off. **A plan that ends** frees them: a bot with paid
+ *   the remaining places. A downgrade to Plus keeps the five longest off. **A plan that ends** frees them: a bot with paid
  *   days left keeps them and renews from credits at their end; one without gets the line back.
  * - **Renewal.** A round every few minutes, on whichever node holds the `credits:made-with` lease (as owner notices
  *   and the watcher do), renews each switched-off bot RENEW_LEAD before its period ends: with the plan and a place

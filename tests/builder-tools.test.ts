@@ -1153,10 +1153,10 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   assert.match(freeMismatch.value, /now costs 0 credits.*set_made_with again with credits: 0/);
   assert.equal((await madeWith.view(owner, planBot)).shown, true);
   const free = await set({ bot: planBot, shown: false, credits: 0 });
-  assert.deepEqual(free.value.madeWith, { shown: false, why: "plan", until: null, price: 0, plan: { used: 1, of: 3 } });
+  assert.deepEqual(free.value.madeWith, { shown: false, why: "plan", until: null, price: 0, plan: { used: 1, of: 5 } });
   assert.equal(charges, 1);
   const on = await set({ bot: planBot, shown: true });
-  assert.deepEqual(on.value.madeWith, { shown: true, why: "shown", until: null, price: 0, plan: { used: 0, of: 3 } });
+  assert.deepEqual(on.value.madeWith, { shown: true, why: "shown", until: null, price: 0, plan: { used: 0, of: 5 } });
 
   // The price can change after the tool's fresh read too: the server's expect still refuses the charge.
   const setMadeWith = bots.setMadeWith.bind(bots);

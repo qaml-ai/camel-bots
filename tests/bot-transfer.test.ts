@@ -541,7 +541,8 @@ test("a transfer checks the receiver's live bots and apps, and shares only probl
   await db.query("update app_bots set paused = true where bot = 'bot'");
   assert.deepEqual((await preview()).problems, []);
   await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)
-    values ('incoming','a','one','a','','unused','ready'), ('gone','b','two','b','','unused','deleted');
+    values ('incoming','a','one','a','','unused','ready'), ('gone','b','two','b','','unused','deleted'),
+           ('existing','b','three','existing','','unused','ready');
     update discord_bots set app='incoming' where bot='bot'`);
   assert.deepEqual((await preview()).problems, [{ code: "plan_apps" }]);
   await db.query("update app_bots set paused = false where bot = 'bot'");
@@ -552,14 +553,14 @@ test("a transfer checks the receiver's live bots and apps, and shares only probl
   assert.deepEqual((await transfers.view("a", "bot"))?.problems, codes);
   assert.deepEqual((await transfers.view("b", "bot"))?.problems, [
     { code: "plan_live_bots", tier: "free", count: 1, limit: 1, adds: 1 },
-    { code: "plan_apps", tier: "free", count: 0, limit: 0, adds: 1 },
+    { code: "plan_apps", tier: "free", count: 1, limit: 1, adds: 1 },
   ]);
 
   const accept = () => transfers.respond("b", "bot", offer.id, true);
   takeLimitHits();
   for (const [resource, current, message] of [
-    ["bot", 1, "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10."],
-    ["byob", 0, "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for 1, or camelBot Pro for up to 5."],
+    ["bot", 1, "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 5, or camelBot Pro for up to 15."],
+    ["byob", 1, "You've reached your Free plan limit of 1 custom Discord app. Existing apps stay online. Upgrade to camelBot Plus for up to 5, or camelBot Pro for up to 15."],
   ] as const) {
     await assert.rejects(accept, (error: unknown) => {
       assert.ok(error instanceof TierLimitError);
@@ -582,13 +583,13 @@ test("accept rechecks live capacity after the preflight", async () => {
   await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status)
     values ('moving','a','one','moving','','unused','ready');
     update discord_bots set app='moving' where bot='bot';
-    insert into app_bots(bot,owner) values ('second','b'),('third','b')`);
-  for (const id of ["bot", "other", "second", "third"]) {
+    insert into app_bots(bot,owner) values ('second','b'),('third','b'),('fourth','b'),('fifth','b')`);
+  for (const id of ["bot", "other", "second", "third", "fourth", "fifth"]) {
     const v = await versions.create(id, "", {});
-    if (id !== "third") await versions.release(id, v.version);
+    if (id !== "fifth") await versions.release(id, v.version);
   }
   const transfers = new BotTransfers({ db, tierGates, apps: { onTransferTeam: async () => {
-    if (fillPlace) await versions.release("third", 1);
+    if (fillPlace) await versions.release("fifth", 1);
     return true;
   } } });
   const offer = await transfers.send("a", "bot", "b", "bo");
@@ -596,7 +597,7 @@ test("accept rechecks live capacity after the preflight", async () => {
   fillPlace = true;
   await assert.rejects(transfers.respond("b", "bot", offer.id, true), (error: unknown) => {
     assert.ok(error instanceof TierLimitError);
-    assert.deepEqual([error.tierLimit.tier, error.tierLimit.resource, error.tierLimit.current], ["plus", "bot", 3]);
+    assert.deepEqual([error.tierLimit.tier, error.tierLimit.resource, error.tierLimit.current], ["plus", "bot", 5]);
     return true;
   });
   assert.equal((await db.query("select owner from discord_apps where application_id='moving'")).rows[0].owner, "a");

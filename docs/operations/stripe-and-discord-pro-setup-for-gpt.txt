@@ -52,13 +52,13 @@ For EVERY product below:
 4) **camelBot Plus**
    - Type: Recurring, **Monthly**
    - Price: **$9.99 USD / month**
-   - Description: `1,000 monthly AI credits, up to 3 live bots, 1 custom Discord app (BYOB), unlimited servers per bot, High bot database & traffic capacity, and no "Made with camelAI" on up to 3 bots.`
+   - Description: `1,000 monthly AI credits, up to 5 live bots, up to 5 custom Discord apps (BYOB), unlimited servers per bot, High bot database & traffic capacity, and no "Made with camelAI" on up to 5 bots.`
    - Metadata on Product & Price: `camel_product = plan`
 
 5) **camelBot Pro**
    - Type: Recurring, **Monthly**
    - Price: **$19.99 USD / month**
-   - Description: `2,200 monthly AI credits, up to 10 live bots, up to 5 custom Discord apps (BYOB), unlimited servers & public bot links, Scale bot database & traffic capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots.`
+   - Description: `2,200 monthly AI credits, up to 15 live bots, up to 15 custom Discord apps (BYOB), unlimited servers & public bot links, Scale bot database & traffic capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots.`
    - Metadata on Product & Price: `camel_product = pro`
 
 Record all 5 Price IDs (`price_...`).
@@ -162,12 +162,12 @@ Tasks in Discord Developer Portal:
 1. **Update camelBot Plus (`1565112639636373534`) description** (wait until launch if you prefer, or draft it now):
    - Name: `camelBot Plus`
    - Price: **$9.99 / month** (unchanged)
-   - Description: `1,000 monthly AI credits, up to 3 live bots, 1 custom Discord app, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 3 bots. Credits end with the month.`
+   - Description: `1,000 monthly AI credits, up to 5 live bots, up to 5 custom Discord apps, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 5 bots. Credits end with the month.`
 2. **Create a new User Subscription SKU (`pro`) inside the SAME Subscription Group as `camelBot Plus`** (so Discord handles Plus <-> Pro upgrades & downgrades natively!):
    - Type: User Subscription (type 5)
    - Name: `camelBot Pro`
    - Price: **$19.99 / month**
-   - Description: `2,200 monthly AI credits, up to 10 live bots, up to 5 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month.`
+   - Description: `2,200 monthly AI credits, up to 15 live bots, up to 15 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month.`
    - Upload store icon (250x250) matching camelBot Plus style.
    - Leave unpublished until ready to test, OR publish + add to Manage Store -> Storefront so Application Test Mode / team tests work.
 3. Record the new **`pro` SKU ID** (the type-5 SKU snowflake, NOT the subscription group ID!).

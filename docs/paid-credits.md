@@ -14,14 +14,14 @@ Since 2026-11-29 free AI comes once a month and there are three plans (`MONTHLY_
 |---|---|---|---|
 | Price | $0 | $9.99 a month | $19.99 a month |
 | AI credits | 100 free AI credits a month | 1,000 credits a month | 2,200 credits a month |
-| Live bots (published and not paused) | 1 | 3 | 10 |
-| Their own Discord apps | none | 1 | 5 |
-| Servers per bot | 10 | unlimited | unlimited |
+| Live bots (published and not paused) | 1 | 5 | 15 |
+| Their own Discord apps | 1 | 5 | 15 |
+| Servers per bot | unlimited | unlimited | unlimited |
 | Repeating schedules per bot | 3 | 25 | 100 |
 | Custom pages per bot | 2 | 10 | 10 |
 | Collaborators per bot | none | 1 | 5 |
 | Public install links | no | no | yes |
-| No "Made with camelAI" line at no charge | no bots | 3 bots | all bots |
+| No "Made with camelAI" line at no charge | no bots | 5 bots | all bots |
 | Bot database (storage, traffic) | Standard: 25 MiB | High: 4× the storage, 5× the traffic | Scale: 16× the storage, 20× the traffic |
 
 - **Free AI**: 100 credits each UTC calendar month, one pool for camel-builder and all the person's bots (`ctx.ai`,
@@ -32,9 +32,9 @@ Since 2026-11-29 free AI comes once a month and there are three plans (`MONTHLY_
   renewal date and end with that month. Each month is a camelRun credit lot expiring at its period's end, and camelRun
   takes away what is left of it then (an `expiry` entry). Decided by Miguel on 2026-11-03: plan credits expire, pack
   credits never do.
-- **Limits**: a plan's limit stops only something new (another live bot, server, schedule and so on). What people
+- **Limits**: a plan's limit stops only something new (another live bot, app, schedule and so on). What people
   already have keeps working, and bots and apps from before the launch are grandfathered. Past a limit, people make room
-  (pause a bot, remove a server) or upgrade.
+  (pause a bot, remove an unused app) or upgrade.
 - **Packs** (one-time purchases, never expire): 500 credits for $4.99, 1,050 for $9.99, 2,650 for $24.99. Bigger packs
   give more credits per dollar, so no mix of smaller packs beats a bigger one for the same money.
 - **Where to buy**: in Discord (camelBot's buy buttons and its store) or on the web at bots.camelai.com, through Stripe
@@ -59,7 +59,7 @@ Since 2026-11-29 free AI comes once a month and there are three plans (`MONTHLY_
   runaway bot can spend its owner's whole balance in a day: only the balance bounds it.
 - **No "Made with camelAI" line** (added 2026-10-28 by the founder): Camel ends every bot's About me with "Made with
   camelAI · bots.camelai.com" (src/shared/made-with.ts). A switch in a bot's Settings takes it off that bot. Plus covers
-  up to 3 of the person's bots at no charge while it lasts (when it starts, it takes the line off their bots already
+  up to 5 of the person's bots at no charge while it lasts (when it starts, it takes the line off their bots already
   paid for first, then their live bots in the most servers), and Pro covers all of them. Any other bot costs 100
   credits per 30 days, renewed by itself while the credits are there; when they aren't, or the plan ends, the line
   comes back. It costs us nothing to run, so it is all margin.
@@ -234,9 +234,9 @@ The paywall's events record the kind of browser (`device`, `inApp`) since 2026-1
 src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made-with-off.ts (migrations/135).
 
 - **The switch**: `PUT /api/bots/{id}/made-with` (`{ shown }`), and a bot's `madeWith` in one bot's answers (whether
-  it shows, why: `plan`, `paid` until a date, `short`, or `shown`; with the plan, how many of its 3 bots are used; and
-  the store link). Off with the plan takes one of its 3 places while one is free (`plan_at`), at no charge; places are
-  taken under a lock per person, only while the plan kept there lasts, so two clicks can't both take the last and
+  it shows, why: `plan`, `paid` until a date, `short`, or `shown`; how many bots the plan covers, its cap, and the
+  store link). Plus has 5 places. Pro covers all bots. Switching off takes a place (`plan_at`) when one is free.
+  Places are taken under a lock per person, only while the plan kept there lasts, so two clicks can't both take the last and
   none is taken after the plan's end; a bot whose spend is under way (kept start under 5 minutes old) takes none, and
   one whose spend's answer was lost longer ago can, keeping its key for a later charge. A click that is the first to
   find the plan started gets its bot the first place. A bot's `madeWith.price` is what off costs now, worked out on
@@ -262,7 +262,7 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   needs that period: a click that paid meanwhile keeps its days.
   After five minutes without a payment result, the round looks up the original spend key. A recorded debit pays for the period. A missing debit clears the pending payment. Accepting an ownership transfer waits for that marker to clear. Paid days stay with the bot. Renewal from the recipient’s credits starts only if they switch the line off themselves.
 - **The plan starts** (the wallet had no plan and now has one; never at a month's renewal, so a bot switched back on
-  stays on): its 3 places go first to bots switched off and paid for (the longest off first; their paid days stay),
+  stays on): Plus's 5 places go first to bots switched off and paid for (the longest off first; their paid days stay),
   then to live bots that still show the line (a look on Camel's app, or an own app), the ones in the most servers
   first and the newest on a tie. **It ends**: a bot it covered with paid days left keeps them and renews from credits
   at their end; one without gets the line back. A start or end is kept with its places in one transaction, under the
@@ -290,8 +290,8 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack1000` | consumable | $9.99 | 1,050 credits | 1,050 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `pack2500` | consumable | $24.99 | 2,650 credits | 2,650 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
-   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,000 monthly AI credits, up to 3 live bots, 1 custom Discord app, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 3 bots. Credits end with the month. |
-   | `pro` | user subscription, in Plus's subscription group | $19.99 a month | camelBot Pro | 2,200 monthly AI credits, up to 10 live bots, up to 5 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month. |
+   | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,000 monthly AI credits, up to 5 live bots, up to 5 custom Discord apps, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 5 bots. Credits end with the month. |
+   | `pro` | user subscription, in Plus's subscription group | $19.99 a month | camelBot Pro | 2,200 monthly AI credits, up to 15 live bots, up to 15 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month. |
 
    The `plan` and `pro` rows are the descriptions since the plans launch of 2026-11-29 (Plus gave 1,250 credits a
    month before it). [stripe-and-discord-pro-setup-for-gpt.txt](operations/stripe-and-discord-pro-setup-for-gpt.txt)
@@ -310,12 +310,12 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    can reach, Application Test Mode included, so testing waits for this.
 5. Test with Application Test Mode (Discord's settings, Developer): the team buys each pack (free in test mode) and
    camelBot Plus (free to the app's team: a live subscription that renews until cancelled). Check grants, consumes,
-   the balance and plan in the account menu, Plus's 3 bots in a bot's Settings, and the `purchases` ops tool.
+   the balance and plan in the account menu, Plus's 5 places in a bot's Settings, and the `purchases` ops tool.
    Done 2026-10-29, after the apply that set `CREDIT_SKUS` (task definitions 520): each pack landed in the balance
-   within seconds and was consumed (`unconsumed` 0), Plus granted 1,250 (its amount then) and showed in the account menu, its 3 places
-   took the line off for free, a 4th bot charged 100 credits (from the plan's credits first), and a page's stale price
-   was refused with 409 `price_changed`. The team's Plus is a $0 live subscription that renews monthly: the
-   `purchases` tool counts it as a plan start with $9.99 gross, the price Discord lists, not what was paid.
+   within seconds and was consumed (`unconsumed` 0). Plus granted 1,250 (its amount then) and showed in the account
+   menu. The original 3 places took the line off for free. A 4th bot cost 100 credits (from the plan's credits first),
+   and a page's stale price was refused with 409 `price_changed`. The team's Plus is a $0 live subscription that renews
+   monthly: the `purchases` tool counts it as a plan start with $9.99 gross, the price Discord lists, not what was paid.
 6. **Free amounts down**: both free allowances went to $1, so people past the free amounts saw buy buttons.
    Code constants replaced the old Terraform defaults on 2026-11-10.
 
@@ -330,8 +330,8 @@ Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.
   spender averaged under $3 a day. At $1 a day about 5.5% of builders go past it on an average day.
 - Voice calls are about half the AI bill (about 22¢ a minute of speech heard); 13 voice bots used their whole $5
   day in one 24 hours. Most of the AI spent past the new free amounts is voice.
-- The plan covers 3 bots, not all: 92% of owners with live bots have 3 or fewer, and bots in 3 or more servers are 7%
-  of bots but 38% of the people reached last week, so the cap keeps the line on the biggest bots.
+- Plus originally covered 3 bots. At the time, 92% of owners with live bots had 3 or fewer. Bots in 3 or more servers
+  were 7% of bots but reached 38% of people that week. The Plus cap was later raised to 5 bots.
 
 ## Plan-lots migration (2026-11-03, done)
 
