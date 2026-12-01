@@ -4626,12 +4626,12 @@ const cursorOf = (cursor: string) => {
 
 const labelTaken = (label: string, version?: number) => new ApiError(409, "label_taken", `${version ? `Version ${version}` : "Another version"} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
 
-/** A write that sets a label: one taken meanwhile (the unique index) is 409 label_taken. */
 /** A plan limit's refusal (TierGates): to the owner, or to an editor of a bot at its owner's limit. */
 function planRefusal(error: unknown): boolean {
   return error instanceof TierLimitError || (error instanceof ApiError && error.code === "bot_at_limit");
 }
 
+/** A write that sets a label: one taken meanwhile (the unique index) is 409 label_taken. */
 async function labelled<T>(label: string | null, write: () => Promise<T>): Promise<T> {
   try { return await write(); }
   catch (error) {
