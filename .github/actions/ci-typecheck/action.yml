@@ -1,0 +1,42 @@
+name: CI typecheck and workerd
+description: Run root/workerd typechecks, workerd verify/E2E, launcher compile check, and CI reuse unit tests in parallel with sharded unit tests.
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/node-dependencies
+    - uses: actions/cache@v4
+      id: workerd-deps
+      with:
+        path: workerd/node_modules
+        key: workerd-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('workerd/package-lock.json', 'workerd/package.json') }}
+    - if: steps.workerd-deps.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm --prefix workerd ci
+    - name: Typecheck workerd
+      shell: bash
+      run: npm --prefix workerd run typecheck
+    - name: Build workerd
+      shell: bash
+      run: npm --prefix workerd run build
+    - name: Verify sandbox launcher compilation
+      shell: bash
+      run: |
+        if [ -f sandbox/launcher.c ] && command -v gcc >/dev/null && [ -f /usr/include/seccomp.h ]; then
+          gcc -O2 -Wall -Wextra -Werror -static -o /tmp/launcher sandbox/launcher.c -lseccomp && rm -f /tmp/launcher
+        fi
+    - name: Verify workerd and run its required E2E suite
+      shell: bash
+      env:
+        WORKERD_E2E: required
+        WORKERD_BIN: ${{ github.workspace }}/node_modules/.bin/workerd
+      run: |
+        npm --prefix workerd run verify
+        node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/workerd-e2e.test.ts
+    - name: Test CI reuse logic
+      shell: bash
+      run: node --test scripts/ci-reuse.test.cjs
+    - name: Typecheck root
+      shell: bash
+      env:
+        NODE_OPTIONS: --max-old-space-size=4096
+      run: npm run typecheck

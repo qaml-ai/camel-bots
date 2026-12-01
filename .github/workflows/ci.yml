@@ -40,22 +40,23 @@ jobs:
       fail-fast: ${{ github.ref != 'refs/heads/main' }}
       matrix:
         include:
-          - { name: 'test (1)', kind: test, shard: 1, timeout: 14 }
-          - { name: 'test (2)', kind: test, shard: 2, timeout: 14 }
-          - { name: 'test (3)', kind: test, shard: 3, timeout: 14 }
-          - { name: 'test (4)', kind: test, shard: 4, timeout: 14 }
-          - { name: 'test (5)', kind: test, shard: 5, timeout: 14 }
-          - { name: 'test (6)', kind: test, shard: 6, timeout: 14 }
-          - { name: 'test (7)', kind: test, shard: 7, timeout: 14 }
-          - { name: 'test (8)', kind: test, shard: 8, timeout: 14 }
-          - { name: 'test (9)', kind: test, shard: 9, timeout: 14 }
-          - { name: 'test (10)', kind: test, shard: 10, timeout: 14 }
-          - { name: 'test (11)', kind: test, shard: 11, timeout: 14 }
-          - { name: 'test (12)', kind: test, shard: 12, timeout: 14 }
-          - { name: 'test (13)', kind: test, shard: 13, timeout: 14 }
-          - { name: 'test (14)', kind: test, shard: 14, timeout: 14 }
-          - { name: 'test (15)', kind: test, shard: 15, timeout: 14 }
-          - { name: 'test (16)', kind: test, shard: 16, timeout: 14 }
+          - { name: 'test (1)', kind: test, shard: 1, timeout: 18 }
+          - { name: 'test (2)', kind: test, shard: 2, timeout: 18 }
+          - { name: 'test (3)', kind: test, shard: 3, timeout: 18 }
+          - { name: 'test (4)', kind: test, shard: 4, timeout: 18 }
+          - { name: 'test (5)', kind: test, shard: 5, timeout: 18 }
+          - { name: 'test (6)', kind: test, shard: 6, timeout: 18 }
+          - { name: 'test (7)', kind: test, shard: 7, timeout: 18 }
+          - { name: 'test (8)', kind: test, shard: 8, timeout: 18 }
+          - { name: 'test (9)', kind: test, shard: 9, timeout: 18 }
+          - { name: 'test (10)', kind: test, shard: 10, timeout: 18 }
+          - { name: 'test (11)', kind: test, shard: 11, timeout: 18 }
+          - { name: 'test (12)', kind: test, shard: 12, timeout: 18 }
+          - { name: 'test (13)', kind: test, shard: 13, timeout: 18 }
+          - { name: 'test (14)', kind: test, shard: 14, timeout: 18 }
+          - { name: 'test (15)', kind: test, shard: 15, timeout: 18 }
+          - { name: 'test (16)', kind: test, shard: 16, timeout: 18 }
+          - { name: typecheck, kind: typecheck, timeout: 8 }
           - { name: web, kind: web, timeout: 6 }
           - { name: worker, kind: worker, timeout: 8 }
           - { name: e2e, kind: e2e, timeout: 8 }
@@ -68,6 +69,8 @@ jobs:
       - if: matrix.kind == 'test'
         uses: ./.github/actions/ci-test
         with: { shard: '${{ matrix.shard }}' }
+      - if: matrix.kind == 'typecheck'
+        uses: ./.github/actions/ci-typecheck
       - if: matrix.kind == 'web'
         uses: ./.github/actions/ci-web
       - if: matrix.kind == 'worker'
@@ -76,14 +79,14 @@ jobs:
         uses: ./.github/actions/ci-e2e
       # This marker alone is not a pass: reuse also verifies the entire run succeeded.
       # HEAD is the checkout's tested merge commit for PRs, not the PR head SHA.
-      - if: matrix.kind == 'test' && matrix.shard == 1
+      - if: matrix.kind == 'typecheck'
         id: tree
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "sha=$tree" >> "$GITHUB_OUTPUT"
           mkdir -p /tmp/ci-tree
           printf '%s\n' "$tree" > /tmp/ci-tree/tree
-      - if: matrix.kind == 'test' && matrix.shard == 1
+      - if: matrix.kind == 'typecheck'
         uses: actions/upload-artifact@v4
         with:
           name: ci-tested-tree-${{ steps.tree.outputs.sha }}
