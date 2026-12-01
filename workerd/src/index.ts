@@ -106,7 +106,16 @@ export async function fetchShardWithRetry(
   const maxAttempts = delays.length + 1;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const stub = env.BOT_SHARD_DO.getByName(shardId);
+    // Hint Eastern North America (`enam`) for newly created BotShardDOs so bot SQLite/QuickJS
+    // collocates near Discord's US-East Gateway/REST PoPs (ATL/IAD). Falls back to `getByName`
+    // for minimal test doubles that only implement `getByName`.
+    const shardNs = env.BOT_SHARD_DO as DurableObjectNamespace<BotShardDO> & {
+      idFromName?: (name: string) => DurableObjectId;
+      get?: (id: DurableObjectId, options?: { locationHint?: DurableObjectLocationHint }) => DurableObjectStub<BotShardDO>;
+    };
+    const stub = typeof shardNs.idFromName === "function" && typeof shardNs.get === "function"
+      ? shardNs.get(shardNs.idFromName(shardId), { locationHint: "enam" })
+      : env.BOT_SHARD_DO.getByName(shardId);
     const attemptReq = hasBody
       ? new Request(request.url, {
           method: request.method,

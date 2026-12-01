@@ -184,6 +184,10 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   private readonly getClient: () => Promise<WorkerdClient>;
   private readonly maxStorageBytes?: number;
   private readonly onSize?: (bytes: number) => void;
+  private readonly knownMigrations?: Map<string, { fingerprint: string; verifiedAt: number }>;
+  private readonly migrationCacheTtlMs: number;
+  private readonly maxCacheEntries: number;
+  private readonly now: () => number;
   private event?: ActiveWorkerdEvent;
   private waiting: Array<{ lane: "interactive" | "background" | "barrier"; page: boolean; start: () => void }> = [];
   private endTurn?: () => void;
@@ -196,12 +200,23 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   constructor(
     bot: string,
     client: WorkerdClientSource,
-    options: { maxStorageBytes?: number; onSize?: (bytes: number) => void } = {},
+    options: {
+      maxStorageBytes?: number;
+      onSize?: (bytes: number) => void;
+      knownMigrations?: Map<string, { fingerprint: string; verifiedAt: number }>;
+      migrationCacheTtlMs?: number;
+      maxCacheEntries?: number;
+      now?: () => number;
+    } = {},
   ) {
     this.bot = bot;
     this.getClient = typeof client === "function" ? client : () => Promise.resolve(client);
     this.maxStorageBytes = options.maxStorageBytes;
     this.onSize = options.onSize;
+    this.knownMigrations = options.knownMigrations;
+    this.migrationCacheTtlMs = options.migrationCacheTtlMs ?? DEFAULT_KNOWN_SHARD_TTL_MS;
+    this.maxCacheEntries = Math.max(1, options.maxCacheEntries ?? DEFAULT_WORKERD_CACHE_MAX_ENTRIES);
+    this.now = options.now ?? Date.now;
   }
 
   recordSize(bytes: number): void {
@@ -393,12 +408,27 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
   async migrate(sqls: string[] = []): Promise<void> {
     const fingerprint = createHash("sha256").update(JSON.stringify(sqls)).digest("hex");
     if (this.lastMigrationFingerprint === fingerprint) return;
+    if (this.knownMigrations) {
+      const cached = this.knownMigrations.get(this.bot);
+      if (cached && cached.fingerprint === fingerprint && this.now() - cached.verifiedAt < this.migrationCacheTtlMs) {
+        this.lastMigrationFingerprint = fingerprint;
+        return;
+      }
+    }
     try {
       const client = await this.getClient();
       const res = await client.shardMigrate(this.bot, sqls, {
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
       this.lastMigrationFingerprint = fingerprint;
+      if (this.knownMigrations) {
+        if (this.knownMigrations.has(this.bot)) this.knownMigrations.delete(this.bot);
+        else if (this.knownMigrations.size >= this.maxCacheEntries) {
+          const oldest = this.knownMigrations.keys().next().value;
+          if (oldest !== undefined) this.knownMigrations.delete(oldest);
+        }
+        this.knownMigrations.set(this.bot, { fingerprint, verifiedAt: this.now() });
+      }
       if (typeof res.databaseSizeBytes === "number") this.recordSize(res.databaseSizeBytes);
     } catch (error) {
       const translated = translateWorkerdError(error);
@@ -411,22 +441,18 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     event.busy = "statement";
     try {
       const client = await this.getClient();
-      if (!this.hasDeliveriesTable) {
-        const existsResp = await client.shardSql(
-          this.bot,
-          [{ sql: "select 1 as ok from sqlite_schema where type = 'table' and name = '_camel_deliveries'", kind: "query" }],
-          true,
-        );
-        if (!existsResp.results?.[0]?.rows?.length) return false;
-        this.hasDeliveriesTable = true;
-      }
+      // Query `_camel_deliveries` directly in a single RPC (returning false when the table hasn't been created yet)
+      // instead of paying a separate `sqlite_schema` round-trip on every cold Worker invocation.
       const resp = await client.shardSql(
         this.bot,
         [{ sql: "select 1 as ok from _camel_deliveries where id = ?", params: [delivery], kind: "query" }],
         true,
       );
+      this.hasDeliveriesTable = true;
       return Boolean(resp.results?.[0]?.rows?.length);
     } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/no such table:\s*_camel_deliveries/i.test(msg)) return false;
       throw translateWorkerdError(error);
     } finally {
       event.busy = undefined;
@@ -632,7 +658,20 @@ export interface WorkerdBotStoreOptions {
   sizeReportDeltaBytes?: number;
   /** Clock override for testing size-report throttling. */
   now?: () => number;
+  /** Optional plain-data TTL cache of shards already registered in `bot_shard_storage` (shared across requests in a Worker isolate). */
+  knownShards?: Map<string, number>;
+  /** Optional plain-data TTL cache of verified migration fingerprints per shard (shared across requests in a Worker isolate). */
+  knownMigrations?: Map<string, { fingerprint: string; verifiedAt: number }>;
+  /** TTL for `knownShards` and `knownMigrations` entries so cross-isolate destroy/recreate revalidates cleanly (default: 5 min). */
+  knownShardTtlMs?: number;
+  /** Optional plain-data size throttle cache (shared across requests in a Worker isolate). */
+  lastRecordedSize?: Map<string, { bytes: number; recordedAt: number }>;
+  /** Maximum entries retained in `knownShards`, `knownMigrations`, and `lastRecordedSize` (default: 4,096). */
+  maxCacheEntries?: number;
 }
+
+const DEFAULT_WORKERD_CACHE_MAX_ENTRIES = 4_096;
+const DEFAULT_KNOWN_SHARD_TTL_MS = 5 * 60_000;
 
 /**
  * Sole bot SQLite storage implementation, backed directly by `workerd` `BotShardDO` Durable Objects.
@@ -650,10 +689,15 @@ export class WorkerdBotStore implements BotStoreLike {
   private readonly sizeReportIntervalMs: number;
   private readonly sizeReportDeltaBytes: number;
   private readonly now: () => number;
-  /** Monotonic cache of shards already recorded in `bot_shard_storage` (evicted on `destroy`). */
-  private readonly knownShards = new Set<string>();
+  /** TTL cache of shards already recorded in `bot_shard_storage` (evicted on `destroy`). */
+  private readonly knownShards: Map<string, number>;
+  private readonly knownMigrations?: Map<string, { fingerprint: string; verifiedAt: number }>;
+  private readonly knownShardTtlMs: number;
   private readonly workerdDbs = new Map<string, WorkerdBotDatabase>();
-  private readonly lastRecordedSize = new Map<string, { bytes: number; recordedAt: number }>();
+  private readonly lastRecordedSize: Map<string, { bytes: number; recordedAt: number }>;
+  private readonly ownsKnownShards: boolean;
+  private readonly ownsLastRecordedSize: boolean;
+  private readonly maxCacheEntries: number;
   private readonly pendingSizeWrites = new Set<Promise<void>>();
   private closed = false;
   private clientPromise?: Promise<WorkerdClient>;
@@ -664,6 +708,13 @@ export class WorkerdBotStore implements BotStoreLike {
     this.sizeReportIntervalMs = options.sizeReportIntervalMs ?? DEFAULT_SIZE_REPORT_INTERVAL_MS;
     this.sizeReportDeltaBytes = options.sizeReportDeltaBytes ?? DEFAULT_SIZE_REPORT_DELTA_BYTES;
     this.now = options.now ?? Date.now;
+    this.knownShards = options.knownShards ?? new Map<string, number>();
+    this.knownMigrations = options.knownMigrations;
+    this.knownShardTtlMs = options.knownShardTtlMs ?? DEFAULT_KNOWN_SHARD_TTL_MS;
+    this.lastRecordedSize = options.lastRecordedSize ?? new Map<string, { bytes: number; recordedAt: number }>();
+    this.ownsKnownShards = !options.knownShards;
+    this.ownsLastRecordedSize = !options.lastRecordedSize;
+    this.maxCacheEntries = Math.max(1, options.maxCacheEntries ?? DEFAULT_WORKERD_CACHE_MAX_ENTRIES);
     const source = options.client;
     this.getClient = typeof source === "function"
       ? () => {
@@ -695,6 +746,11 @@ export class WorkerdBotStore implements BotStoreLike {
       return Promise.resolve();
     }
     const entry = { bytes: rounded, recordedAt: now };
+    if (this.lastRecordedSize.has(shardId)) this.lastRecordedSize.delete(shardId);
+    else if (this.lastRecordedSize.size >= this.maxCacheEntries) {
+      const oldest = this.lastRecordedSize.keys().next().value;
+      if (oldest !== undefined) this.lastRecordedSize.delete(oldest);
+    }
     this.lastRecordedSize.set(shardId, entry);
     const write = this.db.query(
       `insert into bot_snapshots (bot, seq, key, sha256, hash, bytes, created_at)
@@ -727,14 +783,26 @@ export class WorkerdBotStore implements BotStoreLike {
 
   /** Open `bot` directly on `BotShardDO`. */
   async open(bot: string): Promise<WorkerdBotDatabase> {
-    if (!this.knownShards.has(bot)) {
+    // Preview shards can be reset and recreated with the exact same ID on another isolate (`resetPreviewServer`),
+    // so always register `--preview-` shards directly while caching live bot/server shards with a 5-min TTL.
+    const cacheable = !bot.includes("--preview-");
+    const now = this.now();
+    const knownAt = cacheable ? this.knownShards.get(bot) : undefined;
+    if (!cacheable || knownAt === undefined || now - knownAt >= this.knownShardTtlMs) {
       await this.db.query(
         `insert into bot_shard_storage (shard_id, storage_backend, migrated_at, updated_at)
          values ($1, 'workerd', now(), now())
          on conflict (shard_id) do nothing`,
         [bot],
       );
-      this.knownShards.add(bot);
+      if (cacheable) {
+        if (this.knownShards.has(bot)) this.knownShards.delete(bot);
+        else if (this.knownShards.size >= this.maxCacheEntries) {
+          const oldest = this.knownShards.keys().next().value;
+          if (oldest !== undefined) this.knownShards.delete(oldest);
+        }
+        this.knownShards.set(bot, now);
+      }
     }
     return this.getOrCreateWorkerdDb(bot);
   }
@@ -745,6 +813,7 @@ export class WorkerdBotStore implements BotStoreLike {
       db = new WorkerdBotDatabase(shardId, this.getClient, {
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
         onSize: (bytes) => { void this.recordSize(shardId, bytes); },
+        ...(this.knownMigrations ? { knownMigrations: this.knownMigrations, migrationCacheTtlMs: this.knownShardTtlMs, maxCacheEntries: this.maxCacheEntries, now: this.now } : {}),
       });
       this.workerdDbs.set(shardId, db);
     }
@@ -789,10 +858,21 @@ export class WorkerdBotStore implements BotStoreLike {
 
     const toWipe = new Set<string>(trackedQuery.rows.map((r) => r.shard_id));
     toWipe.add(bot);
+    const matchesDestroyed = (key: string) =>
+      key === bot || (isRoot && (key.startsWith(`${bot}--g`) || key.startsWith(`${bot}--preview-`)));
     for (const cached of this.workerdDbs.keys()) {
-      if (cached === bot || (isRoot && (cached.startsWith(`${bot}--g`) || cached.startsWith(`${bot}--preview-`)))) {
-        toWipe.add(cached);
+      if (matchesDestroyed(cached)) toWipe.add(cached);
+    }
+    for (const cached of this.knownShards.keys()) {
+      if (matchesDestroyed(cached)) this.knownShards.delete(cached);
+    }
+    if (this.knownMigrations) {
+      for (const cached of this.knownMigrations.keys()) {
+        if (matchesDestroyed(cached)) this.knownMigrations.delete(cached);
       }
+    }
+    for (const cached of this.lastRecordedSize.keys()) {
+      if (matchesDestroyed(cached)) this.lastRecordedSize.delete(cached);
     }
 
     const client = await this.getClient();
@@ -800,6 +880,7 @@ export class WorkerdBotStore implements BotStoreLike {
       const handle = this.workerdDbs.get(shardId);
       this.workerdDbs.delete(shardId);
       this.knownShards.delete(shardId);
+      this.knownMigrations?.delete(shardId);
       this.lastRecordedSize.delete(shardId);
       await handle?.close();
       await client.wipeShard(shardId);
@@ -833,8 +914,8 @@ export class WorkerdBotStore implements BotStoreLike {
     this.closed = true;
     const handles = [...this.workerdDbs.values()];
     this.workerdDbs.clear();
-    this.knownShards.clear();
-    this.lastRecordedSize.clear();
+    if (this.ownsKnownShards) this.knownShards.clear();
+    if (this.ownsLastRecordedSize) this.lastRecordedSize.clear();
     await Promise.all([...handles.map((db) => db.close()), this.flushSizes()]);
   }
 }

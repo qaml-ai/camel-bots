@@ -167,7 +167,9 @@ import {
 import { OVER_GATEWAY, codeGrantDetail } from "../../src/discord/app-gateways.ts";
 import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
-import { Versions } from "../../src/app/versions.ts";
+import { VersionBundleCache, Versions } from "../../src/app/versions.ts";
+import { peekPurchasesSchema, primePurchasesSchema } from "../../src/app/creator-sql.ts";
+import type { PlanTier } from "../../src/shared/tiers.ts";
 import { autoUpdatesBatchFromEnv, autoUpdatesFromEnv, templateUpdatesOrOff, type TemplateUpdates } from "../../src/templates/update.ts";
 import { TemplateUpdatesSweep } from "../../src/templates/update-sweep.ts";
 import { Schedules, skippedTicks, type SkippedTicks } from "../../src/app/schedules.ts";
@@ -491,8 +493,11 @@ export interface DurableObjectStubLike {
 /** Structural subset of Cloudflare `DurableObjectNamespace`. */
 export interface DurableObjectNamespaceLike {
   idFromName(name: string): DurableObjectIdLike;
-  get(id: DurableObjectIdLike): DurableObjectStubLike;
+  get(id: DurableObjectIdLike, options?: { locationHint?: string }): DurableObjectStubLike;
 }
+
+/** Hint Eastern North America (`enam`) for new gateway & per-bot DOs so they sit beside Discord's ATL/IAD PoPs. */
+const ENAM_LOCATION_HINT = { locationHint: "enam" } as const;
 
 /** Structural subset of Cloudflare `ExecutionContext`. */
 export interface WorkerExecutionContextLike {
@@ -959,7 +964,7 @@ export function poolPresenceReader(
     const targetName = appBucketName(app, parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256));
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
-    const response = await ns.get(ns.idFromName(targetName)).fetch("https://gateway.internal/presence/read", {
+    const response = await ns.get(ns.idFromName(targetName), ENAM_LOCATION_HINT).fetch("https://gateway.internal/presence/read", {
       method: "POST",
       headers,
       body: JSON.stringify({ applicationId: app, guild, user }),
@@ -1027,6 +1032,12 @@ export interface WorkerNodeOptions {
   apiState?: ApiState;
   /** Pure-data `WorkerBotChatBreaker` state (default: this isolate's; tests pass their own). */
   botChatBreakerState?: BotChatBreakerState;
+  /**
+   * Optional plain-data isolate caches (`versionBundles`, `knownShards`, `lastRecordedSize`, `botTierCache`,
+   * `appInteractions`, `purchasesSchemaReady`). In production (`!options.db`), defaults to this isolate's shared
+   * caches; in unit tests injecting `options.db`, stays unshared unless explicitly provided here.
+   */
+  isolateCaches?: WorkerIsolateCaches;
 }
 
 /**
@@ -1457,6 +1468,7 @@ export interface WorkerNode {
   readonly activityLaunch?: ReturnType<typeof createActivityLaunch>;
   readonly signedInUser?: (request: Request) => Promise<string | null>;
   readonly inbox?: WorkerInbox;
+  readonly isolateCaches?: WorkerIsolateCaches;
   readonly sessionId: string;
   readonly refreshOpsSpend?: (now?: Date) => Promise<OpsSpendRefreshResult>;
   /** The alert-triage agent's tools (src/ops/triage.ts), built on first use; undefined while TRIAGE or its GitHub App is off. */
@@ -1497,6 +1509,48 @@ export interface OpsSpendRefreshResult {
   creditDaysRead?: number;
   errors: string[];
 }
+
+/**
+ * Plain-data isolate-scoped caches shared across Worker requests inside a single isolate (holds ZERO Promises,
+ * DB pools, or I/O handles, so it can never trigger Cloudflare Workers cross-request I/O errors).
+ *
+ * Eliminates redundant hot-path Postgres, R2, and BotShardDO round trips that previously missed on every request
+ * because `createWorkerNode()` builds fresh service instances per invocation:
+ * - `versionBundles`: immutable frozen `(bot, version)` bundles (capped at 24 MiB / 200 entries for 128 MiB isolates)
+ * - `knownShards`: 5-minute TTL cache of shards already registered in `bot_shard_storage`
+ * - `knownMigrations`: 5-minute TTL cache of verified migration fingerprints per shard (skips redundant `/migrate` RPC)
+ * - `lastRecordedSize`: 5-minute / 64 KiB throttle state for `bot_snapshots` writes
+ * - `botTierCache`: 60s TTL `(bot -> { owner, tier })` cache for quota scoping
+ * - `appPublicKeys`: immutable `(applicationId -> Ed25519 publicKey)` map for fast `POST /interactions/:appId` verification
+ *   (status & bot assignment are still read fresh before routing, avoiding cross-bot reassignment staleness)
+ * - `purchasesSchemaReady`: avoids running `SELECT to_regclass('credit_purchases')` on every request
+ */
+export interface WorkerIsolateCaches {
+  readonly versionBundles: VersionBundleCache;
+  readonly knownShards: Map<string, number>;
+  readonly knownMigrations: Map<string, { fingerprint: string; verifiedAt: number }>;
+  readonly lastRecordedSize: Map<string, { bytes: number; recordedAt: number }>;
+  readonly botTierCache: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  readonly appPublicKeys: Map<string, string>;
+  purchasesSchemaReady: boolean;
+}
+
+const WORKER_VERSION_CACHE_MAX_BYTES = 10 * 1024 * 1024;
+const WORKER_VERSION_CACHE_MAX_ENTRIES = 100;
+
+export function createWorkerIsolateCaches(): WorkerIsolateCaches {
+  return {
+    versionBundles: new VersionBundleCache(WORKER_VERSION_CACHE_MAX_BYTES, WORKER_VERSION_CACHE_MAX_ENTRIES),
+    knownShards: new Map<string, number>(),
+    knownMigrations: new Map<string, { fingerprint: string; verifiedAt: number }>(),
+    lastRecordedSize: new Map<string, { bytes: number; recordedAt: number }>(),
+    botTierCache: new Map<string, { owner: string | null; tier: PlanTier; at: number }>(),
+    appPublicKeys: new Map<string, string>(),
+    purchasesSchemaReady: false,
+  };
+}
+
+const isolateHotPathCaches = createWorkerIsolateCaches();
 
 // Isolate-level pure-JS TypeScript bundler/typechecker (reuses parsed ES2023 + SDK lib ASTs across requests).
 const sharedBuilds = new WorkerBuilds();
@@ -1650,6 +1704,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   const runtime = { name: "cloudflare-workers" as const, version: version ? { id: version.id, at: version.timestamp } : null };
   const connectionString = env.HYPERDRIVE?.connectionString?.trim() || env.DATABASE_URL?.trim();
   const ownsDb = !options.db && Boolean(connectionString);
+  const activeIsolateCaches = options.isolateCaches ?? (ownsDb ? isolateHotPathCaches : undefined);
   const db =
     options.db ??
     (connectionString
@@ -1659,6 +1714,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           connectionTimeoutMillis: 10_000,
         })
       : undefined);
+  if (db && activeIsolateCaches?.purchasesSchemaReady) {
+    primePurchasesSchema(db, true);
+  }
 
   // If a dedicated SVG_RENDERER service binding is present on this env, wire it into the pure-Workers image hook.
   if (env.SVG_RENDERER) {
@@ -1780,6 +1838,13 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       ? new WorkerdBotStore({
           db,
           client: () => Promise.resolve(workerd as unknown as WorkerdClient),
+          ...(activeIsolateCaches
+            ? {
+                knownShards: activeIsolateCaches.knownShards,
+                knownMigrations: activeIsolateCaches.knownMigrations,
+                lastRecordedSize: activeIsolateCaches.lastRecordedSize,
+              }
+            : {}),
         })
       : undefined;
   const store: BotStoreLike | undefined = options.store ?? workerdStore;
@@ -1800,6 +1865,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     ? new Versions(db, {
         objects: blobsStore,
         s3Only: env.BOT_VERSIONS_S3_ONLY === "true" && Boolean(blobsStore),
+        ...(activeIsolateCaches ? { bundleCache: activeIsolateCaches.versionBundles } : {}),
       })
     : undefined;
 
@@ -2601,6 +2667,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       dispatcher = new Dispatcher({
         tierCapacity,
         team,
+        reuseRoutedMetadata: true,
+        ...(activeIsolateCaches ? { botTierCache: activeIsolateCaches.botTierCache } : {}),
         copies,
         imageAssets,
         testServers,
@@ -2877,6 +2945,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const effectiveDispatcher =
       dispatcher ??
       new Dispatcher({
+        ...(activeIsolateCaches ? { botTierCache: activeIsolateCaches.botTierCache } : {}),
         copies,
         imageAssets,
         testServers,
@@ -3642,6 +3711,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     activityLaunch,
     signedInUser,
     inbox,
+    isolateCaches: activeIsolateCaches,
     sessionId,
     refreshOpsSpend,
     triage,
@@ -3676,6 +3746,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     dispatchEvent,
     async close() {
       if (db) {
+        if (activeIsolateCaches && !activeIsolateCaches.purchasesSchemaReady && peekPurchasesSchema(db) === true) {
+          activeIsolateCaches.purchasesSchemaReady = true;
+        }
         registerVersionBlobStore(db, null);
         registerClickHouseReader(db, null);
         registerOpsAnalyticsSink(db, null);
@@ -3972,6 +4045,7 @@ async function handleAppInteractions(
     directory: node.directory,
     rest,
     ...(track ? { onBackground: track } : {}),
+    ...(node.isolateCaches ? { knownPublicKeys: node.isolateCaches.appPublicKeys } : {}),
     ...(node.activityLaunch
       ? { activity: (interaction, app) => node.activityLaunch!.own(interaction, app) }
       : {}),
@@ -4566,7 +4640,7 @@ async function queryGatewayClusterStatus(env: WorkerEnv) {
     ? Array.from({ length: sharedShardCount }, async (_, shardId) => {
         const name = sharedBucketName(shardId);
         try {
-          const stub = controlNs.get(controlNs.idFromName(name));
+          const stub = controlNs.get(controlNs.idFromName(name), ENAM_LOCATION_HINT);
           const res = await stub.fetch("https://gateway.internal/status", { method: "GET", headers });
           const body = await res.json().catch(() => null);
           return { name, shardId, ok: res.ok, status: body };
@@ -4580,7 +4654,7 @@ async function queryGatewayClusterStatus(env: WorkerEnv) {
     ? Array.from({ length: appPoolCount }, async (_, poolIndex) => {
         const name = appBucketNameByIndex(poolIndex);
         try {
-          const stub = controlNs.get(controlNs.idFromName(name));
+          const stub = controlNs.get(controlNs.idFromName(name), ENAM_LOCATION_HINT);
           const res = await stub.fetch("https://gateway.internal/status", { method: "GET", headers });
           const body = await res.json().catch(() => null);
           return { name, poolIndex, ok: res.ok, status: body };
@@ -4999,7 +5073,7 @@ export async function handleWorkerRequest(
         const shardId = body?.shardId ?? 0;
         if (!Number.isInteger(shardId) || shardId < 0) return jsonResponse({ ok: false, error: "invalid_shard" }, 400);
         const name = sharedBucketName(shardId);
-        const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name));
+        const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name), ENAM_LOCATION_HINT);
         const headers: Record<string, string> = { "content-type": "application/json" };
         if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
         const res = await stub.fetch("https://gateway.internal/reconnect", {
@@ -5780,7 +5854,7 @@ export async function runWorkerScheduled(
         Array.from({ length: sharedShardCount }, async (_, shardId) => {
           const name = sharedBucketName(shardId);
           try {
-            const stub = controlNs.get(controlNs.idFromName(name));
+            const stub = controlNs.get(controlNs.idFromName(name), ENAM_LOCATION_HINT);
             const start = (config: Record<string, unknown>) => stub.fetch("https://gateway.internal/start", {
               method: "POST",
               headers,
@@ -5871,7 +5945,7 @@ export async function runWorkerScheduled(
             const apps = buckets.get(bucketIndex) ?? [];
             const unresolved = unresolvedBuckets.get(bucketIndex) ?? [];
             try {
-              const stub = controlNs.get(controlNs.idFromName(name));
+              const stub = controlNs.get(controlNs.idFromName(name), ENAM_LOCATION_HINT);
               const res = await stub.fetch("https://gateway.internal/reconcile", {
                 method: "POST",
                 headers,

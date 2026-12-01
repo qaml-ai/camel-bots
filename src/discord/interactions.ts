@@ -87,6 +87,12 @@ export interface AppInteractionsOptions extends Omit<InteractionsOptions, "publi
   app: (applicationId: Snowflake) => Promise<{ publicKey: string; ready: boolean; bot: BotProfile | null } | null>;
   /** Every app's public key, read once at start (best effort): what verifies while `app` is too slow to answer. */
   publicKeys?: () => Promise<Iterable<[Snowflake, string]>>;
+  /**
+   * Optional plain-data cache of immutable `(applicationId -> publicKey)` shared across Worker isolate requests.
+   * When present and warm, Ed25519 signature verification (and PING PONGs) run without blocking on Postgres, while
+   * non-PING interactions still fetch `app(applicationId)` fresh before routing so disconnect/reassignment is immediate.
+   */
+  knownPublicKeys?: Map<Snowflake, string>;
   /** Answer the app's Activity buttons before a press is routed to bot code. */
   activity?: (interaction: RawInteraction, app: { id: Snowflake; bot: BotProfile }) => Promise<Response | null>;
 }
@@ -113,15 +119,58 @@ export function createAppInteractionHandler(options: AppInteractionsOptions): (r
   const activity = options.activity;
   const budget = options.routeBudgetMs ?? 1500;
   const onError = options.onError ?? ((error) => console.error("discord interaction:", error));
-  const known = new Map<Snowflake, string>();
+  const known = options.knownPublicKeys ?? new Map<Snowflake, string>();
+  const setKnownKey = (id: Snowflake, key: string) => {
+    if (known.has(id)) known.delete(id);
+    else if (known.size >= 4_096) {
+      const oldest = known.keys().next().value;
+      if (oldest !== undefined) known.delete(oldest);
+    }
+    known.set(id, key);
+  };
   if (options.publicKeys) {
-    void options.publicKeys().then((keys) => { for (const [id, key] of keys) if (!known.has(id)) known.set(id, key); }).catch(onError);
+    void options.publicKeys().then((keys) => { for (const [id, key] of keys) if (!known.has(id)) setKnownKey(id, key); }).catch(onError);
   }
   return async (request, applicationId) => {
     const received = Date.now();
     if (!isSnowflake(applicationId)) return new Response("unknown application", { status: 404 });
+    const cachedKey = known.get(applicationId);
+    if (cachedKey) {
+      let key: KeyObject;
+      try {
+        key = interactionPublicKey(cachedKey);
+      } catch {
+        known.delete(applicationId);
+        return new Response("unknown application", { status: 404 });
+      }
+      // Fast path: immutable Ed25519 publicKey is already warm in this isolate, so PINGs answer with 0 DB round-trips
+      // and commands/components verify immediately while `app(applicationId)` is fetched fresh before routing.
+      let lazyLookup: Promise<{ publicKey: string; ready: boolean; bot: BotProfile | null } | null> | undefined;
+      const getApp = () => (lazyLookup ??= options.app(applicationId).then((app) => {
+        if (app) setKnownKey(applicationId, app.publicKey);
+        else known.delete(applicationId);
+        return app;
+      }));
+      return respond(request, {
+        key,
+        applicationId,
+        received,
+        budgetMs: budget,
+        intercept: activity && (async interaction => {
+          if (!activityPressId(interaction)) return null;
+          const app = await getApp();
+          return app?.ready && app.bot ? activity(interaction, { id: applicationId, bot: app.bot }) : null;
+        }),
+        route: async (interaction) => {
+          const app = await getApp();
+          if (!app) return { ok: false, message: NOT_AVAILABLE };
+          if (!app.ready || !app.bot) return { ok: false, message: APP_NOT_READY };
+          return routeApp(options.directory, app.bot, interaction);
+        },
+      });
+    }
     const lookup = options.app(applicationId).then((app) => {
-      if (app) known.set(applicationId, app.publicKey);
+      if (app) setKnownKey(applicationId, app.publicKey);
       else known.delete(applicationId);
       return app;
     });

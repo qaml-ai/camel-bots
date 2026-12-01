@@ -320,7 +320,7 @@ export async function sendGatewayVoiceState(
   if (app === sharedAppId) {
     const shardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
     const shardId = sharedShardForGuild(guild, shardCount);
-    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(sharedBucketName(shardId)));
+    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(sharedBucketName(shardId)), { locationHint: "enam" });
     const res = await stub
       .fetch("https://gateway.internal/command", {
         method: "POST",
@@ -332,7 +332,7 @@ export async function sendGatewayVoiceState(
   }
 
   const bucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
-  const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)));
+  const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)), { locationHint: "enam" });
   const res = await stub
     .fetch("https://gateway.internal/command", {
       method: "POST",
@@ -365,7 +365,7 @@ export async function fetchGatewayVoiceOccupants(
   if (app === sharedAppId) {
     const shardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
     const shardId = sharedShardForGuild(guild, shardCount);
-    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(sharedBucketName(shardId)));
+    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(sharedBucketName(shardId)), { locationHint: "enam" });
     res = await stub
       .fetch("https://gateway.internal/voice/occupants", {
         method: "POST",
@@ -375,7 +375,7 @@ export async function fetchGatewayVoiceOccupants(
       .catch(() => null);
   } else {
     const bucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
-    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)));
+    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)), { locationHint: "enam" });
     res = await stub
       .fetch("https://gateway.internal/voice/occupants", {
         method: "POST",

@@ -343,7 +343,7 @@ export interface SyncedLimiter {
 
 export interface BotLimitsNamespaceLike {
   idFromName(name: string): { toString(): string };
-  get(id: { toString(): string }): { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+  get(id: { toString(): string }, options?: { locationHint?: string }): { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
 }
 
 /** How long one sync may take before the event goes on with the isolate's own windows. */
@@ -432,7 +432,7 @@ export function createBotLimitsSync(
       try {
         const headers: Record<string, string> = { "content-type": "application/json" };
         if (options.secret) headers["x-internal-secret"] = options.secret;
-        const stub = namespace.get(namespace.idFromName(bot));
+        const stub = namespace.get(namespace.idFromName(bot), { locationHint: "enam" });
         const res = await stub.fetch("https://bot-limits/sync", {
           method: "POST",
           headers,

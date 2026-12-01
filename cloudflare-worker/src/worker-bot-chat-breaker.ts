@@ -197,7 +197,7 @@ export class WorkerBotChatBreaker extends BotChatBreaker {
     try {
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (this.#secret) headers["x-internal-secret"] = this.#secret;
-      const stub = this.#namespace.get(this.#namespace.idFromName(`bot-chat:${channel}`));
+      const stub = this.#namespace.get(this.#namespace.idFromName(`bot-chat:${channel}`), { locationHint: "enam" });
       const res = await stub.fetch("https://bot-limits/sync", {
         method: "POST",
         headers,

@@ -31,13 +31,31 @@ export const firstDaysSql = (user: string, now = "now()") =>
     and (${now}::timestamptz at time zone 'utc')::date < (${user}.created_at at time zone 'utc')::date + ${FREE_TIER.firstDays})`;
 
 const purchasesSchema = new WeakMap<object, Promise<boolean>>();
+const purchasesSchemaResolved = new WeakMap<object, boolean>();
+
+/** Pre-seed `hasPurchasesSchema(db)` for a fresh per-request `db` pool when the isolate already verified the schema. */
+export function primePurchasesSchema(db: object, available: boolean): void {
+  purchasesSchemaResolved.set(db, available);
+  purchasesSchema.set(db, Promise.resolve(available));
+}
+
+/** Synchronous peek at whether `hasPurchasesSchema(db)` resolved `true` on this request's `db`. */
+export function peekPurchasesSchema(db: object): boolean | undefined {
+  return purchasesSchemaResolved.get(db);
+}
+
 export function hasPurchasesSchema(db: Db | Sql, sql: Db | Sql = db): Promise<boolean> {
   const cached = purchasesSchema.get(db);
   if (cached) return cached;
   const check = sql.query<{ ok: boolean }>(
     "select to_regclass('credit_purchases') is not null and to_regclass('credit_subscriptions') is not null as ok",
-  ).then(result => result.rows[0].ok).catch(error => {
+  ).then(result => {
+    const ok = Boolean(result.rows[0]?.ok);
+    purchasesSchemaResolved.set(db, ok);
+    return ok;
+  }).catch(error => {
     purchasesSchema.delete(db);
+    purchasesSchemaResolved.delete(db);
     throw error;
   });
   purchasesSchema.set(db, check);

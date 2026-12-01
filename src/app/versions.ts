@@ -24,6 +24,76 @@ export interface VersionsOptions {
   objects?: ObjectStore;
   /** When true (with `objects` configured), omit inline `script`, `source_map`, and `pages` in Postgres. */
   s3Only?: boolean;
+  /**
+   * Optional plain-data LRU cache of immutable frozen `BotVersion` bundles shared across requests in a
+   * Cloudflare Worker isolate (holds zero Promises or I/O handles).
+   */
+  bundleCache?: VersionBundleCache;
+}
+
+/**
+ * Plain-data byte- and entry-bounded LRU cache for immutable frozen `BotVersion` bundles.
+ * Safe to share across Cloudflare Worker requests inside a single isolate (holds no Promises or I/O handles).
+ */
+export class VersionBundleCache {
+  readonly #entries = new Map<string, { value: BotVersion; bytes: number }>();
+  #bytes = 0;
+  readonly maxBytes: number;
+  readonly maxEntries: number;
+
+  constructor(maxBytes = DEFAULT_VERSION_CACHE_BYTES, maxEntries = DEFAULT_VERSION_CACHE_ENTRIES) {
+    this.maxBytes = maxBytes;
+    this.maxEntries = maxEntries;
+  }
+
+  get size(): number {
+    return this.#entries.size;
+  }
+
+  get byteSize(): number {
+    return this.#bytes;
+  }
+
+  get(key: string): BotVersion | undefined {
+    const cached = this.#entries.get(key);
+    if (!cached) return undefined;
+    this.#entries.delete(key);
+    this.#entries.set(key, cached);
+    return cached.value;
+  }
+
+  set(value: BotVersion, alreadyFrozen = false): void {
+    const key = `${value.bot}/${value.version}`;
+    const cachedValue = alreadyFrozen ? value : structuredClone(value);
+    if (!alreadyFrozen) freeze(cachedValue);
+    // The source map counts twice: its text, and the runs it is parsed to once an error is mapped, which live as long
+    // as this object (src/runtime/source-map.ts: 12 bytes a run, about what a run takes as UTF-16 text).
+    const bytes = 2 * (
+      cachedValue.script.length
+      + 2 * (cachedValue.sourceMap?.length ?? 0)
+      + JSON.stringify(cachedValue.manifest).length
+      + (cachedValue.pages ? JSON.stringify(cachedValue.pages).length : 0)
+    );
+    const existing = this.#entries.get(key);
+    if (existing) {
+      this.#entries.delete(key);
+      this.#bytes -= existing.bytes;
+    }
+    if (bytes <= this.maxBytes && this.maxEntries > 0) {
+      while (this.#entries.size && (this.#bytes + bytes > this.maxBytes || this.#entries.size >= this.maxEntries)) {
+        const [oldest, entry] = this.#entries.entries().next().value!;
+        this.#entries.delete(oldest);
+        this.#bytes -= entry.bytes;
+      }
+      this.#entries.set(key, { value: cachedValue, bytes });
+      this.#bytes += bytes;
+    }
+  }
+
+  clear(): void {
+    this.#entries.clear();
+    this.#bytes = 0;
+  }
 }
 
 /**
@@ -88,21 +158,20 @@ export class Versions {
   readonly objects?: ObjectStore;
   private readonly s3Only: boolean;
   // Immutable bundles are shared to bound heap use during raids; the release pointer is always read fresh.
-  private readonly bundles = new Map<string, { value: BotVersion; bytes: number }>();
+  private readonly bundles: VersionBundleCache;
+  // Strictly per-instance (never shared across requests in Workers, avoiding cross-request I/O promise sharing).
   private readonly loading = new Map<string, Promise<BotVersion | null>>();
-  private bytes = 0;
-  private readonly maxBytes: number;
-  private readonly maxEntries: number;
   constructor(db: pg.Pool, maxBytesOrOptions: number | VersionsOptions = {}) {
     this.db = db;
     if (typeof maxBytesOrOptions === "number") {
-      this.maxBytes = maxBytesOrOptions;
-      this.maxEntries = DEFAULT_VERSION_CACHE_ENTRIES;
+      this.bundles = new VersionBundleCache(maxBytesOrOptions, DEFAULT_VERSION_CACHE_ENTRIES);
       this.objects = undefined;
       this.s3Only = false;
     } else {
-      this.maxBytes = maxBytesOrOptions.maxBytes ?? DEFAULT_VERSION_CACHE_BYTES;
-      this.maxEntries = maxBytesOrOptions.maxEntries ?? DEFAULT_VERSION_CACHE_ENTRIES;
+      this.bundles = maxBytesOrOptions.bundleCache ?? new VersionBundleCache(
+        maxBytesOrOptions.maxBytes ?? DEFAULT_VERSION_CACHE_BYTES,
+        maxBytesOrOptions.maxEntries ?? DEFAULT_VERSION_CACHE_ENTRIES,
+      );
       this.objects = maxBytesOrOptions.objects;
       this.s3Only = Boolean(maxBytesOrOptions.s3Only && maxBytesOrOptions.objects);
     }
@@ -113,26 +182,7 @@ export class Versions {
   }
 
   private cacheBundle(value: BotVersion, alreadyFrozen = false): void {
-    const key = `${value.bot}/${value.version}`;
-    const cachedValue = alreadyFrozen ? value : structuredClone(value);
-    if (!alreadyFrozen) freeze(cachedValue);
-    // The source map counts twice: its text, and the runs it is parsed to once an error is mapped, which live as long
-    // as this object (src/runtime/source-map.ts: 12 bytes a run, about what a run takes as UTF-16 text).
-    const bytes = 2 * (cachedValue.script.length + 2 * (cachedValue.sourceMap?.length ?? 0) + JSON.stringify(cachedValue.manifest).length + (cachedValue.pages ? JSON.stringify(cachedValue.pages).length : 0));
-    const existing = this.bundles.get(key);
-    if (existing) {
-      this.bundles.delete(key);
-      this.bytes -= existing.bytes;
-    }
-    if (bytes <= this.maxBytes && this.maxEntries > 0) {
-      while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= this.maxEntries)) {
-        const [oldest, entry] = this.bundles.entries().next().value!;
-        this.bundles.delete(oldest);
-        this.bytes -= entry.bytes;
-      }
-      this.bundles.set(key, { value: cachedValue, bytes });
-      this.bytes += bytes;
-    }
+    this.bundles.set(value, alreadyFrozen);
   }
 
   /** Routing reads fresh every event, including other-server presence; only immutable bundles are cached. */
@@ -158,11 +208,7 @@ export class Versions {
   shared(bot: string, version: number): Promise<BotVersion | null> {
     const key = `${bot}/${version}`;
     const cached = this.bundles.get(key);
-    if (cached) {
-      this.bundles.delete(key);
-      this.bundles.set(key, cached);
-      return Promise.resolve(cached.value);
-    }
+    if (cached) return Promise.resolve(cached);
     const pending = this.loading.get(key);
     if (pending) return pending;
     const load = this.get(bot, version).then(value => {
@@ -345,7 +391,6 @@ export class Versions {
   /** Clear the in-memory bundle LRU cache (used by tests exercising cold-cache loading). */
   clearCache(): void {
     this.bundles.clear();
-    this.bytes = 0;
   }
 }
 

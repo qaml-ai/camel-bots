@@ -66,7 +66,7 @@ export interface WorkflowStepLike {
 
 export interface DurableObjectNamespaceLikeForControl {
   idFromName(name: string): unknown;
-  get(id: unknown): FetcherLike;
+  get(id: unknown, options?: { locationHint?: string }): FetcherLike;
 }
 
 export interface GatewayWorkflowEnv {
@@ -226,7 +226,7 @@ export async function runGatewayWorkflow(
       if (!env.GATEWAY_CONTROL) {
         return { ok: false, reason: "no_control_binding" };
       }
-      const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(params.bucketName));
+      const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(params.bucketName), { locationHint: "enam" });
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
       const res = await stub.fetch("https://control.internal/rollover", {
@@ -276,7 +276,7 @@ async function runSingleGatewayCycle(ctx: {
 
   // Acquire a fresh DO stub on every connect/HTTP call so a transport error never permanently wedges retries.
   const getControlStub = (): FetcherLike =>
-    env.GATEWAY_CONTROL!.get(env.GATEWAY_CONTROL!.idFromName(params.bucketName));
+    env.GATEWAY_CONTROL!.get(env.GATEWAY_CONTROL!.idFromName(params.bucketName), { locationHint: "enam" });
 
   const openControlWs = options?.openControlWebSocket ?? defaultOpenControlWebSocket;
   const authHeaders: Record<string, string> = {};

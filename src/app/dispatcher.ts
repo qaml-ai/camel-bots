@@ -154,6 +154,13 @@ export interface DispatcherOptions {
   tierCapacity?: TierRolloutMode;
   team?: readonly string[];
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
+  /** Optional plain-data `(bot -> { owner, tier, at })` cache shared across requests in a Worker isolate (60s TTL). */
+  botTierCache?: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  /**
+   * When true (stateless Cloudflare Workers where `route()` and `runUncapped()` execute back-to-back in the same
+   * invocation with no cross-node forward), reuse the `releasedMetadata(bot)` read from `route()` inside `runUncapped()`.
+   */
+  reuseRoutedMetadata?: boolean;
   publicUrl?: string;
   copies?: ServerCopies;
   /** The bot's saved pictures for ctx.images.renderSvg. */
@@ -457,8 +464,8 @@ export class Dispatcher {
   /** This node is draining (Node.drain): its forwards don't wait for another owner to let a bot go. */
   draining = false;
   private readonly options: DispatcherOptions;
-  private readonly botTierCache = new Map<string, { owner: string | null; tier: PlanTier; at: number }>();
-  private tierCachePrunedAt = 0;
+  private readonly botTierCache: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  private tierCachePrunedAt = Date.now();
   /** Events running here, for drain. */
   readonly running = new Set<Promise<unknown>>();
   /**
@@ -490,7 +497,11 @@ export class Dispatcher {
   }
 
   private readonly feeds: Feeds;
-  constructor(options: DispatcherOptions) { this.options = options; this.feeds = options.feeds ?? new Feeds(options.db); }
+  constructor(options: DispatcherOptions) {
+    this.options = options;
+    this.botTierCache = options.botTierCache ?? new Map();
+    this.feeds = options.feeds ?? new Feeds(options.db);
+  }
 
   /** Run `event`, queued in its `place` in the bot's line (taken now when not given). */
   dispatch(event: BotEvent, place: Place = this.order.take(event.bot), signal?: AbortSignal): Promise<Dispatched> {
@@ -563,7 +574,7 @@ export class Dispatcher {
     }
     if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     try {
-      return await this.runOnce(event, place, signal);
+      return await this.runOnce(event, place, signal, this.options.reuseRoutedMetadata ? version : undefined);
     } catch (error) {
       if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
       // Its sender retries it (src/app/inbox.ts): an interaction keeps its "thinking…" until then, or until `giveUp`.
@@ -853,9 +864,9 @@ export class Dispatcher {
    * inbox retries it while it still waits here; before (2026-10-19's backlog), each retry queued one more copy behind
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
-  private runOnce(event: BotEvent, place?: Place, signal?: AbortSignal): Promise<Dispatched> {
+  private runOnce(event: BotEvent, place?: Place, signal?: AbortSignal, prefetchedMetadata?: VersionMetadata): Promise<Dispatched> {
     const delivery = "delivery" in event ? event.delivery : undefined;
-    if (!delivery) return this.runHere(event, place, signal);
+    if (!delivery) return this.runHere(event, place, signal, prefetchedMetadata);
     const key = `${event.bot}\n${delivery}`;
     const running = this.delivering.get(key);
     if (running) {
@@ -863,7 +874,7 @@ export class Dispatcher {
       place?.go();
       return running;
     }
-    const run = this.runHere(event, place, signal).finally(() => this.delivering.delete(key));
+    const run = this.runHere(event, place, signal, prefetchedMetadata).finally(() => this.delivering.delete(key));
     this.delivering.set(key, run);
     return run;
   }
@@ -895,11 +906,11 @@ export class Dispatcher {
     if (!queue.users && !queue.queued && this.storageTurns.get(key) === queue) this.storageTurns.delete(key);
   }
 
-  private async runHere(event: BotEvent, place?: Place, signal?: AbortSignal): Promise<Dispatched> {
+  private async runHere(event: BotEvent, place?: Place, signal?: AbortSignal, prefetchedMetadata?: VersionMetadata): Promise<Dispatched> {
     if (signal?.aborted) { place?.go(); return { ran: false, reason: "invocation lease fenced", retry: true }; }
     const release = this.reservePage(event);
     if (!release) { place?.go(); return { ran: false, reason: "page_calls_queued" }; }
-    try { return await this.runUncapped(event, place, signal); }
+    try { return await this.runUncapped(event, place, signal, prefetchedMetadata); }
     catch (error) {
       if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
       if (error instanceof TurnExpired) return { ran: false, reason: "page_call_expired" };
@@ -911,7 +922,7 @@ export class Dispatcher {
     } finally { release(); }
   }
 
-  private async runUncapped(event: BotEvent, place?: Place, signal?: AbortSignal): Promise<Dispatched> {
+  private async runUncapped(event: BotEvent, place?: Place, signal?: AbortSignal, prefetchedMetadata?: VersionMetadata): Promise<Dispatched> {
     if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     const database = await this.options.store.open(event.bot);
     const backlog = this.storageTurns.get(event.bot) ?? database;
@@ -925,8 +936,8 @@ export class Dispatcher {
       console.log(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: "bot_overloaded" }));
       return { ran: false, reason: "bot_overloaded", recorded: true };
     }
-    // Keep the old single-database path's order: open, shed, then read the released version.
-    const metadata = await this.options.versions.releasedMetadata(event.bot);
+    // Reuse the release metadata already read in `route()` when present (eliminates a redundant PG round-trip per event).
+    const metadata = prefetchedMetadata ?? await this.options.versions.releasedMetadata(event.bot);
     if (!metadata) return { ran: false, reason: "the bot has no released version" };
     if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
     if (metadata.storage === "server" || metadata.hasMigrations || this.storageTurns.has(event.bot)) {
@@ -959,6 +970,11 @@ export class Dispatcher {
         owner = rows[0]?.owner ?? null;
         if (owner) tier = resolvePlanTier ? await resolvePlanTier(owner) : await activeOwnerTier(db, owner);
         entry = { owner, tier, at: now };
+        if (this.botTierCache.has(bot)) this.botTierCache.delete(bot);
+        else if (this.botTierCache.size >= 4_096) {
+          const oldest = this.botTierCache.keys().next().value;
+          if (oldest !== undefined) this.botTierCache.delete(oldest);
+        }
         this.botTierCache.set(bot, entry);
       }
       ({ owner, tier } = entry);
