@@ -279,7 +279,7 @@
     "APP_GATEWAY_POOLS": "16",
     "GATEWAY_CRON_ENABLED": "true",
     "APP_POOL_COUNT": "16",
-    "SHARED_GATEWAY_BACKEND": "do",
+    "SHARED_GATEWAY_BACKEND": "workflow",
     "APP_GATEWAY_BACKEND": "workflow",
     "GATEWAY_APP_BUCKETS": "64",
     "WORKER_ORIGIN": "https://bots.camelai.com"
