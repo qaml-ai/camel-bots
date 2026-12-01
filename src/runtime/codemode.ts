@@ -225,8 +225,10 @@ export async function executeCode(options: {
     return guestResult(result, maxOutputCharacters);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
-    // The guest's own deadline can report just before this side's timer fires.
-    if (performance.now() - started >= maxTimeoutMs) throw new Error(timedOut());
+    // The guest's own deadline can report just before this side's timer fires (including when `started` shifted on `"started"`).
+    if (performance.now() - started >= maxTimeoutMs || /^Codemode timed out\b/.test(errorText(error))) {
+      throw new Error(timedOut());
+    }
     throw error;
   } finally {
     clearTimeout(timer);
