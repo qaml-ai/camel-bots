@@ -21,6 +21,7 @@ import type { DurableObjectStateLike, HibernatableWebSocketLike } from "./gatewa
 
 export { BotLimitsDO } from "./bot-limits-do.ts";
 export { PublicRateLimitDO } from "./public-rate-limit-do.ts";
+export { SchedulerDO } from "./scheduler-do.ts";
 
 export class GatewayControlDO extends DurableObject<GatewayControlEnv> {
   readonly #impl: GatewayControlDOImpl;

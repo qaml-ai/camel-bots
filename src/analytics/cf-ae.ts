@@ -4,7 +4,79 @@ import { parseClickHouseTimestamp } from "./clickhouse.ts";
 const IDENTIFIER = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
 const MAX_INGEST_BATCH = 200; // Cloudflare WAE allows at most 250 writeDataPoint() calls per Worker invocation.
 
+/** Minimal Cloudflare Workers Analytics Engine dataset binding shape. */
+export interface AnalyticsEngineDatasetLike {
+  writeDataPoint(point: { indexes?: string[]; blobs?: string[]; doubles?: number[] }): void;
+}
+
+function classifyBotEventUsage(ev: BotEventRowInput): string {
+  if (!ev.ok) return "failed";
+  if (ev.kind === "agent" || ev.kind === "tool") return "ai";
+  const acted = ev.acted === null || ev.acted === undefined ? null : Boolean(ev.acted);
+  const worked = ev.worked === null || ev.worked === undefined ? null : Boolean(ev.worked);
+  if (ev.kind === "command" || ev.kind === "interaction" || acted === true) return "used";
+  if (acted === false && worked === true) return "quiet";
+  if (acted === null) return "untracked";
+  return "heard";
+}
+
+function classifyBotEventErrorKind(error: string | null | undefined): string {
+  if (!error) return "";
+  const firstLine = error.split("\n")[0] ?? "";
+  return firstLine
+    .replace(/[0-9a-fA-F]{8,}/g, "X")
+    .replace(/[0-9]+/g, "N")
+    .slice(0, 100);
+}
+
+/** Encodes a `BotEventRowInput` into the exact `camel_bots_events` WAE schema used by `workerd` and `cf-ae-reads.ts`. */
+export function encodeBotEventDataPoint(ev: BotEventRowInput): {
+  indexes: string[];
+  blobs: string[];
+  doubles: number[];
+} {
+  const okNum = ev.ok ? 1 : 0;
+  const actedNum = ev.acted === null || ev.acted === undefined ? -1 : ev.acted ? 1 : 0;
+  const workedNum = ev.worked === null || ev.worked === undefined ? -1 : ev.worked ? 1 : 0;
+  const atMs =
+    ev.at instanceof Date
+      ? ev.at.getTime()
+      : typeof ev.at === "number"
+        ? ev.at
+        : typeof ev.at === "string"
+          ? Date.parse(ev.at) || Date.now()
+          : Date.now();
+  return {
+    indexes: [ev.bot.slice(0, 96)],
+    blobs: [
+      ev.bot,                                              // blob1: bot
+      ev.kind,                                             // blob2: kind
+      classifyBotEventUsage(ev),                           // blob3: usage
+      ev.reason ?? "",                                     // blob4: reason
+      ev.user_id ?? "",                                    // blob5: user_id
+      ev.channel ?? "",                                    // blob6: channel
+      ev.guild ?? "",                                      // blob7: guild
+      okNum === 0 ? classifyBotEventErrorKind(ev.error) : "", // blob8: error_kind
+      ev.error ? ev.error.slice(0, 300) : "",              // blob9: error (clipped)
+      ev.node ?? "",                                       // blob10: node
+      ev.name ? ev.name.slice(0, 100) : "",                // blob11: name
+      ev.id !== undefined && ev.id !== null ? String(ev.id) : "", // blob12: event_id
+    ],
+    doubles: [
+      okNum,                                               // double1: ok
+      Number.isFinite(ev.wall_ms) ? Number(ev.wall_ms) : 0, // double2: wall_ms
+      ev.cpu_ms !== null && ev.cpu_ms !== undefined && Number.isFinite(ev.cpu_ms) ? Number(ev.cpu_ms) : -1, // double3: cpu_ms
+      actedNum,                                            // double4: acted
+      workedNum,                                           // double5: worked
+      typeof ev.version === "number" && Number.isFinite(ev.version) ? ev.version : 0, // double6: version
+      atMs,                                                // double7: at_ms
+    ],
+  };
+}
+
 export interface CfAnalyticsConfig {
+  /** Direct in-process Workers Analytics Engine dataset binding (0 ms write, skips HTTP hop to `workerd`). */
+  directDataset?: AnalyticsEngineDatasetLike;
   /** Worker ingest endpoint URL (e.g. https://camel-bots-workerd.<subdomain>.workers.dev/v1/analytics/ingest). */
   ingestUrl?: string;
   /** Bearer token for the Worker ingest endpoint (matches WORKERD_AUTH_TOKEN on the Cloudflare Worker). */
@@ -94,11 +166,14 @@ export class CfAnalyticsClient {
   readonly accountId: string | undefined;
   readonly dataset: string;
   readonly timeoutMs: number;
+  private readonly directDataset: AnalyticsEngineDatasetLike | undefined;
+  private directWritesCount = 0;
   private readonly ingestToken: string | undefined;
   private readonly apiToken: string | undefined;
   private readonly fetchImpl: typeof globalThis.fetch;
 
   constructor(config: CfAnalyticsConfig) {
+    this.directDataset = config.directDataset;
     this.ingestUrl = config.ingestUrl?.replace(/\/$/, "");
     this.ingestToken = config.ingestToken;
     this.accountId = config.accountId;
@@ -109,7 +184,7 @@ export class CfAnalyticsClient {
   }
 
   get canWrite(): boolean {
-    return Boolean(this.ingestUrl);
+    return Boolean(this.directDataset || this.ingestUrl);
   }
 
   get canRead(): boolean {
@@ -118,10 +193,24 @@ export class CfAnalyticsClient {
 
   /** Ingest bot event rows in chunks of <= 200 (under WAE's 250 writeDataPoint/invocation limit). */
   async ingestBotEvents(rows: readonly BotEventRowInput[]): Promise<number> {
-    if (!this.ingestUrl || rows.length === 0) return 0;
+    if (rows.length === 0) return 0;
     let totalAccepted = 0;
-    for (let i = 0; i < rows.length; i += MAX_INGEST_BATCH) {
-      const slice = rows.slice(i, i + MAX_INGEST_BATCH);
+    let remaining = rows;
+    if (this.directDataset && this.directWritesCount < MAX_INGEST_BATCH) {
+      const budget = MAX_INGEST_BATCH - this.directWritesCount;
+      const directSlice = rows.slice(0, budget);
+      for (const ev of directSlice) {
+        if (!ev.bot || !ev.kind) continue;
+        this.directDataset.writeDataPoint(encodeBotEventDataPoint(ev));
+        this.directWritesCount++;
+        totalAccepted++;
+      }
+      remaining = rows.slice(directSlice.length);
+      if (remaining.length === 0) return totalAccepted;
+    }
+    if (!this.ingestUrl) return totalAccepted;
+    for (let i = 0; i < remaining.length; i += MAX_INGEST_BATCH) {
+      const slice = remaining.slice(i, i + MAX_INGEST_BATCH);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       timer.unref?.();

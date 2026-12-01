@@ -29,7 +29,17 @@ export interface VersionsOptions {
    * Cloudflare Worker isolate (holds zero Promises or I/O handles).
    */
   bundleCache?: VersionBundleCache;
+  /**
+   * Optional short-TTL (15s) plain-data cache of `releasedMetadata(bot)` shared across requests in a Worker isolate.
+   * Invalidated immediately on local `release()` / `fillHandlers()`.
+   */
+  releasedMetaCache?: Map<string, { value: VersionMetadata | null; expiresAt: number }>;
+  /** TTL for `releasedMetaCache` entries (default: 15,000 ms). */
+  releasedMetaTtlMs?: number;
 }
+
+const DEFAULT_RELEASED_META_TTL_MS = 15_000;
+const RELEASED_META_MAX_ENTRIES = 2_048;
 
 /**
  * Plain-data byte- and entry-bounded LRU cache for immutable frozen `BotVersion` bundles.
@@ -157,14 +167,18 @@ export class Versions {
   private readonly db: pg.Pool;
   readonly objects?: ObjectStore;
   private readonly s3Only: boolean;
-  // Immutable bundles are shared to bound heap use during raids; the release pointer is always read fresh.
+  // Immutable bundles are shared to bound heap use during raids; the release pointer is always read fresh unless a short-TTL isolate cache is provided.
   private readonly bundles: VersionBundleCache;
+  private readonly releasedMetaCache?: Map<string, { value: VersionMetadata | null; expiresAt: number }>;
+  private readonly releasedMetaTtlMs: number;
   // Strictly per-instance (never shared across requests in Workers, avoiding cross-request I/O promise sharing).
   private readonly loading = new Map<string, Promise<BotVersion | null>>();
   constructor(db: pg.Pool, maxBytesOrOptions: number | VersionsOptions = {}) {
     this.db = db;
     if (typeof maxBytesOrOptions === "number") {
       this.bundles = new VersionBundleCache(maxBytesOrOptions, DEFAULT_VERSION_CACHE_ENTRIES);
+      this.releasedMetaCache = undefined;
+      this.releasedMetaTtlMs = DEFAULT_RELEASED_META_TTL_MS;
       this.objects = undefined;
       this.s3Only = false;
     } else {
@@ -172,6 +186,8 @@ export class Versions {
         maxBytesOrOptions.maxBytes ?? DEFAULT_VERSION_CACHE_BYTES,
         maxBytesOrOptions.maxEntries ?? DEFAULT_VERSION_CACHE_ENTRIES,
       );
+      this.releasedMetaCache = maxBytesOrOptions.releasedMetaCache;
+      this.releasedMetaTtlMs = maxBytesOrOptions.releasedMetaTtlMs ?? DEFAULT_RELEASED_META_TTL_MS;
       this.objects = maxBytesOrOptions.objects;
       this.s3Only = Boolean(maxBytesOrOptions.s3Only && maxBytesOrOptions.objects);
     }
@@ -185,15 +201,25 @@ export class Versions {
     this.bundles.set(value, alreadyFrozen);
   }
 
-  /** Routing reads fresh every event, including other-server presence; only immutable bundles are cached. */
+  /** Routing reads fresh unless a short-TTL isolate cache is configured; immutable bundles are always LRU-cached. */
   async releasedMetadata(bot: string): Promise<VersionMetadata | null> {
+    if (this.releasedMetaCache) {
+      const now = Date.now();
+      const hit = this.releasedMetaCache.get(bot);
+      if (hit && hit.expiresAt > now) {
+        this.releasedMetaCache.delete(bot);
+        this.releasedMetaCache.set(bot, hit);
+        return hit.value;
+      }
+      if (hit) this.releasedMetaCache.delete(bot);
+    }
     const { rows } = await this.db.query(`select v.version, v.handlers, v.manifest ->> 'storage' as storage,
       (v.manifest ? 'migrations' or v.manifest ? 'sharedMigrations') as has_migrations,
       exists (select 1 from bot_public_servers s where s.bot = r.bot) as has_other_servers,
       exists (select 1 from bot_public_links l where l.bot = r.bot and l."on" and l.blocked_at is null) as public_link_on,
       exists (select 1 from bot_public_links l where l.bot = r.bot and l.blocked_at is not null) as public_blocked from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
-    return rows[0] ? {
+    const result: VersionMetadata | null = rows[0] ? {
       version: rows[0].version,
       ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}),
       ...(rows[0].storage === "bot" || rows[0].storage === "server" ? { storage: rows[0].storage } : {}),
@@ -202,6 +228,15 @@ export class Versions {
       ...(rows[0].public_link_on ? { publicLinkOn: true as const } : {}),
       ...(rows[0].has_migrations ? { hasMigrations: true as const } : {}),
     } : null;
+    if (this.releasedMetaCache) {
+      if (this.releasedMetaCache.has(bot)) this.releasedMetaCache.delete(bot);
+      else if (this.releasedMetaCache.size >= RELEASED_META_MAX_ENTRIES) {
+        const oldest = this.releasedMetaCache.keys().next().value;
+        if (oldest !== undefined) this.releasedMetaCache.delete(oldest);
+      }
+      this.releasedMetaCache.set(bot, { value: result, expiresAt: Date.now() + this.releasedMetaTtlMs });
+    }
+    return result;
   }
 
   /** One load per bundle at a time; LRU bounds retained UTF-16 payload and entry overhead. */
@@ -317,6 +352,7 @@ export class Versions {
    */
   async fillHandlers(bot: string, version: number, handlers: HandlerName[]): Promise<boolean> {
     const { rowCount } = await this.db.query("update bot_versions set handlers = $3 where bot = $1 and version = $2 and handlers is null", [bot, version, handlers]);
+    if (rowCount) this.releasedMetaCache?.delete(bot);
     return !!rowCount;
   }
 
@@ -340,6 +376,7 @@ export class Versions {
           (select 1 from bot_versions where bot = $1 and version = $2 and parent_version = $3)`, [bot, version, healBase]);
       if (!rowCount) throw new Error("The heal base is no longer live");
       await client.query(RECORD_RELEASED, [bot, version]);
+      this.releasedMetaCache?.delete(bot);
       return (await this.get(bot, version, client))!;
     }
     const { rowCount } = await client.query(`
@@ -348,6 +385,7 @@ export class Versions {
     if (!rowCount) throw new Error(`Bot ${bot} has no version ${version}`);
     // A shared bot's briefs (src/api/bot-managers.ts): this release names those whose saved code it first takes in.
     await client.query(RECORD_RELEASED, [bot, version]);
+    this.releasedMetaCache?.delete(bot);
     return (await this.get(bot, version, client))!;
   }
 

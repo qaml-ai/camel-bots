@@ -353,3 +353,377 @@ describe("Tier 1 hot-path isolate caches and enam locationHint", () => {
     ]);
   });
 });
+
+import { CfAnalyticsClient, type AnalyticsEngineDatasetLike } from "../src/analytics/cf-ae.ts";
+import { createDirectoryHotCache, PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { DiscordApps, type ReadyAppCacheEntry } from "../src/discord/apps.ts";
+import { SchedulerDO } from "../cloudflare-worker/src/scheduler-do.ts";
+import type { DurableObjectStateLike, DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-protocol.ts";
+import { WorkerAesTokenVault } from "../cloudflare-worker/src/worker-node.ts";
+
+class SimpleStorage implements DurableObjectStorageLike {
+  readonly data = new Map<string, unknown>();
+  alarm: number | null = null;
+  setAlarmCalls = 0;
+  async get<T = unknown>(key: string) { return this.data.get(key) as T | undefined; }
+  async put<T = unknown>(key: string, value: T) { this.data.set(key, value); }
+  async delete(key: string | string[]) {
+    if (Array.isArray(key)) { let n = 0; for (const k of key) if (this.data.delete(k)) n++; return n; }
+    return this.data.delete(key);
+  }
+  async list<T = unknown>() { return new Map<string, T>(); }
+  async getAlarm() { return this.alarm; }
+  async setAlarm(t: number | Date) { this.setAlarmCalls++; this.alarm = typeof t === "number" ? t : t.getTime(); }
+  async deleteAlarm() { this.alarm = null; }
+}
+
+describe("Tier 2 zero-PG hot path, direct WAE binding, and SchedulerDO dynamic alarms", () => {
+  it("CfAnalyticsClient writes directly to BOT_EVENTS_AE dataset with zero HTTP calls", async () => {
+    const written: Array<{ indexes?: string[]; blobs?: string[]; doubles?: number[] }> = [];
+    const directDataset: AnalyticsEngineDatasetLike = {
+      writeDataPoint(point) { written.push(point); },
+    };
+    let fetchCalled = false;
+    const client = new CfAnalyticsClient({
+      directDataset,
+      ingestUrl: "https://should-not-be-called.example/v1/analytics/ingest",
+      fetch: async () => { fetchCalled = true; return new Response("no", { status: 500 }); },
+    });
+    assert.equal(client.canWrite, true);
+    const accepted = await client.ingestBotEvents([
+      {
+        id: 42,
+        bot: "bot-ae-1",
+        version: 3,
+        kind: "command",
+        name: "ping",
+        guild: "111",
+        channel: "222",
+        user_id: "333",
+        ok: true,
+        reason: null,
+        error: null,
+        user_chose: null,
+        wall_ms: 12,
+        cpu_ms: 2,
+        acted: true,
+        worked: false,
+        node: "cf-worker",
+        at: new Date("2026-12-01T14:00:00Z"),
+      },
+    ]);
+    assert.equal(accepted, 1);
+    assert.equal(fetchCalled, false, "direct BOT_EVENTS_AE binding must skip HTTP ingest hop");
+    assert.equal(written.length, 1);
+    assert.equal(written[0]!.blobs?.[0], "bot-ae-1");
+    assert.equal(written[0]!.blobs?.[2], "used");
+    assert.equal(written[0]!.doubles?.[0], 1);
+  });
+
+  it("DirectoryHotCache caches appBot, binding, bot, and guildBots across requests and invalidates on mutations", async () => {
+    const cache = createDirectoryHotCache(15_000);
+    let reads = 0;
+    const fakeDb = {
+      async query(sql: string) {
+        if (sql.trimStart().startsWith("select ")) reads++;
+        if (sql.includes("from discord_bots b left join bot_releases")) {
+          return { rows: [{ bot: "b1", name: "Bot1", description: null, prefix: null, app: "app1", handlers: ["message"], message_events: null }], rowCount: 1 };
+        }
+        if (sql.includes("from discord_bindings where bot = $1 and guild = $2")) {
+          return { rows: [{ channels: ["c1"], all_channels: false, all_auto: false, all_joined: false }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      async connect() {
+        return {
+          query: async (sql: string) => {
+            if (sql.includes("from discord_bots b where b.bot = $1")) {
+              return { rows: [{ bot: "b1", name: "Bot1", description: null, prefix: null, app: "app1" }], rowCount: 1 };
+            }
+            return { rows: [], rowCount: 1 };
+          },
+          release() {},
+        };
+      },
+    } as unknown as pg.Pool;
+
+    const d1 = new PgBotDirectory(fakeDb, undefined, fakeDb, cache);
+    const appBot1 = await d1.appBot("app1");
+    assert.equal(appBot1?.id, "b1");
+    const bind1 = await d1.binding("b1", "g1");
+    assert.deepEqual(bind1?.channels, ["c1"]);
+    // `appBot()` also warmed `bot("b1")` -> 0 extra DB reads!
+    const profile1 = await d1.bot("b1");
+    assert.equal(profile1?.id, "b1");
+    assert.equal(reads, 2);
+
+    // Separate PgBotDirectory instance over shared cache -> 0 DB reads!
+    const d2 = new PgBotDirectory(fakeDb, undefined, fakeDb, cache);
+    assert.equal((await d2.appBot("app1"))?.id, "b1");
+    assert.deepEqual((await d2.binding("b1", "g1"))?.channels, ["c1"]);
+    assert.equal((await d2.bot("b1"))?.id, "b1");
+    assert.equal(reads, 2, "warm directory reads must hit DirectoryHotCache");
+
+    // Mutation (`unbind`) immediately invalidates binding & guildBots!
+    await d2.unbind("b1", "g1");
+    await d2.binding("b1", "g1");
+    assert.equal(reads, 3, "unbind must invalidate cached binding immediately");
+  });
+
+  it("DiscordApps caches ready app metadata & in-memory token across requests and invalidates on markNeedsToken", async () => {
+    const keyHex = "22".repeat(32);
+    const vault = new WorkerAesTokenVault(keyHex);
+    const sealed = await vault.seal("app-77", "secret-bot-token");
+    const readyAppCache = new Map<string, { value: ReadyAppCacheEntry | null; expiresAt: number }>();
+    let dbReads = 0;
+
+    const fakeDb = {
+      async query(sql: string) {
+        if (sql.startsWith("select status, token")) {
+          dbReads++;
+          return {
+            rows: [{ status: "ready", token: sealed, token_generation: 3, bot_user_id: "u77", name: "App77", owner: "o77" }],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+    } as unknown as pg.Pool;
+
+    const apps1 = new DiscordApps({
+      db: fakeDb,
+      vault,
+      publicUrl: "https://bots.camelai.com",
+      sharedApplicationId: "999",
+      readyAppCache,
+    });
+    const r1 = await apps1.readReadyApp("app-77");
+    assert.equal(r1?.token, "secret-bot-token");
+    assert.equal(dbReads, 1);
+
+    // Separate DiscordApps instance over shared cache -> 0 DB reads AND 0 AES decrypts!
+    const apps2 = new DiscordApps({
+      db: fakeDb,
+      vault: {
+        seal: vault.seal.bind(vault),
+        open: async () => { throw new Error("vault.open should not be called on cache hit"); },
+      },
+      publicUrl: "https://bots.camelai.com",
+      sharedApplicationId: "999",
+      readyAppCache,
+    });
+    const client = await apps2.client("app-77");
+    assert.equal(client.token, "secret-bot-token");
+    assert.equal(client.generation, 3);
+    assert.equal(dbReads, 1);
+
+    // markNeedsToken invalidates immediately
+    await apps2.markNeedsToken("app-77", 3, "4004");
+    assert.equal(readyAppCache.has("app-77"), false);
+  });
+
+  it("directGatewayDispatch skips nodes & event_inbox on happy path, deduplicates rapid replays, and falls back to event_inbox on retry", async () => {
+    const caches = createWorkerIsolateCaches();
+    const sqlLog: string[] = [];
+    const dispatched: string[] = [];
+    let shouldRetry = false;
+
+    const db = {
+      async query(sql: string) {
+        sqlLog.push(sql.trim().toLowerCase());
+        if (sql.includes("from discord_bindings g join discord_bots b")) {
+          return {
+            rows: [
+              {
+                bot: "b-direct",
+                name: "DirectBot",
+                description: null,
+                prefix: null,
+                app: null,
+                channels: ["200000000000000001"],
+                all_channels: false,
+                all_auto: false,
+                capabilities: null,
+                manifest: null,
+                handlers: ["message"],
+              },
+            ],
+            rowCount: 1,
+          };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      async end() {},
+    } as unknown as pg.Pool;
+
+    const env: WorkerEnv = {
+      INTERNAL_SECRET: "sec-direct",
+      DISCORD_APPLICATION_ID: "500000000000000001",
+      DISCORD_TOKEN: "tok",
+    };
+
+    const sendMsg = (id: string) =>
+      handleWorkerRequest(
+        new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-internal-secret": "sec-direct" },
+          body: JSON.stringify({
+            source: "shared",
+            shardId: 0,
+            totalShards: 1,
+            type: "MESSAGE_CREATE",
+            data: {
+              id,
+              channel_id: "200000000000000001",
+              guild_id: "100000000000000001",
+              author: { id: "300000000000000001", username: "Ana" },
+              content: "hello",
+              mentions: [],
+              mention_roles: [],
+            },
+            meta: { session: "s1", seq: 1 },
+            receivedAt: Date.now(),
+          }),
+        }),
+        env,
+        undefined,
+        {
+          db,
+          isolateCaches: caches,
+          directGatewayDispatch: true,
+          onDispatchEvent: async (ev, deliveryKey) => {
+            dispatched.push(`${ev.bot}:${deliveryKey}`);
+            if (shouldRetry) return { ran: false, reason: "transient", retry: true };
+            return { ran: true, node: "cf-worker", outcome: { ok: true, wallMs: 1, logs: [] } };
+          },
+        },
+      );
+
+    // 1. Happy path: 0 inserts into `nodes`, 0 inserts into `event_inbox`!
+    const r1 = await sendMsg("900000000000000001");
+    assert.equal(r1.status, 200);
+    assert.equal(dispatched.length, 1);
+    assert.equal(sqlLog.some((s) => s.includes("into nodes") || s.includes("event_inbox")), false, "happy-path direct dispatch must skip nodes & event_inbox");
+
+    // 2. Rapid same-isolate replay of exact same message ID is deduplicated with 0 dispatch & 0 PG queries!
+    const sqlCountBeforeReplay = sqlLog.length;
+    const rReplay = await sendMsg("900000000000000001");
+    assert.equal(rReplay.status, 200);
+    assert.equal((await rReplay.json() as { accepted: boolean }).accepted, false);
+    assert.equal(dispatched.length, 1);
+    assert.equal(sqlLog.length, sqlCountBeforeReplay, "warm replay must execute 0 PG queries");
+
+    // 3. Retryable failure falls back durably to `event_inbox`!
+    shouldRetry = true;
+    const rRetry = await sendMsg("900000000000000002");
+    assert.equal(rRetry.status, 200);
+    assert.equal(sqlLog.some((s) => s.includes("insert into event_inbox")), true, "retryable failure must fall back to event_inbox");
+  });
+
+  it("SchedulerDO deduplicates /arm writes, re-arms from nextDueMs on alarm(), and suppresses 5s polling in runWorkerScheduled", async () => {
+    let clock = 1_700_000_000_000;
+    const storage = new SimpleStorage();
+    let tickCount = 0;
+    let nextDueResponse: number | null = 12_000;
+
+    const ctx: DurableObjectStateLike = {
+      storage,
+      waitUntil(p) { void p.catch(() => {}); },
+    };
+    const scheduler = new SchedulerDO(
+      ctx,
+      {
+        INTERNAL_SECRET: "sec-sched",
+        DISPATCH_SERVICE: {
+          fetch: async (input) => {
+            const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+            assert.ok(url.endsWith("/_internal/scheduler/tick"));
+            tickCount++;
+            return new Response(JSON.stringify({ ok: true, claimed: 2, nextDueMs: nextDueResponse }), {
+              headers: { "content-type": "application/json" },
+            });
+          },
+        },
+      },
+      { now: () => clock },
+    );
+
+    // Auth fail-closed
+    const denied = await scheduler.fetch(new Request("https://scheduler.internal/status"));
+    assert.equal(denied.status, 403);
+
+    // Arm at +10s -> writes alarm once; arming later (+20s) skips redundant storage write!
+    const arm1 = await scheduler.fetch(
+      new Request("https://scheduler.internal/arm", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-sched" },
+        body: JSON.stringify({ atMs: clock + 10_000 }),
+      }),
+    );
+    assert.equal(arm1.status, 200);
+    assert.equal(storage.setAlarmCalls, 1);
+
+    const armLater = await scheduler.fetch(
+      new Request("https://scheduler.internal/arm", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-sched" },
+        body: JSON.stringify({ atMs: clock + 20_000 }),
+      }),
+    );
+    assert.equal((await armLater.json() as { armed: boolean }).armed, false);
+    assert.equal(storage.setAlarmCalls, 1, "later alarm must not overwrite earlier armed alarm");
+
+    // Alarm fires -> runs /_internal/scheduler/tick and re-arms for nextDueMs (12s)
+    clock += 10_000;
+    await scheduler.alarm();
+    assert.equal(tickCount, 1);
+    assert.equal(storage.alarm, clock + 12_000);
+
+    // When nextDueMs >= 60s, no alarm is armed (minute cron reconciles it -> 0 idle wakeups!)
+    nextDueResponse = 120_000;
+    clock += 12_000;
+    await scheduler.alarm();
+    assert.equal(tickCount, 2);
+    assert.equal(storage.setAlarmCalls, 2, "far-future schedule (>=60s) must rely on minute cron, not arm an alarm");
+
+    // When nextDueMs is null (idle), no alarm is armed (0 idle polling!)
+    nextDueResponse = null;
+    clock += 60_000;
+    await scheduler.alarm();
+    assert.equal(tickCount, 3);
+    assert.equal(storage.setAlarmCalls, 2, "idle scheduler must arm zero alarms");
+
+    // runWorkerScheduled with SCHEDULER bound skips the 11×5s schedule_claim queue jobs!
+    const sentFast: unknown[] = [];
+    const sentSlow: unknown[] = [];
+    const schedCalls: string[] = [];
+    await runWorkerScheduled(
+      { cron: "* * * * *", scheduledTime: clock },
+      {
+        INTERNAL_SECRET: "sec-sched",
+        JOBS_QUEUE: {
+          send: async (b) => { sentFast.push(b); },
+          sendBatch: async (items) => { for (const i of items) sentFast.push(i.body); },
+        },
+        SLOW_QUEUE: {
+          send: async (b) => { sentSlow.push(b); },
+          sendBatch: async (items) => { for (const i of items) sentSlow.push(i.body); },
+        },
+        SCHEDULER: {
+          idFromName: (name) => ({ name, toString: () => name }),
+          get: () => ({
+            fetch: async (input) => {
+              schedCalls.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+              return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+            },
+          }),
+        },
+      },
+    );
+    assert.equal(
+      sentFast.filter((j) => (j as { kind?: string })?.kind === "schedule_claim").length,
+      0,
+      "runWorkerScheduled must skip the 11×5s schedule_claim polling jobs when SCHEDULER DO is bound",
+    );
+  });
+});

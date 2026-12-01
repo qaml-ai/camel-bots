@@ -120,22 +120,96 @@ export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, chan
   await queueBotServerCommands(sql, bot, guild);
 }
 
+export interface DirectoryHotCache {
+  readonly appBot: Map<Snowflake, { value: AppBot | null; expiresAt: number }>;
+  readonly binding: Map<string, { value: Binding | null; expiresAt: number }>;
+  readonly bot: Map<string, { value: BotProfile | null; expiresAt: number }>;
+  readonly guildBots: Map<Snowflake, { value: GuildBot[]; expiresAt: number }>;
+  readonly ttlMs: number;
+}
+
+const DIRECTORY_CACHE_MAX_ENTRIES = 2_048;
+
+export function createDirectoryHotCache(ttlMs = 15_000): DirectoryHotCache {
+  return {
+    appBot: new Map(),
+    binding: new Map(),
+    bot: new Map(),
+    guildBots: new Map(),
+    ttlMs,
+  };
+}
+
+function cacheGet<K, V>(map: Map<K, { value: V; expiresAt: number }>, key: K, now: number): { hit: true; value: V } | { hit: false } {
+  const entry = map.get(key);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= now) {
+    map.delete(key);
+    return { hit: false };
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return { hit: true, value: entry.value };
+}
+
+function cacheSet<K, V>(map: Map<K, { value: V; expiresAt: number }>, key: K, value: V, ttlMs: number, now: number): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= DIRECTORY_CACHE_MAX_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, { value, expiresAt: now + ttlMs });
+}
+
 export class PgBotDirectory implements BotDirectory {
   readonly #db: Db;
   readonly #read: Db | Sql;
   readonly serverCommands: ServerCommands;
+  readonly #cache?: DirectoryHotCache;
 
   readonly #leaveVoice?: (bot: string, guild: string) => Promise<unknown>;
 
-  constructor(db: Db, leaveVoice?: (bot: string, guild: string) => Promise<unknown>, read: Db | Sql = db) {
+  constructor(
+    db: Db,
+    leaveVoice?: (bot: string, guild: string) => Promise<unknown>,
+    read: Db | Sql = db,
+    cache?: DirectoryHotCache,
+  ) {
     this.#db = db;
     this.#read = read;
     this.serverCommands = new ServerCommands(db, undefined, read);
     this.#leaveVoice = leaveVoice;
+    this.#cache = cache;
+  }
+
+  #invalidateBot(bot: string, app?: Snowflake | null): void {
+    const c = this.#cache;
+    if (!c) return;
+    c.bot.delete(bot);
+    if (app) c.appBot.delete(app);
+    else {
+      for (const [k, v] of c.appBot) if (v.value?.id === bot) c.appBot.delete(k);
+    }
+    const prefix = `${bot}\n`;
+    for (const k of c.binding.keys()) if (k.startsWith(prefix)) c.binding.delete(k);
+    for (const [g, entry] of c.guildBots) {
+      if (entry.value.some((gb) => gb.bot.id === bot)) c.guildBots.delete(g);
+    }
+  }
+
+  #invalidateGuild(guild: Snowflake, bot?: string): void {
+    const c = this.#cache;
+    if (!c) return;
+    c.guildBots.delete(guild);
+    if (bot) c.binding.delete(`${bot}\n${guild}`);
+    else {
+      const suffix = `\n${guild}`;
+      for (const k of c.binding.keys()) if (k.endsWith(suffix)) c.binding.delete(k);
+    }
   }
 
   withCommandLock<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>, lane: "interactive" | "bulk" = "interactive"): Promise<T> {
-    return withServerCommandLock(this.#db, app, guild, sql => work(new PgBotDirectory(this.#db, this.#leaveVoice, sql)), lane);
+    return withServerCommandLock(this.#db, app, guild, sql => work(new PgBotDirectory(this.#db, this.#leaveVoice, sql, this.#cache)), lane);
   }
 
   async upsertBot(p: BotProfile): Promise<void> {
@@ -157,6 +231,7 @@ export class PgBotDirectory implements BotDirectory {
       await queueBotGuilds(sql, p.id);
       await queueBotServerCommands(sql, p.id);
     });
+    this.#invalidateBot(p.id, p.app);
   }
 
   async createBot(p: BotProfile): Promise<void> {
@@ -172,6 +247,7 @@ export class PgBotDirectory implements BotDirectory {
       if (code === "23503") throw new BindingConflict("no such Discord app");
       throw error;
     }
+    this.#invalidateBot(p.id, p.app);
   }
 
   async setApp(bot: string, app: Snowflake | null, owner?: string): Promise<void> {
@@ -201,6 +277,8 @@ export class PgBotDirectory implements BotDirectory {
       }
     });
     invalidatePublicServers(this.#db, bot);
+    this.#invalidateBot(bot);
+    if (app) this.#cache?.appBot.delete(app);
   }
 
   async leaveApp(bot: string, removing?: { app: Snowflake; owner: string }): Promise<Snowflake[]> {
@@ -222,16 +300,26 @@ export class PgBotDirectory implements BotDirectory {
     });
     invalidatePublicServers(this.#db, bot);
     invalidateServerCommands(this.#db, bot);
+    this.#invalidateBot(bot, removing?.app);
     await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
     return guilds;
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
+    if (this.#cache && this.#read === this.#db) {
+      const hit = cacheGet(this.#cache.appBot, app, Date.now());
+      if (hit.hit) return hit.value;
+    }
     const { rows } = await this.#read.query<BotRow & { handlers: HandlerName[] | null; message_events: string | null }>(
       `select ${BOT_COLUMNS}, v.handlers, b.manifest->>'messageEvents' as message_events from discord_bots b ${RELEASED} where b.app = $1`, [app]);
-    return rows[0] ? {
+    const value: AppBot | null = rows[0] ? {
       ...profile(rows[0]), ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}), ...(rows[0].message_events === "addressed" ? { messageEvents: "addressed" as const } : {}),
     } : null;
+    if (this.#cache && this.#read === this.#db) {
+      cacheSet(this.#cache.appBot, app, value, this.#cache.ttlMs, Date.now());
+      if (value) cacheSet(this.#cache.bot, value.id, value, this.#cache.ttlMs, Date.now());
+    }
+    return value;
   }
 
   async channels(bot: string, guild: Snowflake): Promise<Snowflake[]> {
@@ -239,9 +327,18 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async binding(bot: string, guild: Snowflake): Promise<Binding | null> {
+    const key = `${bot}\n${guild}`;
+    if (this.#cache && this.#read === this.#db) {
+      const hit = cacheGet(this.#cache.binding, key, Date.now());
+      if (hit.hit) return hit.value;
+    }
     const { rows } = await this.#read.query<{ channels: string[]; all_channels: boolean; all_auto: boolean; all_joined: boolean }>(
       "select channels, all_channels, all_auto, all_joined from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
-    return rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels, ...(rows[0].all_auto ? { auto: true } : {}), ...(rows[0].all_joined ? { joined: true } : {}) } : null;
+    const value: Binding | null = rows[0] ? { channels: rows[0].channels, all: rows[0].all_channels, ...(rows[0].all_auto ? { auto: true } : {}), ...(rows[0].all_joined ? { joined: true } : {}) } : null;
+    if (this.#cache && this.#read === this.#db) {
+      cacheSet(this.#cache.binding, key, value, this.#cache.ttlMs, Date.now());
+    }
+    return value;
   }
 
   async allChannelGuilds(bot: string): Promise<Snowflake[]> {
@@ -262,6 +359,8 @@ export class PgBotDirectory implements BotDirectory {
     });
     invalidatePublicServers(this.#db, bot);
     invalidateServerCommands(this.#db, bot);
+    this.#invalidateBot(bot);
+    for (const guild of guilds) this.#invalidateGuild(guild, bot);
     await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
     return guilds;
   }
@@ -272,24 +371,43 @@ export class PgBotDirectory implements BotDirectory {
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
       await queueBotServerCommands(sql, bot);
     });
+    this.#invalidateBot(bot);
   }
 
   async bot(id: string): Promise<BotProfile | null> {
+    if (this.#cache && this.#read === this.#db) {
+      const hit = cacheGet(this.#cache.bot, id, Date.now());
+      if (hit.hit) return hit.value;
+    }
     const { rows } = await this.#read.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [id]);
-    return rows[0] ? profile(rows[0]) : null;
+    const value = rows[0] ? profile(rows[0]) : null;
+    if (this.#cache && this.#read === this.#db) {
+      cacheSet(this.#cache.bot, id, value, this.#cache.ttlMs, Date.now());
+    }
+    return value;
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
+    if (this.#cache && this.#read === this.#db) {
+      const hit = cacheGet(this.#cache.guildBots, guild, Date.now());
+      if (hit.hit) return hit.value;
+    }
     const { rows } = await this.#read.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; capabilities: string[] | null; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
       `select ${BOT_COLUMNS}, g.channels, g.all_channels, g.all_auto, b.manifest, v.handlers, p.capabilities from discord_bindings g join discord_bots b using (bot) ${RELEASED} left join bot_public_servers p on p.bot = g.bot and p.guild = g.guild
        where g.guild = $1 and b.app is null
          and not (p.bot is not null and exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null)) order by b.bot`,
       [guild],
     );
-    return rows.map((row) => ({
+    const value: GuildBot[] = rows.map((row) => ({
       bot: profile(row), channels: row.channels, ...(row.all_channels ? { all: true as const } : {}), ...(row.all_channels && row.all_auto ? { auto: true as const } : {}), manifest: row.manifest && row.capabilities ? { ...row.manifest,
         ...Object.fromEntries(Object.keys(PUBLIC_CAPABILITIES).filter(c => !row.capabilities!.includes(c)).map(c => [c, false])) } : row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}),
     }));
+    if (this.#cache && this.#read === this.#db) {
+      const now = Date.now();
+      cacheSet(this.#cache.guildBots, guild, value, this.#cache.ttlMs, now);
+      for (const gb of value) cacheSet(this.#cache.bot, gb.bot.id, gb.bot, this.#cache.ttlMs, now);
+    }
+    return value;
   }
 
   async publicGuilds(bot: string): Promise<Snowflake[]> {
@@ -325,10 +443,11 @@ export class PgBotDirectory implements BotDirectory {
       await lockPublicBot(sql, bot);
       await bindChannels(sql, bot, guild, channels, options);
     });
+    this.#invalidateGuild(guild, bot);
   }
 
   async bindJoined(bot: string, guild: Snowflake): Promise<boolean> {
-    return transaction(this.#db, async (sql) => {
+    const inserted = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
       await lockGuilds(sql, [guild]);
       const { rowCount } = await sql.query(
@@ -341,6 +460,8 @@ export class PgBotDirectory implements BotDirectory {
       await queueBotServerCommands(sql, bot, guild);
       return !!rowCount;
     });
+    if (inserted) this.#invalidateGuild(guild, bot);
+    return inserted;
   }
 
   async unbind(bot: string, guild: Snowflake): Promise<void> {
@@ -355,6 +476,7 @@ export class PgBotDirectory implements BotDirectory {
     });
     invalidatePublicServers(this.#db, bot);
     invalidateServerCommands(this.#db, bot, guild);
+    this.#invalidateGuild(guild, bot);
     await this.endVoice(bot, guild);
   }
 
@@ -559,6 +681,7 @@ export class PgBotDirectory implements BotDirectory {
         and bot not in (select bot from discord_bots where app is not null)`, [guild]);
       await sql.query("delete from bot_public_servers where guild = $1 and bot not in (select bot from discord_bots where app is not null)", [guild]);
     });
+    this.#invalidateGuild(guild);
     if (left) {
       invalidateServerCommands(this.#db, undefined, guild);
       const { rows } = await this.#db.query("select v.bot from voice_calls v join discord_bots d on d.bot = v.bot where v.guild = $1 and d.app is null", [guild]);

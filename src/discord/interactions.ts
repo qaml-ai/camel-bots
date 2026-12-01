@@ -134,7 +134,9 @@ export function createAppInteractionHandler(options: AppInteractionsOptions): (r
   return async (request, applicationId) => {
     const received = Date.now();
     if (!isSnowflake(applicationId)) return new Response("unknown application", { status: 404 });
-    const cachedKey = known.get(applicationId);
+    // Only take the fast path when an explicit isolate `knownPublicKeys` cache is provided (Cloudflare Workers);
+    // Node's internal `known` fallback map preserves the original `Promise.race([lookup, budget])` stall telemetry.
+    const cachedKey = options.knownPublicKeys?.get(applicationId);
     if (cachedKey) {
       let key: KeyObject;
       try {

@@ -16,6 +16,7 @@ export { GatewayBucketEngine, appSpecFromPoolSpec, sharedSpecFromConfig } from "
 export { runGatewayWorkflow, DEFAULT_WORKFLOW_MAX_CYCLES } from "./gateway-workflow.ts";
 export { BotLimitsDO } from "./bot-limits-do.ts";
 export { PublicRateLimitDO } from "./public-rate-limit-do.ts";
+export { SchedulerDO } from "./scheduler-do.ts";
 export {
   RequestScope,
   packScheduleQueueJobs,

@@ -205,6 +205,7 @@ describe("Cloudflare Workers pure control plane", () => {
         ["GATEWAY_CONTROL", "GatewayControlDO"],
         ["BOT_LIMITS", "BotLimitsDO"],
         ["PUBLIC_LIMITS", "PublicRateLimitDO"],
+        ["SCHEDULER", "SchedulerDO"],
       ],
     );
     const workflows = config.workflows as Array<{ name: string; binding: string; class_name: string }>;
@@ -216,6 +217,7 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("PublicRateLimitDO")));
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("GatewayControlDO")));
     assert.ok((config.migrations as Array<{ deleted_classes?: string[] }>).some(m => m.deleted_classes?.includes("SharedGatewayDO") && m.deleted_classes?.includes("AppGatewayPoolDO")));
+    assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("SchedulerDO")));
   });
 
   it("public health routes expose only status and latency while still checking the database", async () => {

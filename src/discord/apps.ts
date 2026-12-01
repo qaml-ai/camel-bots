@@ -574,6 +574,22 @@ export interface AppClient {
   token: string;
 }
 
+/**
+ * Short-TTL (15s) plain-data isolate cache entry for a BYO app's ready status, identity, and in-memory unsealed token.
+ * Plaintext token stays strictly in isolate RAM (never persisted to DO storage or Workflow history).
+ */
+export interface ReadyAppCacheEntry {
+  status: AppStatus;
+  botUserId: Snowflake;
+  name: string;
+  owner: string;
+  tokenGeneration: number;
+  token: string | null;
+}
+
+const DEFAULT_READY_APP_CACHE_TTL_MS = 15_000;
+const READY_APP_CACHE_MAX_ENTRIES = 2_048;
+
 export interface DiscordAppsOptions {
   tierGates?: TierGates;
   db: Db;
@@ -585,6 +601,10 @@ export interface DiscordAppsOptions {
   apiBase?: string;
   /** REST clients kept (one per app in use on this node); the least recently used goes past it. */
   maxClients?: number;
+  /** Optional short-TTL plain-data cache shared across Worker requests inside an isolate (avoids per-event PG + AES decrypt). */
+  readyAppCache?: Map<Snowflake, { value: ReadyAppCacheEntry | null; expiresAt: number }>;
+  /** TTL for `readyAppCache` entries (default: 15,000 ms). */
+  readyAppCacheTtlMs?: number;
   /**
    * Paid credits are on (docs/paid-credits.md): an app whose bot goes without the made-with line
    * (src/discord/made-with-off.ts) gets its About me without it. Off unless true: every app's has the line.
@@ -671,6 +691,8 @@ export class DiscordApps {
       );
       return !existing ? { created: true as const, generation: inserted!.token_generation, token: sealed } : { created: false as const };
     });
+    // Evict cached readyApp immediately after DB commit (even if Discord endpoint PATCH below subsequently fails).
+    this.#options.readyAppCache?.delete(found.applicationId);
     // Discord PINGs the endpoint before it takes it: the row (its public key) must exist by now.
     const endpoint = this.interactionsUrl(found.applicationId);
     if (found.interactionsEndpointUrl !== endpoint) {
@@ -688,6 +710,7 @@ export class DiscordApps {
         throw new AppError("endpoint", 502, discordFailure(`Discord didn't take camel's interactions endpoint (${endpoint})`, error, found.applicationId));
       }
     }
+    this.#options.readyAppCache?.delete(found.applicationId);
     return (await this.get(owner, found.applicationId))!;
   }
 
@@ -743,8 +766,87 @@ export class DiscordApps {
     return rows[0]?.app ?? null;
   }
 
+  /** Read a BYO app's ready status, identity, and (when ready) unsealed token using the optional 15s isolate cache. */
+  async readReadyApp(applicationId: Snowflake): Promise<ReadyAppCacheEntry | null> {
+    const cache = this.#options.readyAppCache;
+    const now = Date.now();
+    if (cache) {
+      const hit = cache.get(applicationId);
+      if (hit && hit.expiresAt > now) {
+        cache.delete(applicationId);
+        cache.set(applicationId, hit);
+        return hit.value;
+      }
+      if (hit) cache.delete(applicationId);
+    }
+    const { rows } = await this.#options.db.query<{
+      status: AppStatus;
+      token: string;
+      token_generation: number;
+      bot_user_id: string;
+      name: string;
+      owner: string;
+    }>(
+      "select status, token, token_generation, bot_user_id, name, owner from discord_apps where application_id = $1",
+      [applicationId],
+    );
+    const row = rows[0];
+    let entry: ReadyAppCacheEntry | null = null;
+    if (row) {
+      const token = row.status === "ready" ? await this.#options.vault.open(applicationId, row.token) : null;
+      entry = {
+        status: row.status,
+        botUserId: row.bot_user_id,
+        name: row.name,
+        owner: row.owner,
+        tokenGeneration: row.token_generation,
+        token,
+      };
+    }
+    if (cache) {
+      if (cache.has(applicationId)) cache.delete(applicationId);
+      else if (cache.size >= READY_APP_CACHE_MAX_ENTRIES) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(applicationId, {
+        value: entry,
+        expiresAt: now + (this.#options.readyAppCacheTtlMs ?? DEFAULT_READY_APP_CACHE_TTL_MS),
+      });
+    }
+    return entry;
+  }
+
   /** The app's REST client for its current token. Throws `AppUnavailable` unless it is ready. */
   async client(applicationId: Snowflake): Promise<AppClient> {
+    const cache = this.#options.readyAppCache;
+    if (cache) {
+      const entry = await this.readReadyApp(applicationId);
+      if (!entry) throw new AppUnavailable(applicationId, "disabled");
+      if (entry.status !== "ready" || !entry.token) throw new AppUnavailable(applicationId, entry.status);
+      const held = this.#clients.get(applicationId);
+      if (held && held.generation === entry.tokenGeneration) {
+        this.#clients.delete(applicationId);
+        this.#clients.set(applicationId, held);
+        return held;
+      }
+      const generation = entry.tokenGeneration;
+      const client: AppClient = {
+        applicationId,
+        botUserId: entry.botUserId,
+        generation,
+        token: entry.token,
+        rest: this.#rest(entry.token, () => {
+          void this.markNeedsToken(applicationId, generation, TOKEN_RESET_DETAIL)
+            .then((marked) => marked ? this.checkGone(applicationId) : null)
+            .catch((error) => console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })));
+        }, applicationId),
+      };
+      this.#clients.delete(applicationId);
+      this.#clients.set(applicationId, client);
+      if (this.#clients.size > (this.#options.maxClients ?? 1000)) this.#clients.delete(this.#clients.keys().next().value!);
+      return client;
+    }
     const { rows } = await this.#options.db.query<{ status: AppStatus; token: string; token_generation: number; bot_user_id: string }>(
       "select status, token, token_generation, bot_user_id from discord_apps where application_id = $1",
       [applicationId],
@@ -784,6 +886,8 @@ export class DiscordApps {
       "update discord_apps set status = 'needs_token', status_detail = $3, token_refused_at = now(), gone_checked_at = null, updated_at = now() where application_id = $1 and token_generation = $2 and status = 'ready'",
       [applicationId, generation, detail],
     );
+    // Always evict isolate readyAppCache even if another isolate already marked needs_token / rotated generation.
+    this.#options.readyAppCache?.delete(applicationId);
     if (rowCount) {
       this.#clients.delete(applicationId);
       console.error(JSON.stringify({ type: "app_needs_token", app: applicationId, generation }));
@@ -831,6 +935,7 @@ export class DiscordApps {
       [applicationId, row.token_generation, APP_DELETED_DETAIL]);
     if (!rowCount) return "unsure";
     this.#clients.delete(applicationId);
+    this.#options.readyAppCache?.delete(applicationId);
     console.error(JSON.stringify({ type: "app_deleted", app: applicationId }));
     return "deleted";
   }
@@ -1329,6 +1434,7 @@ export class DiscordApps {
     const madeWith = await this.removeMadeWith(applicationId);
     await this.#options.db.query("delete from discord_apps where application_id = $1 and owner = $2 and not exists (select 1 from discord_bots where app = $1)", [applicationId, owner]);
     this.#clients.delete(applicationId);
+    this.#options.readyAppCache?.delete(applicationId);
     return { madeWith };
   }
 

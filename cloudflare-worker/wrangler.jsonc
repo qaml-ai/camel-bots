@@ -121,9 +121,22 @@
       {
         "name": "PUBLIC_LIMITS",
         "class_name": "PublicRateLimitDO"
+      },
+      // Dynamic DO Alarm scheduler replacing 5-second `schedule_claim` PG polling (~34.5k empty PG tx/day).
+      {
+        "name": "SCHEDULER",
+        "class_name": "SchedulerDO"
       }
     ]
   },
+
+  // Direct Workers Analytics Engine binding (0 ms in-process writeDataPoint, skips HTTP hop to `camel-bots-workerd`):
+  "analytics_engine_datasets": [
+    {
+      "binding": "BOT_EVENTS_AE",
+      "dataset": "camel_bots_events"
+    }
+  ],
 
   // Unified Cloudflare Workflows engine for persistent outbound Discord Gateways (shared shards + BYO app buckets):
   "workflows": [
@@ -154,6 +167,10 @@
     {
       "tag": "v5",
       "deleted_classes": ["SharedGatewayDO", "AppGatewayPoolDO"]
+    },
+    {
+      "tag": "v6",
+      "new_sqlite_classes": ["SchedulerDO"]
     }
   ],
 

@@ -91,6 +91,8 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   BOT_LIMITS: infrastructure("Binds the Worker's per-bot Durable Objects holding abuse-cap windows across isolates."),
   PUBLIC_LIMITS: infrastructure("Binds the Worker's Durable Objects holding public request quota windows (sign-in, OAuth, Activity) across isolates."),
   GATEWAY_CONTROL: infrastructure("Binds the Worker's Hibernating Durable Objects coordinating unified gateway Workflows."),
+  SCHEDULER: infrastructure("Binds the Worker's dynamic DO Alarm scheduler (SchedulerDO) replacing 5s schedule_claim polling."),
+  BOT_EVENTS_AE: infrastructure("Binds the Workers Analytics Engine dataset (camel_bots_events) directly for 0 ms in-process telemetry writes."),
   GATEWAY_WORKFLOW: infrastructure("Binds the Cloudflare Workflow running unified Discord Gateway connections."),
   GATEWAY_APP_BUCKETS: infrastructure("Sizes the number of unified Workflow buckets for BYO Discord app gateways."),
   GATEWAY_STEP_HOLD_MS: infrastructure("Configures how long each GatewayWorkflow step holds Discord WebSockets before rotating."),

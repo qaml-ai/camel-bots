@@ -150,12 +150,30 @@ export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
   return pastShare && !outcome.ok && outcome.reason === "code" && !outcome.platform && outcome.error?.split("\n", 1)[0] === `Error: ${PAGE_BUSY}`;
 }
 
+export interface RouteCheckResult {
+  paused: boolean;
+  shared_app: boolean;
+  app_status: string | null;
+  public_blocked: boolean;
+}
+
 export interface DispatcherOptions {
   tierCapacity?: TierRolloutMode;
   team?: readonly string[];
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   /** Optional plain-data `(bot -> { owner, tier, at })` cache shared across requests in a Worker isolate (60s TTL). */
   botTierCache?: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  /** Optional plain-data short-TTL (15s) cache for `Dispatcher.route()` pause/app_status/public_blocked check. */
+  routeCheckCache?: Map<string, { value: RouteCheckResult; expiresAt: number }>;
+  /** TTL for `routeCheckCache` entries (default: 15,000 ms). */
+  routeCheckTtlMs?: number;
+  /** Optional plain-data UTC-day cache tracking bots that already hit `SUCCESS_SAMPLE_PER_DAY` payload samples. */
+  payloadSampledDay?: Map<string, { day: string; count: number }>;
+  /**
+   * When true (with `background` set), defer `Dispatcher.record()` onto `background` (`ctx.waitUntil` / RequestScope)
+   * so Discord gateway callers don't wait on PG `INSERT INTO bot_events` while still draining before `db.end()`.
+   */
+  backgroundRecord?: boolean;
   /**
    * When true (stateless Cloudflare Workers where `route()` and `runUncapped()` execute back-to-back in the same
    * invocation with no cross-node forward), reuse the `releasedMetadata(bot)` read from `route()` inside `runUncapped()`.
@@ -543,20 +561,47 @@ export class Dispatcher {
       await this.countDm(event, "skipped");
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
-    const { rows } = await db.query(`
-      select b.paused, d.bot is not null and d.app is null as shared_app, a.status as app_status,
-        exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (
-          exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2)
-          or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team')
-          or ($2::text is null and $3::text is not null and b.owner <> $3
-            and not exists (select 1 from bot_collaborators c where c.bot = b.bot and c.person = $3)))) as public_blocked
-      from (select $1::text as bot) wanted left join app_bots b using (bot) left join discord_bots d using (bot)
-      left join discord_apps a on a.application_id = d.app`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
-    if (rows[0]?.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
+    const userId = "user" in event ? event.user?.id ?? null : null;
+    const routeCache = this.options.routeCheckCache;
+    // The SQL query only depends on `userId` in DMs (`guild === null`); omit `userId` for guild events so
+    // every user chatting in the same server shares the same cached entry!
+    const routeKey = routeCache ? (event.guild ? `${event.bot}\n${event.guild}` : `${event.bot}\n\n${userId ?? ""}`) : "";
+    let row: RouteCheckResult | undefined;
+    if (routeCache) {
+      const now = Date.now();
+      const hit = routeCache.get(routeKey);
+      if (hit && hit.expiresAt > now) {
+        routeCache.delete(routeKey);
+        routeCache.set(routeKey, hit);
+        row = hit.value;
+      } else if (hit) {
+        routeCache.delete(routeKey);
+      }
+    }
+    if (!row) {
+      const { rows } = await db.query<RouteCheckResult>(`
+        select b.paused, d.bot is not null and d.app is null as shared_app, a.status as app_status,
+          exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (
+            exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2)
+            or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team')
+            or ($2::text is null and $3::text is not null and b.owner <> $3
+              and not exists (select 1 from bot_collaborators c where c.bot = b.bot and c.person = $3)))) as public_blocked
+        from (select $1::text as bot) wanted left join app_bots b using (bot) left join discord_bots d using (bot)
+        left join discord_apps a on a.application_id = d.app`, [event.bot, event.guild, userId]);
+      row = rows[0] ?? { paused: false, shared_app: false, app_status: null, public_blocked: false };
+      if (routeCache) {
+        if (routeCache.size >= 4_096) {
+          const oldest = routeCache.keys().next().value;
+          if (oldest !== undefined) routeCache.delete(oldest);
+        }
+        routeCache.set(routeKey, { value: row, expiresAt: Date.now() + (this.options.routeCheckTtlMs ?? 15_000) });
+      }
+    }
+    if (row.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
     if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and guild is not distinct from $3 and resumed_at is null", [event.bot, event.name, event.guild])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
     }
-    if (rows[0]?.paused) {
+    if (row.paused) {
       await this.countDm(event, "not_run");
       return { ran: false, reason: "the bot is paused" };
     }
@@ -564,12 +609,12 @@ export class Dispatcher {
     // reach Discord (discordHost), and trying again changes nothing until its owner fixes the app, which they are told
     // (src/ops/owner-notices.ts). So it is not retried, and is no inbox retry or drop; an interaction still waiting on
     // "thinking…" is told it failed. Its schedules wait in the scheduler meanwhile (Schedules.claimDue).
-    if (rows[0]?.app_status && rows[0].app_status !== "ready") {
+    if (row.app_status && row.app_status !== "ready") {
       if ("interaction" in event && event.interaction) await this.giveUp(event);
-      const status = rows[0].app_status === "needs_token" ? "needs a new bot token" : rows[0].app_status === "deleted" ? "was deleted on Discord" : `is ${rows[0].app_status}`;
+      const status = row.app_status === "needs_token" ? "needs a new bot token" : row.app_status === "deleted" ? "was deleted on Discord" : `is ${row.app_status}`;
       return { ran: false, reason: `the bot's own Discord app ${status}` };
     }
-    if (rows[0]?.shared_app && choseForDm(event) && event.user) {
+    if (row.shared_app && choseForDm(event) && event.user) {
       await this.options.discord.directory.recordChoice(event.bot, event.user.id, event.at);
     }
     if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
@@ -1316,7 +1361,16 @@ export class Dispatcher {
     // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing. Nor
     // one told the bot is busy ("page_calls_queued"): `limit_hit` `page_actions` and `page_lookups` count those.
     const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request" || outcome.reason === "page_calls_queued");
-    if (!quiet && (!pageRead(event) || !outcome.ok)) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    if (!quiet && (!pageRead(event) || !outcome.ok)) {
+      const recordWork = this.record(version, event, outcome, acted, worked).catch(error =>
+        console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })),
+      );
+      if (this.options.backgroundRecord && this.options.background) {
+        this.options.background(recordWork, "bot_event_record");
+      } else {
+        await recordWork;
+      }
+    }
     // A person's DM it ran on: failed, or nothing posted (heard).
     if (!outcome.ok) await this.countDm(event, "failed", shared);
     else if (!acted) await this.countDm(event, "heard", shared);
@@ -1898,21 +1952,51 @@ export class Dispatcher {
     const userName = event.user?.name ?? null;
     const guild = event.guild ?? null;
     const userChose = eventChosen(event);
-    const { rows } = await db.query<{ id: string | number; at: Date }>(`
-      with e as (
+    const sampleCache = this.options.payloadSampledDay;
+    const sampleKey = sampleCache ? `${event.bot}\n${event.kind}\n${eventName ?? ""}` : "";
+    const todayUtc = sampleCache ? new Date().toISOString().slice(0, 10) : "";
+    const cachedSample = sampleCache?.get(sampleKey);
+    const skipPayloadSample = Boolean(
+      outcome.ok && sampleCache && cachedSample && cachedSample.day === todayUtc && cachedSample.count >= SUCCESS_SAMPLE_PER_DAY,
+    );
+    let inserted: { id: string | number; at: Date } | undefined;
+    if (skipPayloadSample) {
+      const { rows } = await db.query<{ id: string | number; at: Date }>(`
         insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked, user_chose)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $19) returning id, bot, kind, name, ok, at
-      ), captured as (
-        insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at)
-        select e.id, e.bot, e.kind, e.name, e.ok, $17::jsonb, e.at from e
-        where not e.ok or (select count(*) from bot_event_payloads s where s.bot = e.bot and s.kind = e.kind and s.name is not distinct from e.name and s.ok
-          and s.at >= (now() at time zone 'utc')::date at time zone 'utc') < $18
-      )
-      select id, at from e`,
-      [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
-        eventName, userId, userName, event.channel, acted, guild, worked,
-        JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY, userChose]);
-    const inserted = rows[0];
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning id, at`,
+        [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
+          eventName, userId, userName, event.channel, acted, guild, worked, userChose]);
+      inserted = rows[0];
+    } else {
+      const { rows } = await db.query<{ id: string | number; at: Date; captured_count?: number }>(`
+        with e as (
+          insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, cpu_ms, node, name, user_id, user_name, channel, acted, guild, worked, user_chose)
+          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $19) returning id, bot, kind, name, ok, at
+        ), captured as (
+          insert into bot_event_payloads (event_id, bot, kind, name, ok, payload, at)
+          select e.id, e.bot, e.kind, e.name, e.ok, $17::jsonb, e.at from e
+          where not e.ok or (select count(*) from bot_event_payloads s where s.bot = e.bot and s.kind = e.kind and s.name is not distinct from e.name and s.ok
+            and s.at >= (now() at time zone 'utc')::date at time zone 'utc') < $18
+          returning 1
+        )
+        select e.id, e.at, (select count(*)::int from captured) as captured_count from e`,
+        [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
+          eventName, userId, userName, event.channel, acted, guild, worked,
+          JSON.stringify(capturePayload(event)), SUCCESS_SAMPLE_PER_DAY, userChose]);
+      inserted = rows[0];
+      if (outcome.ok && sampleCache && inserted) {
+        const captured = Number(rows[0]?.captured_count ?? 1);
+        const nextCount = captured === 0
+          ? SUCCESS_SAMPLE_PER_DAY
+          : (cachedSample && cachedSample.day === todayUtc ? cachedSample.count + 1 : 1);
+        if (sampleCache.has(sampleKey)) sampleCache.delete(sampleKey);
+        else if (sampleCache.size >= 4_096) {
+          const oldest = sampleCache.keys().next().value;
+          if (oldest !== undefined) sampleCache.delete(oldest);
+        }
+        sampleCache.set(sampleKey, { day: todayUtc, count: nextCount });
+      }
+    }
     if (analytics && inserted) {
       analytics.recordBotEvent({
         id: inserted.id,

@@ -50,6 +50,7 @@ import {
   cfAnalyticsConfigFromEnv,
   registerClickHouseReader,
 } from "../../src/analytics/index.ts";
+import type { AnalyticsEngineDatasetLike } from "../../src/analytics/cf-ae.ts";
 import { flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../../src/ops/events.ts";
 import { recordCapObserved, type CapObservation } from "../../src/storage/cap-observed.ts";
 import { takeDiscordResponses } from "../../src/discord/invalid-requests.ts";
@@ -99,7 +100,8 @@ import {
   type TokenVault,
 } from "../../src/discord/index.ts";
 import { AppDmStops, configureDmStops } from "../../src/discord/dm-stops.ts";
-import { discordFailure, type CommandsProblem } from "../../src/discord/apps.ts";
+import { discordFailure, type CommandsProblem, type ReadyAppCacheEntry } from "../../src/discord/apps.ts";
+import { createDirectoryHotCache, type DirectoryHotCache } from "../../src/discord/pg-directory.ts";
 import { registrationDetail, syncAppCommands } from "../../src/discord/commands.ts";
 import { byBot } from "../../src/discord/hear-bots.ts";
 import { recordUnheard } from "../../src/discord/reach.ts";
@@ -167,9 +169,10 @@ import {
 import { OVER_GATEWAY, codeGrantDetail } from "../../src/discord/app-gateways.ts";
 import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
-import { VersionBundleCache, Versions } from "../../src/app/versions.ts";
+import { VersionBundleCache, Versions, type VersionMetadata } from "../../src/app/versions.ts";
 import { peekPurchasesSchema, primePurchasesSchema } from "../../src/app/creator-sql.ts";
 import type { PlanTier } from "../../src/shared/tiers.ts";
+import type { RouteCheckResult } from "../../src/app/dispatcher.ts";
 import { autoUpdatesBatchFromEnv, autoUpdatesFromEnv, templateUpdatesOrOff, type TemplateUpdates } from "../../src/templates/update.ts";
 import { TemplateUpdatesSweep } from "../../src/templates/update-sweep.ts";
 import { Schedules, skippedTicks, type SkippedTicks } from "../../src/app/schedules.ts";
@@ -529,6 +532,10 @@ export interface WorkerEnv {
   BOT_LIMITS?: DurableObjectNamespaceLike;
   /** Atomic public-request budgets shared across isolates and colos, one DO per hashed client/key. */
   PUBLIC_LIMITS?: DurableObjectNamespaceLike;
+  /** Dynamic DO Alarm scheduler (`SchedulerDO`) replacing 5-second `schedule_claim` PG polling. */
+  SCHEDULER?: DurableObjectNamespaceLike;
+  /** Direct Workers Analytics Engine dataset binding (`camel_bots_events`) for 0 ms in-process writes. */
+  BOT_EVENTS_AE?: AnalyticsEngineDatasetLike;
   VOICE_SERVICE?: FetcherLike;
   DISPATCH_SERVICE?: FetcherLike;
   JOBS_QUEUE?: QueueProducerLike<WorkerQueueJob>;
@@ -1034,10 +1041,17 @@ export interface WorkerNodeOptions {
   botChatBreakerState?: BotChatBreakerState;
   /**
    * Optional plain-data isolate caches (`versionBundles`, `knownShards`, `lastRecordedSize`, `botTierCache`,
-   * `appInteractions`, `purchasesSchemaReady`). In production (`!options.db`), defaults to this isolate's shared
-   * caches; in unit tests injecting `options.db`, stays unshared unless explicitly provided here.
+   * `appPublicKeys`, `purchasesSchemaReady`, plus Tier 2 15s routing/metadata/readyApps/payloadSampled caches).
+   * In production (`!options.db`), defaults to this isolate's shared caches; in unit tests injecting `options.db`,
+   * stays unshared unless explicitly provided here.
    */
   isolateCaches?: WorkerIsolateCaches;
+  /**
+   * When true, `POST /_internal/gateway/dispatch` dispatches directly through `Dispatcher` (relying on
+   * `BotShardDO._camel_deliveries` for idempotency and falling back to `event_inbox` only on retryable failure),
+   * eliminating 4 PG writes (`nodes` + `event_inbox`) per happy-path gateway event.
+   */
+  directGatewayDispatch?: boolean;
 }
 
 /**
@@ -1532,11 +1546,19 @@ export interface WorkerIsolateCaches {
   readonly lastRecordedSize: Map<string, { bytes: number; recordedAt: number }>;
   readonly botTierCache: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
   readonly appPublicKeys: Map<string, string>;
+  readonly directory: DirectoryHotCache;
+  readonly releasedMeta: Map<string, { value: VersionMetadata | null; expiresAt: number }>;
+  readonly routeCheck: Map<string, { value: RouteCheckResult; expiresAt: number }>;
+  readonly readyApps: Map<string, { value: ReadyAppCacheEntry | null; expiresAt: number }>;
+  readonly payloadSampledDay: Map<string, { day: string; count: number }>;
+  readonly recentGatewayKeys: Map<string, number>;
   purchasesSchemaReady: boolean;
 }
 
 const WORKER_VERSION_CACHE_MAX_BYTES = 10 * 1024 * 1024;
 const WORKER_VERSION_CACHE_MAX_ENTRIES = 100;
+const RECENT_GATEWAY_KEY_TTL_MS = 60_000;
+const RECENT_GATEWAY_KEY_MAX_ENTRIES = 4_096;
 
 export function createWorkerIsolateCaches(): WorkerIsolateCaches {
   return {
@@ -1546,8 +1568,37 @@ export function createWorkerIsolateCaches(): WorkerIsolateCaches {
     lastRecordedSize: new Map<string, { bytes: number; recordedAt: number }>(),
     botTierCache: new Map<string, { owner: string | null; tier: PlanTier; at: number }>(),
     appPublicKeys: new Map<string, string>(),
+    directory: createDirectoryHotCache(15_000),
+    releasedMeta: new Map<string, { value: VersionMetadata | null; expiresAt: number }>(),
+    routeCheck: new Map<string, { value: RouteCheckResult; expiresAt: number }>(),
+    readyApps: new Map<string, { value: ReadyAppCacheEntry | null; expiresAt: number }>(),
+    payloadSampledDay: new Map<string, { day: string; count: number }>(),
+    recentGatewayKeys: new Map<string, number>(),
     purchasesSchemaReady: false,
   };
+}
+
+/** Evict a bot's short-TTL routing/release/pause caches in this isolate after a local mutation. */
+function invalidateBotHotCaches(caches: WorkerIsolateCaches | undefined, bot: string): void {
+  if (!caches) return;
+  caches.releasedMeta.delete(bot);
+  const prefix = `${bot}\n`;
+  for (const k of caches.routeCheck.keys()) if (k.startsWith(prefix)) caches.routeCheck.delete(k);
+  caches.directory.bot.delete(bot);
+  for (const k of caches.directory.binding.keys()) if (k.startsWith(prefix)) caches.directory.binding.delete(k);
+  for (const [appId, entry] of caches.directory.appBot) if (entry.value?.id === bot) caches.directory.appBot.delete(appId);
+  for (const [g, entry] of caches.directory.guildBots) {
+    if (entry.value.some((gb) => gb.bot.id === bot)) caches.directory.guildBots.delete(g);
+  }
+}
+
+/** Evict a BYO app's cached ready status/token and bot mapping in this isolate. */
+function invalidateAppHotCaches(caches: WorkerIsolateCaches | undefined, appId: string): void {
+  if (!caches) return;
+  caches.readyApps.delete(appId);
+  const botId = caches.directory.appBot.get(appId)?.value?.id;
+  caches.directory.appBot.delete(appId);
+  if (botId) invalidateBotHotCaches(caches, botId);
 }
 
 const isolateHotPathCaches = createWorkerIsolateCaches();
@@ -1796,9 +1847,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           return globalThis.fetch(input, init);
         }
       : undefined);
-  const analytics = aeCfg
+  const analytics = aeCfg || env.BOT_EVENTS_AE
     ? new CfAnalyticsClient({
-        ...aeCfg,
+        ...(aeCfg ?? {}),
+        ...(env.BOT_EVENTS_AE ? { directDataset: env.BOT_EVENTS_AE } : {}),
         ...(analyticsFetch ? { fetch: analyticsFetch } : {}),
       })
     : undefined;
@@ -1856,16 +1908,26 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     : undefined;
 
   const directory = db
-    ? new PgBotDirectory(db, async (bot, guild) => {
-        await voice?.leave(bot, guild).catch(() => {});
-      })
+    ? new PgBotDirectory(
+        db,
+        async (bot, guild) => {
+          await voice?.leave(bot, guild).catch(() => {});
+        },
+        db,
+        activeIsolateCaches?.directory,
+      )
     : undefined;
 
   const versions = db
     ? new Versions(db, {
         objects: blobsStore,
         s3Only: env.BOT_VERSIONS_S3_ONLY === "true" && Boolean(blobsStore),
-        ...(activeIsolateCaches ? { bundleCache: activeIsolateCaches.versionBundles } : {}),
+        ...(activeIsolateCaches
+          ? {
+              bundleCache: activeIsolateCaches.versionBundles,
+              releasedMetaCache: activeIsolateCaches.releasedMeta,
+            }
+          : {}),
       })
     : undefined;
 
@@ -2165,6 +2227,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
             sharedApplicationId: sharedAppId,
             ...(env.DISCORD_API_BASE ? { apiBase: env.DISCORD_API_BASE } : {}),
             ...(paidOn ? { madeWithOff: true } : {}),
+            ...(activeIsolateCaches ? { readyAppCache: activeIsolateCaches.readyApps } : {}),
           })
         : undefined;
 
@@ -2233,7 +2296,29 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         : undefined;
 
     schedules = new Schedules(db, { tierGates });
-    if (env.JOBS_QUEUE && env.SCHEDULE_ALARM_WAKE !== "off") {
+    if (env.SCHEDULER && env.SCHEDULE_ALARM_WAKE !== "off") {
+      const schedulerNs = env.SCHEDULER;
+      let earliestArmed = Infinity;
+      schedules.onSet = (at) => {
+        const atMs = at.getTime();
+        if (atMs - Date.now() > ALARM_WAKE_WITHIN_MS) return;
+        if (atMs >= earliestArmed - 250) return;
+        earliestArmed = atMs;
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (internalSecret) headers["x-internal-secret"] = internalSecret;
+        const arm = schedulerNs
+          .get(schedulerNs.idFromName("global"), ENAM_LOCATION_HINT)
+          .fetch("https://scheduler.internal/arm", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ atMs }),
+          })
+          .then((res) => res.arrayBuffer().catch(() => {}))
+          .catch((error) => console.error(JSON.stringify({ type: "cf_worker_scheduler_arm_failed", at: at.toISOString(), error: error instanceof Error ? error.message : String(error) })));
+        if (options.background) options.background(arm, "scheduler_arm");
+        else void arm;
+      };
+    } else if (env.JOBS_QUEUE && env.SCHEDULE_ALARM_WAKE !== "off") {
       const queue = env.JOBS_QUEUE;
       const woken = new Set<number>();
       schedules.onSet = (at, source) => {
@@ -2668,7 +2753,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         tierCapacity,
         team,
         reuseRoutedMetadata: true,
-        ...(activeIsolateCaches ? { botTierCache: activeIsolateCaches.botTierCache } : {}),
+        ...(activeIsolateCaches
+          ? {
+              botTierCache: activeIsolateCaches.botTierCache,
+              routeCheckCache: activeIsolateCaches.routeCheck,
+              payloadSampledDay: activeIsolateCaches.payloadSampledDay,
+              backgroundRecord: Boolean(options.background),
+            }
+          : {}),
         copies,
         imageAssets,
         testServers,
@@ -4225,6 +4317,7 @@ async function handleGatewayDispatch(
   request: Request,
   node: WorkerNode,
   track?: (promise: Promise<unknown>) => void,
+  directDispatch = false,
 ): Promise<Response> {
   if (request.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
   const envelope = (await request.json().catch(() => null)) as GatewayDispatchEnvelope | null;
@@ -4506,14 +4599,21 @@ async function handleGatewayDispatch(
         type === "GUILD_AUDIT_LOG_ENTRY_CREATE" ||
         type === "PRESENCE_CHANGE"
       ) {
-        const [appBot, appRowRes] = await Promise.all([
+        const [appBot, appRow] = await Promise.all([
           node.directory.appBot(appId),
-          node.db.query<{ bot_user_id: string; name: string; owner: string | null }>(
-            `select bot_user_id, name, owner from discord_apps where application_id = $1 and status = 'ready'`,
-            [appId],
-          ),
+          node.apps && node.isolateCaches
+            ? node.apps.readReadyApp(appId).then((entry) =>
+                entry && entry.status === "ready"
+                  ? { bot_user_id: entry.botUserId, name: entry.name, owner: entry.owner }
+                  : undefined,
+              )
+            : node.db
+                .query<{ bot_user_id: string; name: string; owner: string | null }>(
+                  `select bot_user_id, name, owner from discord_apps where application_id = $1 and status = 'ready'`,
+                  [appId],
+                )
+                .then((r) => r.rows[0]),
         ]);
-        const appRow = appRowRes.rows[0];
         if (appBot && appRow) {
           // The app's own token for what routing asks Discord (an unknown thread, a role): read only if it asks.
           const apps = node.apps;
@@ -4608,6 +4708,63 @@ async function handleGatewayDispatch(
   const effectiveKey = messageDedupKey ?? dedupKey;
   if (routedEvents.length > 0) {
     const tagged = routedEvents.map((ev, i) => ({ ...ev, delivery: `${effectiveKey}:${i}` }));
+    if (directDispatch) {
+      // Fast zero-inbox path for gateway dispatches:
+      // - Same-isolate rapid replay dedup (60s TTL) prevents redundant routing on gateway reconnects.
+      // - Cross-isolate idempotency is guaranteed atomically by `BotShardDO._camel_deliveries` (7-day SQLite dedup).
+      // - Eliminates 4 synchronous PG writes (`nodes` INSERT/DELETE + `event_inbox` INSERT/UPDATE) on happy-path events.
+      // - Any event returning `{ ran: false, retry: true }` or throwing falls back to `event_inbox` (`WorkerInbox`) for durable retry!
+      const recent = node.isolateCaches?.recentGatewayKeys;
+      const nowMs = Date.now();
+      if (recent) {
+        const seenAt = recent.get(effectiveKey);
+        if (seenAt !== undefined && nowMs - seenAt < RECENT_GATEWAY_KEY_TTL_MS) {
+          return jsonResponse({
+            ok: true,
+            accepted: false,
+            routedEvents: tagged.length,
+            ...(forwardedToVoice ? { forwardedToVoice: true } : {}),
+            dedupKey: effectiveKey,
+          });
+        }
+        if (recent.has(effectiveKey)) recent.delete(effectiveKey);
+        else if (recent.size >= RECENT_GATEWAY_KEY_MAX_ENTRIES) {
+          const oldest = recent.keys().next().value;
+          if (oldest !== undefined) recent.delete(oldest);
+        }
+        recent.set(effectiveKey, nowMs);
+      }
+      const retryNeeded: BotEvent[] = [];
+      await Promise.all(
+        tagged.map(async (ev) => {
+          try {
+            const res = await node.dispatchEvent(ev, ev.delivery!);
+            if (res && !res.ran && res.retry) retryNeeded.push(ev);
+          } catch (error) {
+            console.error(
+              JSON.stringify({
+                type: "cf_gateway_direct_dispatch_retry",
+                key: effectiveKey,
+                bot: ev.bot,
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            );
+            retryNeeded.push(ev);
+          }
+        }),
+      );
+      if (retryNeeded.length > 0 && node.inbox) {
+        recent?.delete(effectiveKey);
+        await node.inbox.accept(effectiveKey, retryNeeded);
+      }
+      return jsonResponse({
+        ok: true,
+        accepted: true,
+        routedEvents: tagged.length,
+        ...(forwardedToVoice ? { forwardedToVoice: true } : {}),
+        dedupKey: effectiveKey,
+      });
+    }
     if (node.inbox) {
       const accepted = await node.inbox.accept(effectiveKey, tagged);
       return jsonResponse({ ok: true, accepted, routedEvents: tagged.length, ...(forwardedToVoice ? { forwardedToVoice: true } : {}), dedupKey: effectiveKey });
@@ -4960,6 +5117,7 @@ export async function handleWorkerRequest(
     pathname === "/_internal/gateway/shared/reconnect" ||
     pathname === "/_internal/schedule/dispatch" ||
     pathname === "/_internal/schedules/claim" ||
+    pathname === "/_internal/scheduler/tick" ||
     pathname === "/_internal/feeds/tick" ||
     pathname === "/_internal/ops/refresh-spend" ||
     pathname === "/_internal/voice/callback" ||
@@ -5036,7 +5194,8 @@ export async function handleWorkerRequest(
       }
 
       if (pathname === "/_internal/gateway/dispatch") {
-        return await handleGatewayDispatch(request, node, track);
+        const directGateway = options?.directGatewayDispatch ?? (!options?.onDispatchEvent && Boolean(node.isolateCaches));
+        return await handleGatewayDispatch(request, node, track, directGateway);
       }
 
       if (request.method === "GET" && pathname === "/_internal/gateway/status") {
@@ -5151,6 +5310,7 @@ export async function handleWorkerRequest(
               notifyVoiceIdentified(body.applicationId);
             }
           } else if (body.event === "needs_token") {
+            invalidateAppHotCaches(node.isolateCaches, body.applicationId);
             const { rowCount } = await node.db.query(
               `update discord_apps
                set status = 'needs_token',
@@ -5200,6 +5360,21 @@ export async function handleWorkerRequest(
           }
         }
         return jsonResponse({ ok: true });
+      }
+
+      if (request.method === "POST" && pathname === "/_internal/scheduler/tick") {
+        if (!node.schedules) return jsonResponse({ ok: false, error: "schedules_unavailable" }, 503);
+        let claimed = 0;
+        if (env.JOBS_QUEUE) {
+          const wave = await claimScheduleWave(node.schedules, env.JOBS_QUEUE, {
+            maxItems: 1500,
+            budgetMs: 15_000,
+            claimer: "cf-scheduler-do",
+          });
+          claimed = wave.claimed;
+        }
+        const nextDueMs = await node.schedules.nextDueMs().catch(() => null);
+        return jsonResponse({ ok: true, claimed, nextDueMs });
       }
 
       if (request.method === "POST" && pathname === "/_internal/schedule/dispatch") {
@@ -5376,7 +5551,12 @@ export async function handleWorkerRequest(
 
     // 6. Ops API (`/ops/*`, including `/ops/mcp`, Workers-native gateway/workerd routes, and full `opsHandler`)
     if (pathname.startsWith("/ops/")) {
-      return await handleOpsRoute(request, node);
+      const opsRes = await handleOpsRoute(request, node);
+      if (node.isolateCaches && request.method !== "GET" && request.method !== "HEAD" && opsRes.status < 400) {
+        const publicLinkBot = pathname.match(/^\/ops\/public-links\/([^/]+)/)?.[1];
+        if (publicLinkBot) invalidateBotHotCaches(node.isolateCaches, decodeURIComponent(publicLinkBot));
+      }
+      return opsRes;
     }
 
     // 7. Pure-Workers helper API routes (`/api/health`, `/api/build/*`, `/api/pictures/redraw`)
@@ -5395,7 +5575,15 @@ export async function handleWorkerRequest(
     }
     if (node.api) {
       const apiResponse = await node.api(request);
-      if (apiResponse) return trackStreamingResponse(apiResponse, track, env);
+      if (apiResponse) {
+        if (node.isolateCaches && request.method !== "GET" && request.method !== "HEAD" && apiResponse.status < 400) {
+          const botId = pathname.match(/^\/api\/bots\/([^/]+)/)?.[1];
+          if (botId) invalidateBotHotCaches(node.isolateCaches, decodeURIComponent(botId));
+          const appId = pathname.match(/^\/api\/apps\/([^/]+)/)?.[1];
+          if (appId) invalidateAppHotCaches(node.isolateCaches, decodeURIComponent(appId));
+        }
+        return trackStreamingResponse(apiResponse, track, env);
+      }
     }
 
     // 9. Roblox account linking pages (`/link/*`)
@@ -5796,19 +5984,24 @@ export async function runWorkerScheduled(
             // node.ts's other background rounds (cloudflare-worker/src/worker-rounds.ts).
             ...roundJobs(now, { twitch: Boolean(node.twitch) }),
           ]),
-          sendQueueBatches(env.JOBS_QUEUE, [
-            { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
-            { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 10 },
-            { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 15 },
-            { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 20 },
-            { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 25 },
-            { body: { kind: "schedule_claim", round: 6 }, delaySeconds: 30 },
-            { body: { kind: "schedule_claim", round: 7 }, delaySeconds: 35 },
-            { body: { kind: "schedule_claim", round: 8 }, delaySeconds: 40 },
-            { body: { kind: "schedule_claim", round: 9 }, delaySeconds: 45 },
-            { body: { kind: "schedule_claim", round: 10 }, delaySeconds: 50 },
-            { body: { kind: "schedule_claim", round: 11 }, delaySeconds: 55 },
-          ]),
+          // When `SCHEDULER` (SchedulerDO) is bound, dynamic DO Alarms replace the 11×5s `schedule_claim` polling jobs!
+          ...(env.SCHEDULER
+            ? []
+            : [
+                sendQueueBatches(env.JOBS_QUEUE, [
+                  { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
+                  { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 10 },
+                  { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 15 },
+                  { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 20 },
+                  { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 25 },
+                  { body: { kind: "schedule_claim", round: 6 }, delaySeconds: 30 },
+                  { body: { kind: "schedule_claim", round: 7 }, delaySeconds: 35 },
+                  { body: { kind: "schedule_claim", round: 8 }, delaySeconds: 40 },
+                  { body: { kind: "schedule_claim", round: 9 }, delaySeconds: 45 },
+                  { body: { kind: "schedule_claim", round: 10 }, delaySeconds: 50 },
+                  { body: { kind: "schedule_claim", round: 11 }, delaySeconds: 55 },
+                ]),
+              ]),
         ]);
         summary.feedsTicked = true;
         summary.managersSwept = true;
@@ -5820,6 +6013,38 @@ export async function runWorkerScheduled(
           const wave = await claimScheduleWave(node.schedules, env.JOBS_QUEUE, { maxItems: 1500, budgetMs: 15_000, claimer: "cf-worker-cron" });
           summary.schedulesTriggered += wave.claimed;
           summary.schedulesSkipped = (summary.schedulesSkipped ?? 0) + wave.skipped.ticks;
+          if (env.SCHEDULER) {
+            const nextDueMs = await node.schedules.nextDueMs().catch(() => null);
+            if (nextDueMs !== null && nextDueMs < 60_000) {
+              const stub = env.SCHEDULER.get(env.SCHEDULER.idFromName("global"), ENAM_LOCATION_HINT);
+              const armRes = await stub.fetch("https://scheduler.internal/arm", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ atMs: Date.now() + Math.max(500, nextDueMs) }),
+              });
+              if (!armRes.ok) {
+                const text = await armRes.text().catch(() => "");
+                summary.errors.push(`scheduler_arm: HTTP ${armRes.status}`);
+                console.error(JSON.stringify({ type: "cf_worker_scheduler_arm_failed", status: armRes.status, detail: text.slice(0, 120) }));
+                // Fall back to enqueueing 5s schedule_claim jobs for this minute so due schedules aren't delayed.
+                await sendQueueBatches(env.JOBS_QUEUE, [
+                  { body: { kind: "schedule_claim", round: 1 }, delaySeconds: 5 },
+                  { body: { kind: "schedule_claim", round: 2 }, delaySeconds: 10 },
+                  { body: { kind: "schedule_claim", round: 3 }, delaySeconds: 15 },
+                  { body: { kind: "schedule_claim", round: 4 }, delaySeconds: 20 },
+                  { body: { kind: "schedule_claim", round: 5 }, delaySeconds: 25 },
+                  { body: { kind: "schedule_claim", round: 6 }, delaySeconds: 30 },
+                  { body: { kind: "schedule_claim", round: 7 }, delaySeconds: 35 },
+                  { body: { kind: "schedule_claim", round: 8 }, delaySeconds: 40 },
+                  { body: { kind: "schedule_claim", round: 9 }, delaySeconds: 45 },
+                  { body: { kind: "schedule_claim", round: 10 }, delaySeconds: 50 },
+                  { body: { kind: "schedule_claim", round: 11 }, delaySeconds: 55 },
+                ]);
+              } else {
+                await armRes.arrayBuffer().catch(() => {});
+              }
+            }
+          }
         } catch (error) {
           summary.errors.push(`schedules: ${error instanceof Error ? error.message : String(error)}`);
         }
