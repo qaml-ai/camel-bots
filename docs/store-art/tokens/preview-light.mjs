@@ -4,17 +4,7 @@
 // only the colours differ. The mock may look like Discord; only the art is ours.
 
 import { createCanvas } from "../lib/dither.mjs";
-
-const ITEMS = [
-  ["pack500", "500 credits", "$4.99"],
-  ["pack1000", "1,000 credits", "$9.99"],
-  ["pack2500", "2,500 credits", "$24.99"],
-];
-const DESC = (n) =>
-  `${n} credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire.`;
-const PLAN_DESC =
-  '1,250 credits every month, and no "Made with camelAI" on up to 3 of your bots. Plan credits are used first and end with the month.';
-const BENEFITS = ["1,250 credits every month", 'No "Made with camelAI" line'];
+import { DESC, ITEMS, PLAN_DESC, PLUS_BRANDING, PLUS_BUTTON, PLUS_NAME, drawOtherPlans } from "../lib/preview.mjs";
 
 const C = {
   page: "#f2f3f5",
@@ -72,7 +62,7 @@ export function storePreviewLight(art, scale = 2) {
   rr(ctx, px, py, pw, 420, 8, C.card);
   ctx.fillStyle = C.title;
   ctx.font = "600 18px Figtree";
-  const t = "camelBot Plus";
+  const t = PLUS_NAME;
   ctx.fillText(t, px + pw / 2 - ctx.measureText(t).width / 2, py + 36);
   const cr = 40;
   ctx.save();
@@ -81,16 +71,16 @@ export function storePreviewLight(art, scale = 2) {
   ctx.clip();
   ctx.drawImage(art.plan, px + pw / 2 - cr, py + 96 - cr, cr * 2, cr * 2);
   ctx.restore();
-  button(ctx, px + 16, py + 152, pw - 32, 38, "Subscribe for $9.99 / Month");
+  button(ctx, px + 16, py + 152, pw - 32, 38, PLUS_BUTTON);
   ctx.fillStyle = C.text;
   ctx.font = "14px Figtree";
   wrap(ctx, PLAN_DESC, pw - 32).forEach((l, i) => ctx.fillText(l, px + 16, py + 222 + i * 19));
   ctx.fillStyle = C.muted;
   ctx.font = "700 11px Figtree";
-  ctx.fillText("EXCLUSIVE TO THIS PLAN", px + 16, py + 300);
+  ctx.fillText("BRANDING", px + 16, py + 300);
   ctx.font = "14px Figtree";
   ctx.fillStyle = C.text;
-  BENEFITS.forEach((b, i) => ctx.fillText(`•  ${b}`, px + 16, py + 328 + i * 28));
+  ctx.fillText(PLUS_BRANDING, px + 16, py + 328);
 
   ctx.fillStyle = C.dim;
   ctx.font = "13px Figtree";
@@ -102,6 +92,7 @@ export function storePreviewLight(art, scale = 2) {
   ctx.drawImage(art.plan, 430, py + 38, 125, 125);
   ctx.restore();
   ctx.drawImage(art.plan, 580, py + 38, 125, 125);
+  drawOtherPlans(ctx, 430, py + 214, C.title, C.text);
 
   ctx.fillStyle = C.title;
   ctx.font = "700 20px Figtree";

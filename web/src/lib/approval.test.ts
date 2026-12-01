@@ -64,10 +64,13 @@ it("remove_app names the app (its bot's, or the result's) and what happens to it
   const under = { ...mochi, app: { id: "1300", name: "Pebble", avatarUrl: null, status: "deleted" as const } };
   const words = approvalWords("bot__remove_app", { app: "1300" }, under);
   expect(words).toMatchObject({ title: "Remove Pebble from Camel?", confirm: "Remove it", cancel: "Keep it", tone: "danger", done: "You removed Pebble" });
-  expect(words.detail).toBe("Pebble was deleted on Discord. mochi moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. Pebble stops counting toward your 25 apps.");
+  expect(words.detail).toBe("Pebble was deleted on Discord. mochi moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. Pebble stops counting toward your apps.");
   // An app that runs no bot, named once it ran by its result.
   expect(approvalWords("bot__remove_app", { app: "1300" }, null).title).toBe("Remove this Discord app from Camel?");
-  expect(approvalWords("bot__remove_app", { app: "1300" }, null, { removed: { id: "1300", name: "Pebble", status: "ready" } }).done).toBe("You removed Pebble");
+  expect(approvalWords("bot__remove_app", { app: "1300" }, null, { removed: { id: "1300", name: "Pebble", status: "ready" } })).toMatchObject({
+    detail: "Pebble stops counting toward your apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.",
+    done: "You removed Pebble",
+  });
 });
 
 it("asks plainly for any other tool that waits for an approval", () => {
@@ -216,7 +219,7 @@ it("words the paid, free and restored made-with cards from the approved argument
   };
   expect(approvalWords("bot__set_made_with", { bot: "b1", shown: false, credits: 100 }, mochi)).toEqual(off);
   expect(approvalWords("bot__set_made_with", { bot: "b1", shown: false, credits: 0 }, mochi)).toEqual({
-    ...off, detail: "This is free right now, with camelBot Plus or time you already paid for.",
+    ...off, detail: "This is free. Your plan or time you already paid for covers it.",
   });
   expect(approvalWords("bot__set_made_with", { bot: "b1", shown: true, credits: 100 }, mochi)).toEqual({
     title: "Put “Made with camelAI” back on mochi?",

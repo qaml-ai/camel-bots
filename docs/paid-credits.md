@@ -287,9 +287,9 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    Monetization Terms require it): the credits, and for the plan that its credits end with the month.
    | SKU | Type | Price | Name | Description |
    |---|---|---|---|---|
-   | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
-   | `pack1000` | consumable | $9.99 | 1,050 credits | 1,050 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
-   | `pack2500` | consumable | $24.99 | 2,650 credits | 2,650 credits for AI past your free daily amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
+   | `pack500` | consumable | $4.99 | 500 credits | 500 credits for AI past your free monthly amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
+   | `pack1000` | consumable | $9.99 | 1,050 credits | 1,050 credits for AI past your free monthly amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
+   | `pack2500` | consumable | $24.99 | 2,650 credits | 2,650 credits for AI past your free monthly amount, or to take "Made with camelAI" off a bot (100 a month). They never expire. |
    | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,000 monthly AI credits, up to 5 live bots, up to 5 custom Discord apps, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 5 bots. Credits end with the month. |
    | `pro` | user subscription, in Plus's subscription group | $19.99 a month | camelBot Pro | 2,200 monthly AI credits, up to 15 live bots, up to 15 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month. |
 

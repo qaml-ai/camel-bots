@@ -68,7 +68,7 @@ test("phone: no sideways page scroll on any tab, charts fit, tables scroll in th
   // Money: the figures two by two, every chart within the screen.
   await page.getByRole("tab", { name: "Money" }).click();
   await expect(page.getByRole("region", { name: "Money figures" })).toBeVisible();
-  for (const name of [/^Sales per day/, /^Buyers per day/, /^camelBot Plus per day/, /^Paid AI per day/, /^AI bill per day/, /^Credits held, by day/]) {
+  for (const name of [/^Sales per day/, /^Buyers per day/, /^Plus and Pro per day/, /^Paid AI per day/, /^AI bill per day/, /^Credits held, by day/]) {
     const box = (await page.getByRole("img", { name }).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
   }

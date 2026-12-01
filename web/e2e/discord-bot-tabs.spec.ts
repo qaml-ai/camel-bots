@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { TIER_LIMITS } from "../../src/shared/tiers.ts";
 import { authorize, type MockWindow } from "./mock-discord";
 
 /** The Discord-style bot page's Versions, Channels and Settings tabs, and the Switch app picker. */
@@ -768,13 +769,13 @@ const changeApp = async (page: Page, bot: string, scenario: string, flags = "") 
 const focused = (page: Page) => page.locator(":focus");
 
 test("Switch app: an app deleted on Discord can't be picked and doesn't count toward the limit", async ({ page }) => {
-  const dialog = await changeApp(page, "pebble", "app-deleted");
+  const dialog = await changeApp(page, "pebble", "app-deleted", "&mockCredits=pro");
   const pebble = dialog.getByRole("radio", { name: /^Pebble/ });
   await expect(pebble).toContainText("Deleted on Discord");
   await expect(pebble).toContainText("Deleted on Discord, so it can't be used again (this bot's app). Removing it frees its place.");
   const another = dialog.getByRole("radio", { name: /^Connect your own app/ });
   await expect(another).toBeEnabled();
-  await expect(another).toContainText("4 of 25 apps connected.");
+  await expect(another).toContainText(`4 of ${TIER_LIMITS.pro.maxByobApps} apps connected.`);
 });
 
 test("Switch app: at 25 apps there's no room for another", async ({ page }) => {

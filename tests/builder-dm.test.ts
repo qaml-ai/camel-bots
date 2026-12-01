@@ -2275,7 +2275,7 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
 test("made-with DM cards: the charge the call names, its direction's button, and its line once approved", () => {
   const off = { title: "**Take “Made with camelAI” off @mochi?**", detail: "This takes 100 credits now, then 100 every 30 days while you have them. If they run out, the line comes back.", yes: "Take it off" };
   assert.deepEqual(madeWithCard({ shown: false, credits: 100 }, "mochi"), off);
-  assert.deepEqual(madeWithCard({ shown: false, credits: 0 }, "mochi"), { ...off, detail: "This is free right now, with camelBot Plus or time you already paid for." });
+  assert.deepEqual(madeWithCard({ shown: false, credits: 0 }, "mochi"), { ...off, detail: "This is free. Your plan or time you already paid for covers it." });
   assert.deepEqual(madeWithCard({ shown: true }, "mochi"), {
     title: "**Put “Made with camelAI” back on @mochi?**",
     detail: "Its About me ends with “Made with camelAI · bots.camelai.com” again. Credits already spent on it aren't refunded.",

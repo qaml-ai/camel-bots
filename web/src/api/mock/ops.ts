@@ -1,6 +1,7 @@
 import type { MockState } from "./db";
 import { mockOpsCreators } from "./creators";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
+import { TIER_LIMITS } from "@shared/tiers";
 import type { Api } from "../contract";
 import {
   ApiError, type OpsActiveDay, type OpsBlocker, type OpsBlockerDay, type OpsBlockers, type OpsBot, type OpsBotCohort, type OpsBotInsight, type OpsBotInsights, type OpsCohort, type OpsDay,
@@ -830,7 +831,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     if (at === launch + 9 || at === SPEND_DAYS - 3) {
       row.refunds = 1;
       row.refunds_usd = at === launch + 9 ? PRICES.pack1000 : PRICES.plan;
-      row.credits_clawed_back = at === launch + 9 ? 640 : 1250;
+      row.credits_clawed_back = at === launch + 9 ? 640 : TIER_LIMITS.plus.monthlyCredits;
       row.credits_unrecovered = at === launch + 9 ? 360 : 0;
     }
     row.plans_ended = at > launch + 30 && draw() > 0.7 ? 1 : 0;
@@ -843,7 +844,7 @@ function moneyOf(ledger: SpendLedger, count: number): OpsMoney {
     row.made_with_credits = draw() > 0.5 ? 100 * (1 + Math.floor(draw() * 2)) : 0;
     const invited = (at - launch) % 3 === 0 ? 2 * REFERRAL_CREDITS : 0;
     if (at >= start) inviteCredits += invited;
-    const granted = invited + row.pack500 * 500 + row.pack1000 * 1050 + row.pack2500 * 2650 + (row.plan_new + row.plan_renewed) * 1250;
+    const granted = invited + row.pack500 * 500 + row.pack1000 * 1050 + row.pack2500 * 2650 + (row.plan_new + row.plan_renewed) * TIER_LIMITS.plus.monthlyCredits;
     // Credits pay for a part of the day's AI bill, growing as more people hold them (at cost +75%: 175 credits a dollar).
     const spent = Math.min(held + granted, Math.round(ledger.meter[at] * (0.12 + Math.min(0.25, week * 0.04) + draw() * 0.08) * 17_500) / 100);
     held = Math.max(0, held + granted - spent - row.credits_clawed_back - row.credits_expired - row.made_with_credits);

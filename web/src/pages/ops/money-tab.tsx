@@ -9,7 +9,7 @@ import { Card, Choice, Empty, Figure, Hint, OPS_OPTIONS, SectionHead, opsKey, to
 
 /**
  * Money: what paid credits sell and cost (the `money` tool, src/ops/money.ts). Sales by product and what we keep after
- * Discord's cut, who buys, camelBot Plus, paid AI against what it cost us, who pays for the AI bill, the credits people
+ * Discord's cut, who buys, Plus and Pro, paid AI against what it cost us, who pays for the AI bill, the credits people
  * hold, bots without the "Made with camelAI" line, refunds, and how many who run out of free AI buy. Test purchases and
  * the team's accounts are left out. Until paid credits launch, it says nothing is sold yet.
  */
@@ -26,7 +26,7 @@ const PRODUCTS = [
   { key: "pack500", label: "500 credits", price: 4.99, color: "var(--chart-1)" },
   { key: "pack1000", label: "1,050 credits", price: 9.99, color: "var(--chart-2)" },
   { key: "pack2500", label: "2,650 credits", price: 24.99, color: "var(--chart-3)" },
-  { key: "plan", label: "camelBot Plus", price: 9.99, color: "var(--chart-4)" },
+  { key: "plan", label: "Plus and Pro", price: TIER_LIMITS.plus.priceUsd, color: "var(--chart-4)" },
 ] as const;
 const REFUNDED = { label: "Refunded", color: "var(--chart-5)" };
 
@@ -63,18 +63,18 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
   const tiles: Array<{ label: string; title: string; value: ReactNode; sub?: ReactNode }> = s ? [
     {
-      label: "Sales", title: "Packs and camelBot Plus months sold in these days, at Discord's list prices, refunds not taken off.",
+      label: "Sales", title: "Sales of packs and of Plus and Pro plans in these days, at Discord's list prices, before refunds.",
       value: money(s.gross_usd), sub: unsold ? "No sales yet." : `${money(s.kept_usd)} kept after Discord's cut and refunds.`,
     },
     {
-      label: "Buyers", title: "People who bought a pack or started camelBot Plus in these days. Renewals aren't buying.",
+      label: "Buyers", title: "People who bought a pack or started Plus or Pro in these days. Renewals aren't buying.",
       value: count(s.buyers),
       sub: unsold
         ? "No sales yet."
         : `${count(s.first_buyers)} bought for the first time. ${s.buyer_share === null ? "No active builders in these days." : `${percent(s.buyer_share)} of active builders bought.`}`,
     },
     {
-      label: "camelBot Plus", title: "Plans live now. A cancelled plan stays live until its paid month ends.",
+      label: "Plus and Pro", title: "Plans live now. A cancelled plan stays live until its paid month ends.",
       value: count(s.plans.active),
       sub: unsold ? "No sales yet." : `${count(s.plans.new)} new and ${count(s.plans.renewed)} renewed in these days. ${count(s.plans.cancelling)} cancelled, paid to the month's end.`,
     },
@@ -98,7 +98,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
         : `${money(s.refunds_usd)}. ${s.credits_unrecovered ? `${credits(s.credits_unrecovered)} credits were spent already and are owed.` : "All their credits were taken back."}`,
     },
   ] : [];
-  const labels = ["Sales", "Buyers", "camelBot Plus", "Left after AI", "Credits not spent yet", "Refunds"];
+  const labels = ["Sales", "Buyers", "Plus and Pro", "Left after AI", "Credits not spent yet", "Refunds"];
 
   // Paid AI by day: what sales kept, and what AI paid with credits cost us.
   const paidDays = rows.some((row) => (row.paid_credits ?? 0) > 0);
@@ -136,7 +136,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card
           title="Sales per day"
-          note="What was sold each UTC day at Discord's list prices, by product. camelBot Plus counts each month paid, the first and each renewal. Refunds are below zero. Kept is after Discord's cut, about 79% of the price."
+          note="What was sold each UTC day at Discord's list prices, by product. Plus and Pro count each month paid, the first and each renewal. Refunds are below zero. Kept is after Discord's cut, about 79% of the price."
           query={query}
           figure={s && !unsold ? <Figure value={money(s.gross_usd)}>in {days} days</Figure> : null}
         >
@@ -154,7 +154,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
         <Card
           title="Buyers per day"
-          note="People who bought a pack or started camelBot Plus that day. A renewal isn't counted. Someone who bought twice that day counts once."
+          note="People who bought a pack or started Plus or Pro that day. A renewal isn't counted. Someone who bought twice that day counts once."
           query={query}
           figure={s && !unsold ? <Figure value={count(s.buyers)}>{s.buyers === 1 ? "person" : "people"} in {days} days</Figure> : null}
         >
@@ -171,7 +171,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
         </Card>
 
         <Card
-          title="camelBot Plus per day"
+          title="Plus and Pro per day"
           note="Months paid each UTC day, a first month or a renewal. Below zero are plans whose last month ended. A cancelled plan stays live until its paid month ends."
           query={query}
           figure={s && !unsold ? <Figure value={count(s.plans.active)}>live now</Figure> : null}
@@ -184,9 +184,9 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
                 { label: "Renewed", color: "var(--chart-2)", values: rows.map((row) => row.plan_renewed) },
               ]}
               below={[{ label: "Ended", color: "var(--chart-4)", values: rows.map((row) => row.plans_ended) }]}
-              label={`camelBot Plus per day: ${count(s!.plans.new)} new, ${count(s!.plans.renewed)} renewed and ${count(s!.plans.ended)} ended in ${days} days`}
+              label={`Plus and Pro per day: ${count(s!.plans.new)} new, ${count(s!.plans.renewed)} renewed and ${count(s!.plans.ended)} ended in ${days} days`}
             />
-          ) : none("No camelBot Plus months in these days.")}
+          ) : none("No paid months for Plus or Pro in these days.")}
         </Card>
 
         <Card
@@ -210,7 +210,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
               {builderShare !== null ? <Hint>camel-builder used {percent(builderShare)} of these credits. Bots used the rest.</Hint> : null}
               {s!.paid.credits_expired || s!.paid.made_with_credits ? (
                 <Hint>
-                  Also in these days, {credits(s!.paid.credits_expired)} camelBot Plus credits ended unused and {credits(s!.paid.made_with_credits)} credits took the line off bots.
+                  Also in these days, {credits(s!.paid.credits_expired)} Plus and Pro credits ended unused and {credits(s!.paid.made_with_credits)} credits took the line off bots.
                   Those cost us nothing.
                 </Hint>
               ) : null}
@@ -244,7 +244,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
         <Card
           title="Credits people hold"
-          note="Credits in people's balances at each UTC day's last read, from packs and camelBot Plus. It's what we still owe in AI. camelBot Plus credits left at the month's end go."
+          note="Credits in people's balances at each UTC day's last read, from packs and paid plans. It's what we still owe in AI. Plus and Pro credits left at the month's end go."
           query={query}
           figure={s?.held ? <Figure value={credits(s.held.credits)}>now</Figure> : null}
         >
@@ -272,7 +272,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
         <Card
           title={`Bots without "Made with camelAI"`}
-          note={`Published bots whose About me has no "Made with camelAI" line now. camelBot Plus takes it off up to ${TIER_LIMITS.plus.madeWithFreeBots} of a person's bots. Anyone else pays 100 credits for each 30 days.`}
+          note={`Published bots whose About me has no "Made with camelAI" line now. Plus takes it off up to ${TIER_LIMITS.plus.madeWithFreeBots} of a person's bots. Pro takes it off all of them. Anyone else pays 100 credits for each 30 days.`}
           query={query}
           figure={s && lineBots ? <Figure value={count(lineBots)}>{lineBots === 1 ? "bot" : "bots"}</Figure> : null}
         >
@@ -282,11 +282,11 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
                 unit="bots"
                 label="Bots without the line"
                 parts={[
-                  { label: "camelBot Plus", value: s.made_with.plan_bots, color: "var(--chart-1)" },
+                  { label: "Plus and Pro", value: s.made_with.plan_bots, color: "var(--chart-1)" },
                   { label: "Paid with credits", value: s.made_with.paid_bots, color: "var(--chart-2)" },
                 ]}
               />
-              <Hint>{plural(s.made_with.plan_people, "person has", "people have")} camelBot Plus bots without the line.</Hint>
+              <Hint>{plural(s.made_with.plan_people, "person has", "people have")} bots without the line through Plus or Pro.</Hint>
             </>
           ) : none("No bots without the line yet.")}
         </Card>

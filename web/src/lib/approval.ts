@@ -5,7 +5,6 @@ import type { InputOutcome } from "./inputs";
 import { templatePageList } from "@shared/card-answers";
 import { pictureWords, toolName } from "./steps";
 import { editorHostsWarning } from "./secrets";
-import { MAX_APPS } from "./app-setup";
 
 export { pictureWords };
 
@@ -229,7 +228,7 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       return {
         title: on ? translateText("Put “Made with camelAI” back on {value1}?", { value1: name }) : translateText("Take “Made with camelAI” off {value1}?", { value1: name }),
         detail: on ? translateText("Its About me ends with “Made with camelAI · bots.camelai.com” again. Credits already spent on it aren't refunded.")
-          : args.credits === 0 ? translateText("This is free right now, with camelBot Plus or time you already paid for.")
+          : args.credits === 0 ? translateText("This is free. Your plan or time you already paid for covers it.")
           : translateText("This takes 100 credits now, then 100 every 30 days while you have them. If they run out, the line comes back."),
         confirm: on ? translateText("Put it back") : translateText("Take it off"),
         tone: "blurple",
@@ -264,8 +263,8 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
       return {
         title: translateText("Remove {value1} from Camel?", { value1: String(app) }),
         detail: bot
-          ? translateText("{value1}{value2} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. {value3} stops counting toward your {value4} apps.", { value1: String((deleted ? translateText("{value1} was deleted on Discord. ", { value1: String(app) }) : "")), value2: String(name), value3: String(app), value4: String(MAX_APPS) })
-          : translateText("{value1} stops counting toward your {value2} apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.", { value1: String(app), value2: String(MAX_APPS) }),
+          ? translateText("{value1}{value2} moves to Camel's app, in no server: its code, versions and data stay, and you can add it to Discord again. {value3} stops counting toward your apps.", { value1: String((deleted ? translateText("{value1} was deleted on Discord. ", { value1: String(app) }) : "")), value2: String(name), value3: String(app) })
+          : translateText("{value1} stops counting toward your apps. Its commands are cleared; you can connect it again with its token if it still exists on Discord.", { value1: String(app) }),
         confirm: translateText("Remove it"),
         tone: "danger",
         cancel: translateText("Keep it"),
