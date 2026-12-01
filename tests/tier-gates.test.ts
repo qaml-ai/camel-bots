@@ -309,7 +309,7 @@ test("database gates grandfather existing resources through the service entry po
         await versions.create(id, "", manifest);
         await versions.release(id, 1);
       }
-      const racing = new Bots({ ...deps, admin: { directory: dir, registrar } });
+      const racing = new Bots({ ...deps, admin: { ...deps.admin, directory: dir } });
       t.mock.method(racing, "get", async (_owner: string, id: string) => ({ id }));
       // The rename's own reads are done and it is about to save the profile when the owner's other bot resumes.
       const manifestOf = dir.manifest.bind(dir);
