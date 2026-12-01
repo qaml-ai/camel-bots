@@ -144,6 +144,10 @@ describe("paywallOffers and tier pricing", () => {
       { label: "Custom Discord bot", free: "1", plus: "Up to 5", pro: "Up to 15" },
       { label: "Servers per bot", free: "Unlimited", plus: "Unlimited", pro: "Unlimited" },
     ]);
+    expect(rows.slice(-2)).toEqual([
+      { label: "Bot storage", free: "Standard", plus: "4×", pro: "16×" },
+      { label: "Bot traffic", free: "Standard", plus: "5×", pro: "20×" },
+    ]);
     expect(packs.map(p => p.messages)).toEqual([50, 105, 265]);
   });
 

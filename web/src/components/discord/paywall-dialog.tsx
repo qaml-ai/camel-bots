@@ -61,8 +61,10 @@ export function PaywallDialog() {
           }}
           className={cn(modalContent(true), "max-h-[88dvh] overflow-y-auto outline-none sm:max-w-[600px]")}
         >
-          <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
-          {tierLimit?.editor ? null : <ModalClose />}
+          <div className="relative">
+            <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
+            {tierLimit?.editor ? null : <ModalClose />}
+          </div>
         </DialogContent>
       ) : null}
     </Dialog>
@@ -430,7 +432,7 @@ export function CompareDisclosure({ freePeriod = "month" }: { freePeriod?: "day"
           <ul>
             {PLAN_COMPARISON_ROWS(freePeriod, locale).map((row) => (
               <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_64px_64px_68px] items-center gap-x-2 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_76px_76px_84px] sm:gap-x-3">
-                <span className="truncate text-dc-subtle">{row.label}</span>
+                <span className="min-w-0 leading-snug text-dc-subtle">{row.label}</span>
                 <span className="min-w-0 text-right text-muted-foreground tabular-nums hyphens-auto [overflow-wrap:anywhere]">
                   {row.free}
                 </span>

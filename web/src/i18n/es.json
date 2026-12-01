@@ -2523,6 +2523,8 @@
   "Custom pages": "Páginas personalizadas",
   "Public install links": "Enlaces públicos de instalación",
   "Bot data & traffic": "Datos y tráfico de bots",
+  "Bot storage": "Almacenamiento",
+  "Bot traffic": "Tráfico",
   "Standard": "Estándar",
   "High ({storage}× storage, {traffic}× traffic)": "Alta ({storage}× almacenamiento, {traffic}× tráfico)",
   "Scale ({storage}× storage, {traffic}× traffic)": "Scale ({storage}× almacenamiento, {traffic}× tráfico)",

@@ -2606,6 +2606,8 @@
   "Custom pages": "Custom pages",
   "Public install links": "Public install links",
   "Bot data & traffic": "Bot data & traffic",
+  "Bot storage": "Bot storage",
+  "Bot traffic": "Bot traffic",
   "Standard": "Standard",
   "High ({storage}× storage, {traffic}× traffic)": "High ({storage}× storage, {traffic}× traffic)",
   "Scale ({storage}× storage, {traffic}× traffic)": "Scale ({storage}× storage, {traffic}× traffic)",

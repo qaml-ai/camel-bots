@@ -394,6 +394,8 @@ export function PLAN_COMPARISON_ROWS(freePeriod: "day" | "month" = "month", loca
   const number = new Intl.NumberFormat(locale).format;
   const upTo = (count: number | null) => count === null ? translate("Unlimited") : translate("Up to {count}", { count: number(count) });
   const perBot = (count: number) => translate("{count} / bot", { count: number(count) });
+  const plusCap = capacityTimes("plus");
+  const proCap = capacityTimes("pro");
   return [
     { label: translate("Live bots"), free: number(free.maxLiveBots), plus: upTo(plus.maxLiveBots), pro: upTo(pro.maxLiveBots) },
     { label: translate("Custom Discord bot"), free: free.maxByobApps === 0 ? translate("Shared") : number(free.maxByobApps), plus: plus.maxByobApps === 1 ? number(1) : upTo(plus.maxByobApps), pro: upTo(pro.maxByobApps) },
@@ -404,7 +406,8 @@ export function PLAN_COMPARISON_ROWS(freePeriod: "day" | "month" = "month", loca
     { label: translate("Schedules"), free: perBot(free.maxSchedulesPerBot), plus: perBot(plus.maxSchedulesPerBot), pro: perBot(pro.maxSchedulesPerBot) },
     { label: translate("Custom pages"), free: perBot(free.maxPagesPerBot), plus: perBot(plus.maxPagesPerBot), pro: perBot(pro.maxPagesPerBot) },
     { label: translate("Public install links"), free: "—", plus: "—", pro: translate("Included") },
-    { label: translate("Bot data & traffic"), free: translate("Standard"), plus: translate("High ({storage}× storage, {traffic}× traffic)", capacityTimes("plus")), pro: translate("Scale ({storage}× storage, {traffic}× traffic)", capacityTimes("pro")) },
+    { label: translate("Bot storage"), free: translate("Standard"), plus: `${plusCap.storage}×`, pro: `${proCap.storage}×` },
+    { label: translate("Bot traffic"), free: translate("Standard"), plus: `${plusCap.traffic}×`, pro: `${proCap.traffic}×` },
   ];
 }
 

@@ -2523,6 +2523,8 @@
   "Custom pages": "カスタムページ",
   "Public install links": "公開インストールリンク",
   "Bot data & traffic": "ボットのデータと通信量",
+  "Bot storage": "ボットの保存容量",
+  "Bot traffic": "ボットの通信量",
   "Standard": "標準",
   "High ({storage}× storage, {traffic}× traffic)": "高（保存容量{storage}倍、トラフィック{traffic}倍）",
   "Scale ({storage}× storage, {traffic}× traffic)": "Scale（保存容量{storage}倍、トラフィック{traffic}倍）",
