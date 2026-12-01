@@ -62,7 +62,7 @@ jobs:
           - { name: e2e, kind: e2e, timeout: 8 }
     env:
       TEST_SHARD: ${{ matrix.shard }}/16
-      TEST_CONCURRENCY: '4'
+      TEST_CONCURRENCY: '2'
     steps:
       - uses: actions/checkout@v4
       - if: matrix.kind == 'test'
