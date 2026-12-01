@@ -1,12 +1,13 @@
 import { mockRenewsAt, monthScenario, poolWalletMode } from "./usage";
 import { CREDIT_PRODUCTS } from "@shared/paywall";
+import { TIER_LIMITS } from "@shared/tiers";
 import { ApiError, type MadeWith, type MeResponse } from "../types";
 
 /**
  * Paid credits in the mock (docs/paid-credits.md): `?mockCredits=<n>` (this page load) turns them on with n credits,
  * `plan` with camelBot Plus and none. A bot's Settings then have the "Show “Made with camelAI”" switch, working as the
  * server's (src/app/made-with-off.ts): off costs 100 credits for 30 days (402 credits_short with too few), free on up
- * to 3 bots with the plan; on keeps what was paid and frees its place in the plan. (The server also fills the plan's
+ * to 5 bots with the plan; on keeps what was paid and frees its place in the plan. (The server also fills the plan's
  * places when it starts; here they fill as bots are switched off.) Unset: off, as a server without CREDIT_SKUS (no
  * switch, 503 credits_unavailable).
  */
@@ -15,7 +16,7 @@ const month = typeof window === "undefined" ? null : monthScenario(window.locati
 const STORE = "https://discord.com/application-directory/1000000000000000001/store";
 const COST = 100;
 const DAYS = 30;
-const PLAN_BOTS = 3;
+const PLAN_BOTS = TIER_LIMITS.plus.madeWithFreeBots!;
 let credits = month === "plus" ? 600 : mode === "pro" ? 2200 : mode === "plan" ? 1000 : mode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
 const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
 const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;

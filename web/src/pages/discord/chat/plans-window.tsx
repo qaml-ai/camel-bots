@@ -108,7 +108,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-dc-subtle tabular-nums">{t("$0")}</span>
                 </div>
-                <PerkLine text={t("100 free AI credits/mo (replaces daily resets) · 1 live bot · 10 servers")} />
+                <PerkLine text={t("100 free AI credits/mo (replaces daily resets) · 1 live bot · 1 custom Discord bot · Unlimited servers")} />
               </div>
 
               <div className="px-3.5 py-3 max-sm:px-3 max-sm:py-2.5">
@@ -119,7 +119,7 @@ export default function PlansWindow({ open, onTry, onDismiss }: PlansWindowProps
                   </span>
                   <span className="shrink-0 text-[13px] leading-5 font-semibold text-dc-blurple-text tabular-nums">{t("$9.99/mo")}</span>
                 </div>
-                <PerkLine text={t("{credits} credits/mo · {bots} live bots · {apps} custom Discord bot · Unlimited servers · {storage}× bot storage · {traffic}× bot traffic", perks("plus"))} />
+                <PerkLine text={t("{credits} credits/mo · {bots} live bots · {apps} custom Discord bots · Unlimited servers · {storage}× bot storage · {traffic}× bot traffic", perks("plus"))} />
               </div>
 
               <div className="px-3.5 py-3 max-sm:px-3 max-sm:py-2.5">
