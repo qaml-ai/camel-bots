@@ -212,10 +212,12 @@ export class PgBotDirectory implements BotDirectory {
     return withServerCommandLock(this.#db, app, guild, sql => work(new PgBotDirectory(this.#db, this.#leaveVoice, sql, this.#cache)), lane);
   }
 
-  async upsertBot(p: BotProfile): Promise<void> {
+  async upsertBot(p: BotProfile, alongside?: (sql: Sql | null) => Promise<void>): Promise<void> {
     validateProfile(p);
     await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, p.id);
+      // Before the bot's lock and the owner's row: the order a release takes them (TierGates.assertCanGoLive).
+      await alongside?.(sql);
       await lockBot(sql, p.id);
       const { rows: [before] } = await sql.query("select name from discord_bots where bot = $1", [p.id]);
       if (before?.name !== p.name) await checkOwnerName(sql, p.id, p.name);

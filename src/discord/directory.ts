@@ -8,6 +8,7 @@
 
 import { CAMEL_APP_RULES, countRefusal, type CamelRule } from "./camel-app-rules.ts";
 import type { ServerCommands } from "./server-commands.ts";
+import type { Sql } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { BreakerTrip } from "./breaker.ts";
@@ -131,8 +132,11 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   /**
    * Add or change a bot's profile (not its app: a new one starts on the shared app); a shared bot's new name or prefix
    * is checked against every guild it is in. A save racing a delete may add the bot again, but never under an app.
+   * `alongside` commits with the profile or not at all: Postgres runs it in the profile's transaction, right after the
+   * bot's public-link lock (the order a release takes its locks) and before the profile's checks; the memory directory,
+   * which has no database, runs it with null before it saves.
    */
-  upsertBot(profile: BotProfile): Promise<void>;
+  upsertBot(profile: BotProfile, alongside?: (sql: Sql | null) => Promise<void>): Promise<void>;
   /**
    * Add a new bot, which is in no guild yet: under `profile.app` from the start when it has one (one app serves one
    * bot). Throws `BindingConflict` for an app that serves another bot, or an id that exists.
@@ -420,11 +424,12 @@ export class MemoryBotDirectory implements BotDirectory {
     this.#maxSent = maxSent;
   }
 
-  async upsertBot(profile: BotProfile): Promise<void> {
+  async upsertBot(profile: BotProfile, alongside?: (sql: Sql | null) => Promise<void>): Promise<void> {
     validateProfile(profile);
     const { app: _, ...fields } = profile;
     const app = this.#bots.get(profile.id)?.app;
     if (!app) this.#checkGuilds({ ...fields });
+    await alongside?.(null);
     this.#bots.set(profile.id, { ...fields, ...(app ? { app } : {}) });
   }
 

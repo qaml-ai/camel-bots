@@ -35,7 +35,7 @@ import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from 
 import { activityChecklist, appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import { LIVE_REF, MAIN_REF, reach, versionRef, type CamelFsDiffResponse, type Draft, type Drafts } from "./drafts.ts";
-import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
+import { botHistory, fromTo, recordChange, recordChangeIn, type BotChangeKind } from "./bot-changes.ts";
 import type { BotImageAssets } from "./image-assets.ts";
 import { assertBotNotBanned } from "../app/bans.ts";
 import { validateVoice } from "./voice-library.ts";
@@ -73,7 +73,7 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
 import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
-import { lockLiveBots, type TierGates } from "../app/tier-gates.ts";
+import { lockLiveBots, TierLimitError, type TierGates } from "../app/tier-gates.ts";
 import { compilePages, customPagePaths, hasCustomPageForOthers, isGeneratedPage } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
@@ -1416,9 +1416,8 @@ export class Bots {
       "select avatar_emoji, avatar_color, picture_hash, paused, voice from app_bots where bot = $1", [bot]);
     let renamed: { from: string; to: string } | undefined;
     let described = false;
+    let profile: Parameters<typeof saveBotProfile>[1] | undefined;
     if (input.name !== undefined || input.description !== undefined) {
-      // Reject a combined rename and resume before changing the Discord profile.
-      if (before?.paused && input.paused === false) await this.deps.tierGates?.assertCanUnpauseBot(owner, bot, this.deps.db, user);
       const current = (await this.deps.admin.directory.bot(bot))!;
       renamed = input.name === undefined ? undefined : fromTo(current.name, input.name);
       described = input.description !== undefined && input.description !== (current.description ?? "");
@@ -1431,8 +1430,7 @@ export class Bots {
         }
         await this.nameFree(owner, input.name, bot, current.name);
       }
-      try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
-      catch (error) { throw this.conflict(error); }
+      profile = { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) };
     }
     const update = async (sql: Db | Sql) => {
       await sql.query(`
@@ -1444,36 +1442,50 @@ export class Bots {
         [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
           pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
     };
-    const gates = this.deps.tierGates;
-    if (input.paused === false && gates?.enabled) {
-      await transaction(this.deps.db, async sql => {
-        const { rows: [current] } = await sql.query("select owner, paused from app_bots where bot = $1 for no key update", [bot]);
-        if (current?.paused && gates.covered(current.owner)) {
-          await lockLiveBots(sql, current.owner);
-          await gates.assertCanUnpauseBot(current.owner, bot, sql, user);
-        }
-        await update(sql);
-      });
-    } else await update(this.deps.db);
-    if (input.paused === false || input.resumeSchedule !== undefined) {
-      await transaction(this.deps.db, async sql => {
-        await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
-        await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
-      });
-    }
-    if (renamed) await recordChange(this.deps.db, bot, user, "renamed", { name: renamed });
-    if (described) await recordChange(this.deps.db, bot, user, "description");
+    // What the change log keeps of it (src/api/bot-changes.ts).
+    const changes: [BotChangeKind, Record<string, unknown>?][] = [];
+    if (renamed) changes.push(["renamed", { name: renamed }]);
+    if (described) changes.push(["description"]);
     if (before && pictureChanges) {
       // The emoji stays unless one is picked; an uploaded picture shows by its hash's start.
       const hash = (value: string | null | undefined) => value ? value.slice(0, 12) : null;
       const emoji = fromTo(before.avatar_emoji, input.avatarEmoji ?? before.avatar_emoji);
       const color = input.avatarColor === undefined ? undefined : fromTo(before.avatar_color, input.avatarColor);
       const uploaded = fromTo(hash(before.picture_hash), hash(picture?.hash));
-      if (emoji || color || uploaded) await recordChange(this.deps.db, bot, user, "picture", { emoji, color, uploaded });
+      if (emoji || color || uploaded) changes.push(["picture", { emoji, color, uploaded }]);
     }
-    if (before && voice !== undefined && voice !== before.voice) await recordChange(this.deps.db, bot, user, "voice", { voice: { from: before.voice, to: voice } });
-    if (before && input.paused !== undefined && input.paused !== before.paused) await recordChange(this.deps.db, bot, user, input.paused ? "paused" : "resumed");
-    if (input.resumeSchedule !== undefined && input.paused !== false) await recordChange(this.deps.db, bot, user, "schedule_resumed", { schedule: input.resumeSchedule });
+    if (before && voice !== undefined && voice !== before.voice) changes.push(["voice", { voice: { from: before.voice, to: voice } }]);
+    if (before && input.paused !== undefined && input.paused !== before.paused) changes.push([input.paused ? "paused" : "resumed"]);
+    if (input.resumeSchedule !== undefined && input.paused !== false) changes.push(["schedule_resumed", { schedule: input.resumeSchedule }]);
+    const gates = this.deps.tierGates;
+    // A resume takes a live place under the owner's lock (TierGates); its schedules resume with it.
+    const commit = async (sql: Sql) => {
+      if (input.paused === false && gates?.enabled) {
+        const { rows: [current] } = await sql.query("select owner, paused from app_bots where bot = $1 for no key update", [bot]);
+        if (current?.paused && gates.covered(current.owner)) {
+          await lockLiveBots(sql, current.owner);
+          await gates.assertCanUnpauseBot(current.owner, bot, sql, user);
+        }
+      }
+      await update(sql);
+      if (input.paused === false || input.resumeSchedule !== undefined) {
+        await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
+        await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
+      }
+    };
+    if (profile) {
+      // A new name or description commits with the rest and what it records, then goes to Discord: a refused resume
+      // leaves the bot as it was, name included.
+      const withChanges = async (sql: Sql) => {
+        await commit(sql);
+        for (const [kind, detail] of changes) await recordChangeIn(sql, bot, user, kind, detail);
+      };
+      try { await saveBotProfile(this.deps.admin, profile, sql => sql ? withChanges(sql) : transaction(this.deps.db, withChanges)); }
+      catch (error) { throw this.conflict(error); }
+    } else {
+      await transaction(this.deps.db, commit);
+      for (const [kind, detail] of changes) await recordChange(this.deps.db, bot, user, kind, detail);
+    }
     return this.get(user, bot);
   }
 
@@ -3102,6 +3114,7 @@ export class Bots {
     await this.deps.tierGates?.assertCanGoLive(bot, undefined, user);
     let number = version;
     let warnings: string[];
+    let earlierLabel: string | null = null;
     if (label !== undefined) await this.checkLabel(bot, label, version);
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
@@ -3122,14 +3135,28 @@ export class Bots {
       await this.assertCollaboratorWebhookPolicy(bot, found.manifest, user);
       await this.checkPageTier(bot, (found.pages ?? []).filter(page => !isGeneratedPage(page)).map(page => `ui/${page.id}.tsx`), user);
       await this.deps.tierGates?.assertManifestSchedules(bot, (found.manifest.schedules ?? []).map(s => s.name), this.deps.db, user);
-      if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
+      if (label !== undefined) {
+        earlierLabel = (await this.deps.db.query("select label from bot_versions where bot = $1 and version = $2", [bot, number])).rows[0]?.label ?? null;
+        await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
+      }
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
     }
     if (healBase !== undefined) {
       const { rows: [created] } = await this.deps.db.query("select parent_version from bot_versions where bot = $1 and version = $2", [bot, number]);
       if (created?.parent_version !== healBase || (await this.deps.versions.released(bot))?.version !== healBase) throw new Error("The heal base is no longer live");
     }
-    await this.publish(bot, number, healBase, user);
+    if (version === undefined) await this.publishMade(bot, number, healBase, user);
+    else {
+      try { await this.publish(bot, number, healBase, user); }
+      catch (error) {
+        // A label given with a refused release goes back to what it was.
+        if (planRefusal(error) && label !== undefined) {
+          await this.deps.db.query("update bot_versions set label = $3 where bot = $1 and version = $2 and label = $4", [bot, number, earlierLabel, label])
+            .catch(failed => console.error(JSON.stringify({ type: "release_label_restore_failed", bot, version: number, error: (failed as Error).message })));
+        }
+        throw error;
+      }
+    }
     await recordChange(this.deps.db, bot, user, "released", { version: number, ...(label ? { label } : {}), ...(version !== undefined ? { again: true } : {}), ...(healBase !== undefined ? { heal: true } : {}) });
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
     return { ...released, ...(warnings.length ? { warnings } : {}) };
@@ -3223,7 +3250,7 @@ export class Bots {
         }
       }
     };
-    try { await this.publish(bot, made.version, options.expectedVersion, options.user); }
+    try { await this.publishMade(bot, made.version, options.expectedVersion, options.user); }
     catch (error) {
       // Node.release changes the live pointer before its Discord/agent sync finishes. Keep that release undoable;
       // reporting it as an unapplied failure would lose both its history and the chance to undo it.
@@ -3300,6 +3327,21 @@ export class Bots {
   }
 
   /**
+   * Publish a version this request made. When a plan limit refuses it (another bot took the owner's last live place
+   * after the first check), the version goes again, its label with it, so the same publish works once there is room.
+   */
+  private async publishMade(bot: string, version: number, healBase?: number, actor?: string) {
+    try { await this.publish(bot, version, healBase, actor); }
+    catch (error) {
+      if (planRefusal(error)) {
+        await this.deps.versions.discard(bot, version)
+          .catch(failed => console.error(JSON.stringify({ type: "refused_version_discard_failed", bot, version, error: (failed as Error).message })));
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Roll back to `version`: a new version (the next number) with its script, manifest and sources, released as any
    * release is (schedules, commands). History only grows. The saved code becomes those sources, and so does the
    * builder's draft, so the builder starts from what runs.
@@ -3347,7 +3389,7 @@ export class Bots {
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");
     }
-    try { await this.publish(bot, copy.version, options.expectedVersion, user); }
+    try { await this.publishMade(bot, copy.version, options.expectedVersion, user); }
     catch (error) {
       if (options.expectedVersion === undefined) throw error;
       const live = (await this.deps.versions.releasedMetadata(bot))?.version;
@@ -4610,6 +4652,11 @@ const cursorOf = (cursor: string) => {
 const labelTaken = (label: string, version?: number) => new ApiError(409, "label_taken", `${version ? `Version ${version}` : "Another version"} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
 
 /** A write that sets a label: one taken meanwhile (the unique index) is 409 label_taken. */
+/** A plan limit's refusal (TierGates): to the owner, or to an editor of a bot at its owner's limit. */
+function planRefusal(error: unknown): boolean {
+  return error instanceof TierLimitError || (error instanceof ApiError && error.code === "bot_at_limit");
+}
+
 async function labelled<T>(label: string | null, write: () => Promise<T>): Promise<T> {
   try { return await write(); }
   catch (error) {
