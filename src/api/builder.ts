@@ -4936,20 +4936,22 @@ export class Builder {
         },
       }),
       list_apps: tool({
-        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, inDiscord (its dashboard's setup to open inside Discord, and the next step), the bot it runs, its installUrl (adds the bot to a server) and, when that bot's release has a userInstall command, userInstallUrl (\"Add to my apps\"). `counted` of `max` (5): apps deleted on Discord don't count.",
+        description: "The person's own Discord apps: id, name, status (needs_token: Discord stopped taking its bot token: request_bot_token asks the person for a new one; tokenPage is its bot's page with the token card open, for a link; an app just deleted on Discord shows as this for a few minutes, and remove_app is its fix too. deleted: the app was deleted on Discord: it can't come back, and remove_app removes it), whether Message Content is on, inDiscord (its dashboard's setup to open inside Discord, and the next step), the bot it runs, its installUrl (adds the bot to a server) and, when that bot's release has a userInstall command, userInstallUrl (\"Add to my apps\"). `counted` of `max`: `max` is what the person's plan allows; apps deleted on Discord don't count.",
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner } = await this.caller(context.identity);
           const apps = await this.appsOn().list(owner);
           const { rows } = await db.query("select bot, name from discord_bots where bot = any($1)", [apps.flatMap(app => app.bot ? [app.bot] : [])]);
           const names = new Map(rows.map(row => [row.bot as string, row.name as string]));
+          const gates = this.config.tierGates;
+          const max = gates?.covered(owner) ? Math.min(TIER_LIMITS[await gates.tierOf(owner)].maxByobApps, MAX_APPS_PER_OWNER) : MAX_APPS_PER_OWNER;
           return {
             apps: await Promise.all(apps.map(async app => ({
               ...this.appBrief(app), bot: app.bot ? { id: app.bot, name: names.get(app.bot) ?? app.bot } : null,
               ...(app.status === "ready" ? { installUrl: appInstallUrl(app.applicationId, undefined, app.bot ? await bots.permissions(app.bot, "own") : undefined) } : {}),
               ...(app.status === "ready" && app.bot ? await bots.userInstallLink(app.bot).then(link => link ? { userInstallUrl: link } : {}) : {}),
             }))),
-            counted: apps.filter(app => app.status !== "deleted").length, max: MAX_APPS_PER_OWNER,
+            counted: apps.filter(app => app.status !== "deleted").length, max,
           };
         },
       }),

@@ -203,19 +203,19 @@ test("Growth: bot activity, the funnel and retention", async ({ page }) => {
   await expect(bots.getByText(/Bots deleted before Oct 20 aren't recorded/)).toBeVisible();
 });
 
-test("Money: sales and what we keep, buyers, camelBot Plus, paid AI against its cost, the bill, credits held, the line's bots, refunds and the funnel", async ({ page }) => {
+test("Money: sales and what we keep, buyers, Plus and Pro, paid AI against its cost, the bill, credits held, the line's bots, refunds and the funnel", async ({ page }) => {
   await page.goto(`${TEAM}&tab=money`);
   await expect(page.getByRole("tab", { name: "Money" })).toHaveAttribute("aria-selected", "true");
   const figures = page.getByRole("region", { name: "Money figures" });
-  for (const label of ["Sales", "Buyers", "camelBot Plus", "Left after AI", "Credits not spent yet", "Refunds"]) await expect(figures.getByText(label, { exact: true })).toBeVisible();
+  for (const label of ["Sales", "Buyers", "Plus and Pro", "Left after AI", "Credits not spent yet", "Refunds"]) await expect(figures.getByText(label, { exact: true })).toBeVisible();
   await expect(figures.getByText(/ kept, less \$[\d,.]+ of AI\. Invites gave [\d,]+ credits\.$/)).toBeVisible();
   await expect(figures.getByText(/kept after Discord's cut and refunds\.$/)).toBeVisible();
   // Sales by product, refunds below zero; every chart has its table.
   const sales = card(page, "Sales per day");
-  for (const name of ["500 credits", "1,050 credits", "2,650 credits", "camelBot Plus", "Refunded"]) await expect(sales.getByRole("list", { name: "Legend" }).getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["500 credits", "1,050 credits", "2,650 credits", "Plus and Pro", "Refunded"]) await expect(sales.getByRole("list", { name: "Legend" }).getByText(name, { exact: true })).toBeVisible();
   await expect(sales.getByRole("img", { name: /^Sales per day: \$[\d,.]+ in 30 days, \$[\d,.]+ kept$/ })).toBeVisible();
   await sales.getByText("Table view").click();
-  await expect(sales.getByRole("columnheader", { name: "camelBot Plus" })).toBeVisible();
+  await expect(sales.getByRole("columnheader", { name: "Plus and Pro" })).toBeVisible();
   await expect(card(page, "Who pays for the AI bill").getByText(/paid with credits$/)).toBeVisible();
   await expect(card(page, "Sales kept and AI paid with credits").getByText(/left after AI in 30 days$/)).toBeVisible();
   await expect(card(page, "Credits people hold").getByRole("img", { name: /^Credits held, by day/ })).toBeVisible();
@@ -232,7 +232,7 @@ test("Money: sales and what we keep, buyers, camelBot Plus, paid AI against its 
   // Before paid credits launch: nothing sold, no balances read; every card says so, the AI bill still shows.
   await page.goto("/ops?mock=seeded&fast&mockOps=unsold&tab=money");
   await expect(page.getByText("No sales yet. Everything here starts with the first purchase once paid credits launch.")).toBeVisible();
-  for (const name of ["Sales per day", "Buyers per day", "camelBot Plus per day", "Refunds"]) await expect(card(page, name).getByText("No sales yet.")).toBeVisible();
+  for (const name of ["Sales per day", "Buyers per day", "Plus and Pro per day", "Refunds"]) await expect(card(page, name).getByText("No sales yet.")).toBeVisible();
   await expect(card(page, "Who pays for the AI bill").getByRole("img", { name: /^AI bill per day/ })).toBeVisible();
   await expect(card(page, "From running out of free AI to buying").getByText("Nobody ran out of free AI in the last 14 days.")).toBeVisible();
   // Growth's glance: the bill alone, and no sales yet.

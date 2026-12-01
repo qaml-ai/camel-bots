@@ -23,9 +23,9 @@ A person has two kinds of credit.
    Free Credits Terms also allow existing free balances to get one end date, 30 days after the one-off below runs.
    Spend takes the soonest-expiring lots first, then credit that never expires.
 
-Spend order on every AI call: its free allowance (the shared bots pool for `bot:*`), then bought/rewarded credits, then refuse.
+With the monthly free tier, AI uses the shared free allowance when eligible, then bought or rewarded credits.
 
-**Credit log:** the founder’s bolt design shows today’s shared bots pool, each bot’s own use, and the credit balance.
+**Credit log.** The founder’s bolt design shows the shared monthly pool, each bot’s own use, and the credit balance.
 Credits keeps the history of credits in and spend by day and bot (below).
 
 ## Today (matches the target, with the gaps listed further down)
@@ -36,16 +36,16 @@ camelRun's end-user credits meter every call and hold balances; camelBots sets a
 | Piece | Today | Code |
 |---|---|---|
 | Buckets | `builder` (camel-builder's turns, workers, drawings, previews), `bot:<id>` (a bot's ctx.ai, agents, transcription, images). Internal: `decide:*` ($0.25 a day, then the bot's own), triage, heal. `*` is $0, so an untagged call is refused | `src/app/credits.ts`; buckets set where agents are made (`src/app/agents.ts`, `src/api/builder.ts`) |
-| Tenant free amounts | `builder` = 60 credits ($0.342857 raw), `sharedAllowances["bot:*"]` = 45 ($0.257143 raw); production ignores the old env amounts | `src/shared/free-tier.ts`; `src/app/main.ts`; `EndUserCredits.allowances()` and `sharedAllowances()` |
-| Per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
-| Pool | The person's camelRun balance, spent after the bucket's free amount at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
+| Free allowance | 100 credits per UTC month shared by camel-builder and all of the person's bots | `src/shared/tiers.ts`; `src/shared/free-tier.ts` |
+| Legacy per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
+| Pool | The person's camelRun balance, spent after the free allowance at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
 | Bought | Packs (in Discord or on the web through Stripe) never expire. A plan's month (1,000 credits for Plus, 2,200 for Pro) is a camelRun lot ending with the period. Balance spend takes the soonest-expiring lot first, then credit that never expires | `src/app/purchases.ts`, `src/app/stripe-purchases.ts`, `docs/paid-credits.md` |
 | Rewarded | Referrals, earned rewards and codes granted from 2026-11-10 last 30 days from the grant, as camelRun lots (`FREE_CREDIT_DAYS`). The one-off below gives existing free balances one end date, keeping bought pack credits. Monthly program budgets stay at 1,000,000 credits each; past those, rewards wait in camelBots for next month | `src/app/referrals.ts`, `src/app/rewards.ts`, `docs/referrals.md`, `docs/rewards.md` |
 | Out of credit | camelRun answers 402 `END_USER_CREDIT` or stops a run; camelBots shows the paywall, the low line (`builderFreeLow`) and the free-AI-used DM, each saying when the AI comes back (`src/app/ai-back.ts`: the 1st with monthly free AI, a plan's renewal, or midnight UTC with daily) | `src/api/builder.ts`, `src/app/ai-back.ts`, `src/ops/owner-notices.ts` |
 
 Units: a credit is $0.01 of balance. Free amounts read at the same rate: `creditsOfCostUsd(1)` = 175.
 
-### The per-person rule
+### The per-person rule before 2026-11-30
 
 `dailyAllowanceSql(user, fallback, bucket)` is the single rule, used for camelRun overrides, turn budgets
 (`src/app/ai.ts`, `src/app/agents.ts`), owner notices and reports:
@@ -83,7 +83,7 @@ production configurer was found in this repository; this audit does not inspect 
 
 ## Rules a restructure must keep
 
-- Free AI never carries over. Only `bot:*` shares a daily allowance. Never configure a shared `*`: it would absorb builder, decisions and internal buckets.
+- Free AI never carries over. Under the legacy daily allowances, only `bot:*` shares a daily allowance. Never configure a shared `*`: it would absorb builder, decisions and internal buckets.
 - An untagged or unknown bucket gets nothing (`*` = 0): work sent to the wrong bucket is refused, never free.
 - The pool is spent only by `builder` and `bot:*`; internal buckets never touch a person's balance.
 - A team-set bot budget can lower a person's amount; a creator's 5× never lowers a higher team budget.

@@ -415,7 +415,7 @@ test("pack and plan-month grants commit credits and granted_at atomically and se
     assert.equal(await balance(packUser), 0, "balance returns to 0 after full clawback");
 
     // 2. Plan month grant: pause inside grantMonth's transaction AFTER local.post writes ledger, BEFORE commit.
-    //    Verify uncommitted credits stay invisible AND a concurrent refund serializes and claws back all 1,250 credits!
+    //    Verify uncommitted credits stay invisible AND a concurrent refund serializes and claws back all 1,000 credits!
     const planUser = "300000000000000907";
     const now = Date.now();
     const { subscription, entitlement } = store.subscribe(

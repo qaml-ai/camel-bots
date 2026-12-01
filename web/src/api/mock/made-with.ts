@@ -5,9 +5,9 @@ import { ApiError, type MadeWith, type MeResponse } from "../types";
 
 /**
  * Paid credits in the mock (docs/paid-credits.md): `?mockCredits=<n>` (this page load) turns them on with n credits,
- * `plan` with camelBot Plus and none. A bot's Settings then have the "Show “Made with camelAI”" switch, working as the
+ * `plan` and `pro` with a paid plan. A bot's Settings then have the "Show “Made with camelAI”" switch, working as the
  * server's (src/app/made-with-off.ts): off costs 100 credits for 30 days (402 credits_short with too few), free on up
- * to 5 bots with the plan; on keeps what was paid and frees its place in the plan. (The server also fills the plan's
+ * to the plan's bot allowance; on keeps what was paid and frees its place in the plan. (The server also fills the plan's
  * places when it starts; here they fill as bots are switched off.) Unset: off, as a server without CREDIT_SKUS (no
  * switch, 503 credits_unavailable).
  */
@@ -17,7 +17,8 @@ const STORE = "https://discord.com/application-directory/1000000000000000001/sto
 const COST = 100;
 const DAYS = 30;
 const PLAN_BOTS = TIER_LIMITS.plus.madeWithFreeBots!;
-let credits = month === "plus" ? 600 : mode === "pro" ? 2200 : mode === "plan" ? 1000 : mode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
+const planName = TIER_LIMITS[mode === "pro" ? "pro" : "plus"].name;
+let credits = month === "plus" ? 600 : mode === "pro" ? TIER_LIMITS.pro.monthlyCredits : mode === "plan" ? TIER_LIMITS.plus.monthlyCredits : mode ? Math.max(0, Math.floor(Number(mode)) || 0) : 0;
 const bots = new Map<string, { off: boolean; until: number; plan?: boolean }>();
 const planned = () => [...bots.values()].filter((entry) => entry.off && entry.plan).length;
 
@@ -35,9 +36,9 @@ export function mockCredits(earned = 0): MeResponse["credits"] {
   return {
     balance: credits + earned,
     plan: mode === "pro"
-      ? { tier: "pro", provider, left: 2200, renewsAt, endsAt: null }
+      ? { tier: "pro", provider, left: TIER_LIMITS.pro.monthlyCredits, renewsAt, endsAt: null }
       : mode === "plan"
-        ? { tier: "plus", provider, left: month === "plus" ? 600 : 1000, renewsAt, endsAt: null }
+        ? { tier: "plus", provider, left: month === "plus" ? 600 : TIER_LIMITS.plus.monthlyCredits, renewsAt, endsAt: null }
         : null,
     ...(month ? { freePeriod: "month" as const } : {}),
     store: STORE,
@@ -59,7 +60,7 @@ export function mockMadeWith(bot: string, now = Date.now()): MadeWith | undefine
 }
 
 /** The server's words when off costs another price than the page showed (409 price_changed): nothing is charged. */
-const priceChanged = (why: "plan" | "paid" | null) => new ApiError(409, "price_changed", why === "plan" ? "This changed since the page loaded. It's free now with camelBot Plus."
+const priceChanged = (why: "plan" | "paid" | null) => new ApiError(409, "price_changed", why === "plan" ? `This changed since the page loaded. It's free now with ${planName}.`
   : why === "paid" ? "This changed since the page loaded. It's free now, for the days already paid."
   : `This changed since the page loaded. It now costs ${COST} credits every ${DAYS} days. Turn it off again to pay.`);
 
@@ -88,8 +89,8 @@ export function mockSetMadeWith(bot: string, shown: boolean, expect?: 0 | 100, n
   if (expect === 0) throw priceChanged(null);
   if (credits < COST) {
     throw new ApiError(402, "credits_short", mode === "plan"
-      ? `camelBot Plus covers ${PLAN_BOTS} bots, and all ${PLAN_BOTS} are in use. Turning off “Made with camelAI” on this one costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits in our store: ${STORE}`
-      : `Turning off “Made with camelAI” costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits, or camelBot Plus, in our store: ${STORE}`);
+      ? `${planName} covers ${PLAN_BOTS} bots, and all ${PLAN_BOTS} are in use. Turning off “Made with camelAI” on this one costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits in our store: ${STORE}`
+      : `Turning off “Made with camelAI” costs ${COST} credits for ${DAYS} days, and you have ${credits}. Get more credits, or ${planName}, in our store: ${STORE}`);
   }
   credits -= COST;
   bots.set(bot, { off: true, until: now + DAYS * 86_400_000 });

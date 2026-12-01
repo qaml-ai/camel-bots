@@ -37,7 +37,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, type Builder } from "../api/builder.ts";
 import { ACCOUNT_BANNED, accountBanned } from "./bans.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, ownerBuyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
@@ -235,7 +235,7 @@ export function madeWithCard(args: { shown?: unknown; credits?: unknown }, name?
   return {
     title: on ? `**Put “Made with camelAI” back on ${whose}?**` : `**Take “Made with camelAI” off ${whose}?**`,
     detail: on ? `Its About me ends with “${MADE_WITH_LINE}” again. Credits already spent on it aren't refunded.`
-      : args.credits === 0 ? "This is free right now, with camelBot Plus or time you already paid for."
+      : args.credits === 0 ? "This is free. Your plan or time you already paid for covers it."
       : `This takes ${MADE_WITH_OFF_CREDITS} credits now, then ${MADE_WITH_OFF_CREDITS} every ${MADE_WITH_OFF_DAYS} days while you have them. If they run out, the line comes back.`,
     yes: on ? "Put it back" : "Take it off",
   };
@@ -1335,7 +1335,7 @@ export class BuilderDm {
         ...(tool === "publish_bot" && typeof args.label === "string" && args.label ? [`-# Labelled ${clipText(args.label, 20)}`] : []),
         ...(typeof args.summary === "string" && args.summary.trim() ? [`> ${clipText(args.summary.trim(), 300)}`] : []),
         ...(tool === "delete_bot" ? ["-# Its code, versions and data go for good."] : []),
-        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : `-# It stops counting toward your ${MAX_APPS_PER_OWNER} apps.`] : []),
+        ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : "-# It stops counting toward your apps."] : []),
         ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
         ...(tool === "uninstall" && args.channel === "all" ? ["-# From every channel of that server: it leaves the server."] : []),
         ...(tool === "add_all_channels" ? ["-# It reads every message in every channel it can view there, channels made later too, and its AI uses its owner’s shared free AI, then their credits."] : []),

@@ -145,6 +145,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   // No room on their plan for another app: Connect your own app shows the plan it comes with, and opens the paywall.
   // Their apps that run no bot are rows of their own.
   const planFull = ownAppLimit(me, apps.data);
+  const max = Math.min(me?.ownApps?.limit ?? MAX_APPS, MAX_APPS);
   // Own apps aren't offered here: Camel's app is the only one, and there's nothing to connect.
   const noOwnApps = appsUnavailable(apps.error);
   const appsFailed = (apps.isError && !noOwnApps) || retryingApps;
@@ -297,7 +298,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
               ),
               name: <><T source={"Connect your own app"} />{planFull?.upgradeTier ? <PlanBadge tier={planFull.upgradeTier} /> : null}</>,
               sub: planFull ? planLine(planFull) : !full
-                ? translateText("Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). {value1} of {value2} apps connected.", { value1: String(counted), value2: String(MAX_APPS) })
+                ? translateText("Custom name and picture everywhere, DMs too, and its own commands. You make it in Discord (about 5 minutes). {value1} of {value2} apps connected.", { value1: String(counted), value2: String(max) })
                 : all.some((app) => !usedBy(app))
                   ? translateText("You have {value1} of {value2} apps, the most one account can have. Disconnect one you don't use first.", { value1: String(MAX_APPS), value2: String(MAX_APPS) })
                   : translateText("You have {value1} of {value2} apps, the most one account can have.", { value1: String(MAX_APPS), value2: String(MAX_APPS) }),

@@ -3,10 +3,11 @@
 Status: approved by the founder on 2026-11-09 ("full steam ahead"), being built. Facts checked against main at
 `b78ff8e7` and PR #738 (merged since), which added the "Let people use {name}" row to Settings.
 
-Decided: option B below. AI in other servers spends like anywhere else: the bot's one $1 of free AI a day (`bot:<id>`),
-shared by all its servers, then its owner's credits, then refused, as for a bot on its own app; no separate budget
-for other servers (founder: "$1 period, no per server"; a guest bucket was built, then dropped). The owner's name
-never shows to strangers. On for everyone at merge (a merged feature is on), with `PUBLIC_LINKS=off` as the rollback.
+Decided: option B below. AI in other servers spends like anywhere else. Free accounts share 100 credits per UTC
+month across camel-builder and their bots ([tiers](../../src/shared/tiers.ts)), then spend other credits from the
+owner's balance. The decision predates 2026-11-30, when the free allowance was daily. A guest bucket was built, then
+dropped. The owner's name never shows to strangers. On for everyone at merge (a merged feature is on), with
+`PUBLIC_LINKS=off` as the rollback.
 
 In usability tests every owner's real goal was "post one link so strangers add my bot". A bot on its own Discord app
 has that link. A bot on Camel's app doesn't, and the honest answer today is "set up your own app".
@@ -22,8 +23,9 @@ has that link. A bot on Camel's app doesn't, and the honest answer today is "set
   there is the union of their permissions.
 - **Per-server storage** (#734) gives each server its own database. It's opt-in, and on by default for new bots. About
   25% of bots in several servers mix one server's data into another today (server-storage.md).
-- **Cost.** A bot's AI spends from `bot:<id>`: $1 free a UTC day, then the owner's bought credits. Last week bots' AI
-  was $75–103 a day for 1,870 bots used. The month is projected at $6.8k of the $10k camelRun cap.
+- **Cost at the time of the decision (before 2026-11-30).** A bot's AI spent from `bot:<id>`: $1 free a UTC day,
+  then the owner's bought credits. Bots' AI was $75–103 a day the prior week for 1,870 bots used. The month's
+  projection was $6.8k of the $10k camelRun cap.
 - **Rewards** already pay for other people's use: 10 credits a person, 50 a server with 10+ members (caps of 50 people
   and 10 servers a month). Nothing pays for adding a bot, because Discord's platform manipulation policy bans that.
 
@@ -76,12 +78,11 @@ Afterwards the server's managers use what exists: `/camel remove`, server settin
 
 ## 3. Abuse and cost limits
 
-**AI cost.** Decided: no budget of its own for other servers. A bot's AI spends from `bot:<id>` wherever it runs: its
-$1 of free AI a day, shared by all its servers, then its owner's credits, then refused, as a bot on its own app does
-today (docs/credits-handoff.md). So:
+**AI cost.** The same budget pays for a bot's AI in every server, as for a bot on its own app
+([credits handoff](../credits-handoff.md)).
 
-- What it costs us is bounded as now: one 45-credit daily free AI pool per owner, however many bots or servers they have. Past that,
-  the owner pays, at cost +75%.
+- Free accounts share one 100-credit monthly allowance across camel-builder and all their bots, however many servers
+  they have. Past that, the owner's balance pays at cost +75%.
 - The owner carries the risk of a popular bot. The turn-on dialog says so: AI in other servers comes from the same
   free AI, then their credits, and a popular bot can use it up fast. What a bot does without AI costs nothing.
 - Considered and dropped: a second bucket, `guest:<id>`, with its own free amount and paid limit 0, so other servers
@@ -130,7 +131,7 @@ name only; owner notices escape stranger-chosen text; reports keep only a keyed 
 
 **Load.** Big servers' messages share the gateway, the inbox (#552) and the shared app's 50 REST calls a second.
 There's no cap on servers per bot in v1 (AGENTS.md: a new limit only for an observed problem or a real platform
-risk). The bot's one daily free amount bounds our cost. Watch `events_7d` and `heard_7d` in the `servers` tool.
+risk). The owner's one monthly free allowance bounds our cost. Watch `events_7d` and `heard_7d` in the `servers` tool.
 
 ## 4. What changes server-side
 
