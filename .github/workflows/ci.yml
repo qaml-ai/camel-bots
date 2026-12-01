@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pull-requests: read
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   # Never cancel a run on main: a busy main would otherwise cancel every run and Deploy (which follows a completed CI)
@@ -21,17 +22,47 @@ jobs:
     outputs:
       passed: ${{ steps.reuse.outputs.passed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - id: reuse
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const reuse = require('./scripts/ci-reuse.cjs');
             await reuse({ github, context, core });
+  changes:
+    # PR-only docs filter; main pushes and manual runs never skip CI or marker generation.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      skip_docs: ${{ steps.filter.outputs.skip_docs }}
+    steps:
+      - id: filter
+        uses: actions/github-script@v8
+        with:
+          script: |
+            core.setOutput('skip_docs', 'false');
+            try {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                ...context.repo,
+                pull_number: context.payload.pull_request.number,
+                per_page: 100,
+              });
+              const docsOnly =
+                files.length > 0 &&
+                files.length < 3000 &&
+                files.every((f) => /^(?:docs\/|.*\.md$)/.test(f.filename));
+              if (docsOnly) {
+                core.setOutput('skip_docs', 'true');
+                core.info(`Docs-only PR (${files.length} files): skipping code checks.`);
+              }
+            } catch (err) {
+              core.warning(`Could not classify PR changed files; running full CI: ${err?.message || err}`);
+            }
   checks:
-    # A skipped main-only lookup does not hold up PR or branch checks.
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.passed != 'true' }}
+    # Skipped main-only reuse or PR-only docs lookups do not hold up checks.
+    needs: [reuse, changes]
+    if: ${{ !cancelled() && needs.reuse.outputs.passed != 'true' && needs.changes.outputs.skip_docs != 'true' }}
     name: ${{ matrix.name }}
     timeout-minutes: ${{ matrix.timeout }}
     runs-on: ubuntu-latest
@@ -40,31 +71,40 @@ jobs:
       fail-fast: ${{ github.ref != 'refs/heads/main' }}
       matrix:
         include:
-          - { name: 'test (1)', kind: test, shard: 1, timeout: 18 }
-          - { name: 'test (2)', kind: test, shard: 2, timeout: 18 }
-          - { name: 'test (3)', kind: test, shard: 3, timeout: 18 }
-          - { name: 'test (4)', kind: test, shard: 4, timeout: 18 }
-          - { name: 'test (5)', kind: test, shard: 5, timeout: 18 }
-          - { name: 'test (6)', kind: test, shard: 6, timeout: 18 }
-          - { name: 'test (7)', kind: test, shard: 7, timeout: 18 }
-          - { name: 'test (8)', kind: test, shard: 8, timeout: 18 }
-          - { name: 'test (9)', kind: test, shard: 9, timeout: 18 }
-          - { name: 'test (10)', kind: test, shard: 10, timeout: 18 }
-          - { name: 'test (11)', kind: test, shard: 11, timeout: 18 }
-          - { name: 'test (12)', kind: test, shard: 12, timeout: 18 }
-          - { name: 'test (13)', kind: test, shard: 13, timeout: 18 }
-          - { name: 'test (14)', kind: test, shard: 14, timeout: 18 }
-          - { name: 'test (15)', kind: test, shard: 15, timeout: 18 }
-          - { name: 'test (16)', kind: test, shard: 16, timeout: 18 }
+          - { name: 'test (1)', kind: test, shard: 1, timeout: 14 }
+          - { name: 'test (2)', kind: test, shard: 2, timeout: 14 }
+          - { name: 'test (3)', kind: test, shard: 3, timeout: 14 }
+          - { name: 'test (4)', kind: test, shard: 4, timeout: 14 }
+          - { name: 'test (5)', kind: test, shard: 5, timeout: 14 }
+          - { name: 'test (6)', kind: test, shard: 6, timeout: 14 }
+          - { name: 'test (7)', kind: test, shard: 7, timeout: 14 }
+          - { name: 'test (8)', kind: test, shard: 8, timeout: 14 }
+          - { name: 'test (9)', kind: test, shard: 9, timeout: 14 }
+          - { name: 'test (10)', kind: test, shard: 10, timeout: 14 }
+          - { name: 'test (11)', kind: test, shard: 11, timeout: 14 }
+          - { name: 'test (12)', kind: test, shard: 12, timeout: 14 }
+          - { name: 'test (13)', kind: test, shard: 13, timeout: 14 }
+          - { name: 'test (14)', kind: test, shard: 14, timeout: 14 }
+          - { name: 'test (15)', kind: test, shard: 15, timeout: 14 }
+          - { name: 'test (16)', kind: test, shard: 16, timeout: 14 }
+          - { name: 'test (17)', kind: test, shard: 17, timeout: 14 }
+          - { name: 'test (18)', kind: test, shard: 18, timeout: 14 }
+          - { name: 'test (19)', kind: test, shard: 19, timeout: 14 }
+          - { name: 'test (20)', kind: test, shard: 20, timeout: 14 }
+          - { name: 'test (21)', kind: test, shard: 21, timeout: 14 }
+          - { name: 'test (22)', kind: test, shard: 22, timeout: 14 }
+          - { name: 'test (23)', kind: test, shard: 23, timeout: 14 }
+          - { name: 'test (24)', kind: test, shard: 24, timeout: 14 }
           - { name: typecheck, kind: typecheck, timeout: 8 }
-          - { name: web, kind: web, timeout: 6 }
+          - { name: 'web (1)', kind: web, shard: 1, timeout: 6 }
+          - { name: 'web (2)', kind: web, shard: 2, timeout: 6 }
           - { name: worker, kind: worker, timeout: 8 }
           - { name: e2e, kind: e2e, timeout: 8 }
     env:
-      TEST_SHARD: ${{ matrix.shard }}/16
+      TEST_SHARD: ${{ matrix.shard }}/24
       TEST_CONCURRENCY: '2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - if: matrix.kind == 'test'
         uses: ./.github/actions/ci-test
         with: { shard: '${{ matrix.shard }}' }
@@ -72,6 +112,7 @@ jobs:
         uses: ./.github/actions/ci-typecheck
       - if: matrix.kind == 'web'
         uses: ./.github/actions/ci-web
+        with: { shard: '${{ matrix.shard }}' }
       - if: matrix.kind == 'worker'
         uses: ./.github/actions/ci-worker
       - if: matrix.kind == 'e2e'
@@ -86,7 +127,7 @@ jobs:
           mkdir -p /tmp/ci-tree
           printf '%s\n' "$tree" > /tmp/ci-tree/tree
       - if: matrix.kind == 'typecheck'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ci-tested-tree-${{ steps.tree.outputs.sha }}
           path: /tmp/ci-tree/tree

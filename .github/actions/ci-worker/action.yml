@@ -13,7 +13,7 @@ runs:
     - name: Build the R2 templates bundle without uploading
       shell: bash
       run: npm run templates:bundle -- --no-upload
-    - uses: actions/cache@v4
+    - uses: actions/cache@v5
       id: worker-deps
       with:
         path: cloudflare-worker/node_modules

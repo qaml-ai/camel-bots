@@ -3,10 +3,10 @@ description: The e2e checks, shared by the fail-fast CI matrix.
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v4
-      with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+    - uses: actions/setup-node@v6
+      with: { node-version: 22 }
     - id: web-deps
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: web/node_modules
         key: web-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('web/package-lock.json', 'web/package.json') }}
@@ -20,7 +20,7 @@ runs:
       working-directory: web
       run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
     - id: pw-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: ~/.cache/ms-playwright
         key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
@@ -35,5 +35,5 @@ runs:
       working-directory: web
       run: npm run e2e:production -- --workers=2
     - if: failure()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with: { name: "playwright-smoke-traces", path: web/test-results, retention-days: 7 }

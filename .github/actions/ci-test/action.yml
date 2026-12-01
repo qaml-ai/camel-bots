@@ -10,7 +10,7 @@ runs:
     - uses: ./.github/actions/test-postgres
       id: postgres
     - uses: ./.github/actions/node-dependencies
-    - uses: actions/cache@v4
+    - uses: actions/cache@v5
       id: workerd-deps
       with:
         path: workerd/node_modules
