@@ -2,7 +2,7 @@
 # keeps a copy at scripts/sprite-test-core.sh (keep the two the same). A repo's script sets its configuration, then
 # sources its own copy with its arguments:
 #
-#   sprite_requires="leases dirty-denylist docker postgres-docker node22"   # core features it uses (checked, below)
+#   sprite_requires="leases dirty-denylist docker postgres-docker node24"   # core features it uses (checked, below)
 #   sprite_prefix=rt-pool-  sprite_pool=42  sprite_shards=8                # pool rt-pool-1..42; the full suite's shards
 #   sprite_dir=rt                                                          # the checkout on a sprite: ~/rt
 #   sprite_keep="node_modules/ /sandbox/v8-exec/target/"                   # kept across syncs (rsync --exclude syntax)
@@ -17,7 +17,7 @@
 #   source "$core" "$@"
 #
 # What every repo gets: a lease per sprite from a shared coordinator, the committed tree (or --dirty's working tree) sent
-# by rsync, Node 22 first on PATH, Docker with Buildx (dockerd as a sprite-env service), a fresh Postgres 16 container
+# by rsync, Node 24 first on PATH, Docker with Buildx (dockerd as a sprite-env service), a fresh Postgres 16 container
 # per run with CI's flags (tmpfs, durability off, 1000 connections, as .github/actions/test-postgres), npm ci when
 # package-lock.json or Node changed, then the command, detached, followed with long polls. Options and settings: the
 # usage text below (scripts/sprite-test --help). Exit status: the command's (the worst shard's); 75 when not enough sprites
@@ -47,7 +47,7 @@
 SPRITE_CORE_VERSION=1
 # Each feature a repo's configuration may name in sprite_requires. Add one whenever the core gains something a repo
 # relies on, so a repo whose configuration needs it fails at once on an older core instead of misbehaving.
-SPRITE_CORE_FEATURES="leases warm status stats grow reap fetch dirty dirty-denylist shards artifacts targeted hooks docker postgres-docker node22 check-core"
+SPRITE_CORE_FEATURES="leases warm status stats grow reap fetch dirty dirty-denylist shards artifacts targeted hooks docker postgres-docker node24 check-core"
 
 sprite_core=${BASH_SOURCE[0]}
 sprite_core_missing=
@@ -283,28 +283,28 @@ trap stop_job TERM INT HUP
 # and is renewed every minute, with the lock, until the job ends.
 job_pid=$$
 (while kill -0 "$job_pid" 2>/dev/null && [ ! -e ~/runs/$id.exit ] && [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ] && [ "$SECONDS" -lt "$max_age" ]; do touch -c ~/lease; $api curl -X PUT /v1/tasks/sprite-test -d '{"expire":"5m"}' >/dev/null 2>&1; sleep 60; done) & hold=$!
-# Node 22 first, as CI runs it (Node 23 and later change node:sqlite and the test runner's defaults).
-export PATH=$HOME/.node22/bin:$PATH TERM=dumb
+# Node 24 first, as CI runs it.
+export PATH=$HOME/.node24/bin:$PATH TERM=dumb
 for v in $pg_env; do export "$v=postgres://postgres:test@127.0.0.1:$pg_port/postgres"; done
 
-# Once per sprite, and again when the package list changes (~/.setup-core names it): packages and Node 22.
+# Once per sprite, and again when the package list changes (~/.setup-core names it): packages and Node 24.
 setup() (
   set -e
-  echo "== setting up this sprite: packages ($apt) and Node 22"
+  echo "== setting up this sprite: packages ($apt) and Node 24"
   sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
   # shellcheck disable=SC2086
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xz-utils inotify-tools $apt >/dev/null 2>&1
-  case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "== no Node 22 for $(uname -m)"; exit 1 ;; esac
+  case $(uname -m) in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) echo "== no Node 24 for $(uname -m)"; exit 1 ;; esac
   t=$(mktemp -d); cd "$t"
-  curl -fsSLO https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt
+  curl -fsSLO https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt
   file=$(awk -v suffix="-linux-$arch.tar.xz" 'index($2, suffix) { print $2 }' SHASUMS256.txt)
-  curl -fsSLO "https://nodejs.org/dist/latest-v22.x/$file"
+  curl -fsSLO "https://nodejs.org/dist/latest-v24.x/$file"
   grep " $file\$" SHASUMS256.txt | sha256sum -c --quiet
-  rm -rf ~/.node22 && mkdir -p ~/.node22 && tar xJf "$file" -C ~/.node22 --strip-components=1
+  rm -rf ~/.node24 && mkdir -p ~/.node24 && tar xJf "$file" -C ~/.node24 --strip-components=1
   cd ~ && rm -rf "$t"
   # A Postgres this script once ran natively (before the container) only takes memory now.
   sudo service postgresql stop >/dev/null 2>&1 || true
-  sync; echo "core-1 $apt" > ~/.setup-core
+  sync; echo "core-2 $apt" > ~/.setup-core
 )
 
 # Docker, set up once per sprite. A sprite has no systemd, so dockerd is a sprite-env service (it starts at boot and
@@ -432,7 +432,7 @@ pg_up() {
 }
 
 prepare() {
-  [ "$(cat ~/.setup-core 2>/dev/null)" = "core-1 $apt" ] && [ -x ~/.node22/bin/node ] || setup || return 1
+  [ "$(cat ~/.setup-core 2>/dev/null)" = "core-2 $apt" ] && [ -x ~/.node24/bin/node ] || setup || return 1
   # The base image's ~/.bashrc binds keys even when not interactive, so every `bash -l` warns on stderr (and tests that
   # read a login shell's stderr fail): bind only in interactive shells.
   sed -i "s/^bind '/[[ \$- == *i* ]] \&\& bind '/" ~/.bashrc

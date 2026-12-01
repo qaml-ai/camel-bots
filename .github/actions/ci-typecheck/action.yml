@@ -8,7 +8,7 @@ runs:
       id: workerd-deps
       with:
         path: workerd/node_modules
-        key: workerd-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('workerd/package-lock.json', 'workerd/package.json') }}
+        key: workerd-node-modules-${{ runner.os }}-${{ runner.arch }}-24-${{ hashFiles('workerd/package-lock.json', 'workerd/package.json') }}
     - if: steps.workerd-deps.outputs.cache-hit != 'true'
       shell: bash
       run: npm --prefix workerd ci

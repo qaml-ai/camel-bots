@@ -17,7 +17,7 @@ runs:
       id: worker-deps
       with:
         path: cloudflare-worker/node_modules
-        key: worker-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('cloudflare-worker/package-lock.json', 'cloudflare-worker/package.json') }}
+        key: worker-node-modules-${{ runner.os }}-${{ runner.arch }}-24-${{ hashFiles('cloudflare-worker/package-lock.json', 'cloudflare-worker/package.json') }}
     - if: steps.worker-deps.outputs.cache-hit != 'true'
       shell: bash
       run: npm --prefix cloudflare-worker ci --prefer-offline --no-audit --no-fund

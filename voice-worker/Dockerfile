@@ -6,7 +6,7 @@
 # Or via Wrangler from voice-worker/ (image_build_context: "..").
 
 ARG BASE_REGISTRY=mirror.gcr.io/library
-FROM ${BASE_REGISTRY}/node:22-bookworm-slim
+FROM ${BASE_REGISTRY}/node:24-bookworm-slim
 
 WORKDIR /app
 

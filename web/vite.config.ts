@@ -3,6 +3,17 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { searchForWorkspaceRoot } from "vite";
 import { defineConfig } from "vitest/config";
+import { BaseSequencer } from "vitest/node";
+
+class InterleavedSequencer extends BaseSequencer {
+  async shard(files: Parameters<BaseSequencer["shard"]>[0]) {
+    const shard = this.ctx.config.shard;
+    if (!shard) return files;
+    return [...files]
+      .sort((a, b) => (a.moduleId < b.moduleId ? -1 : a.moduleId > b.moduleId ? 1 : 0))
+      .filter((_, i) => i % shard.count === shard.index - 1);
+  }
+}
 
 // What the server and the web app share: the names a bot can't newly take, the made-with line and the About me limits
 // (src/shared: files without imports, so they build here too; the Dockerfile copies the folder).
@@ -47,6 +58,6 @@ export default defineConfig(({ command }) => {
       // Against a local node (see README.md): VITE_API=real npm run dev, the node on :8080 (or API_TARGET).
       proxy: api === "real" ? Object.fromEntries(["/api", "/auth"].map((prefix) => [prefix, { target: process.env.API_TARGET ?? "http://localhost:8080", changeOrigin: false }])) : undefined,
     },
-    test: { include: ["src/**/*.test.{ts,tsx}"] },
+    test: { include: ["src/**/*.test.{ts,tsx}"], sequence: { sequencer: InterleavedSequencer } },
   };
 });

@@ -898,7 +898,7 @@ test("voice-worker/wrangler.jsonc and Dockerfile enforce right-sized minimal con
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("#"))
     .join("\n");
-  assert.match(dockerfileInstructions, /node:22-bookworm-slim/);
+  assert.match(dockerfileInstructions, /node:24-bookworm-slim/);
   assert.match(dockerfileInstructions, /EXPOSE 8080/);
   for (const forbidden of ["fontconfig", "librsvg", "agent-launcher", "apt-get install", "COPY web", "dist/web"]) {
     assert.ok(!dockerfileInstructions.includes(forbidden), `Minimal voice Dockerfile must not include ${forbidden}`);

@@ -21,12 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
-        with: { node-version: 22 }
+        with: { node-version: 24 }
       - id: web-deps
         uses: actions/cache@v5
         with:
           path: web/node_modules
-          key: web-node-modules-${{ runner.os }}-${{ runner.arch }}-22-${{ hashFiles('web/package-lock.json', 'web/package.json') }}
+          key: web-node-modules-${{ runner.os }}-${{ runner.arch }}-24-${{ hashFiles('web/package-lock.json', 'web/package.json') }}
       - if: steps.web-deps.outputs.cache-hit != 'true'
         run: npm ci
       # Chromium (and WebKit on shard 1), keyed by the locked Playwright version.

@@ -8,7 +8,7 @@
 #   scripts/sprite-test --dirty HEAD npm run build          # the working tree, without secrets, as a temporary commit
 #   scripts/sprite-test --help                            # every option and setting
 #
-# This file is only camel-bots' configuration. The machinery (leases, sync, Node 22, Docker, Postgres, the job) is
+# This file is only camel-bots' configuration. The machinery (leases, sync, Node 24, Docker, Postgres, the job) is
 # scripts/sprite-test-core.sh next to it, a copy of the core agent-runtime (qaml-ai/run) keeps at the same path (keep
 # the two the same). Each sprite keeps a checkout in ~/bots with node_modules, the v8-exec build and the SQLite guard; a
 # run gets a fresh Postgres 16 container with CI's flags (docs/ci.md, "Docker on a sprite").
@@ -16,7 +16,7 @@ core=$(dirname "${BASH_SOURCE[0]}")/sprite-test-core.sh
 
 # The core features this configuration uses; a core without one of them stops here (tests/sprite-test.test.ts checks
 # the same).
-sprite_requires="leases dirty-denylist targeted hooks docker postgres-docker node22 check-core"
+sprite_requires="leases dirty-denylist targeted hooks docker postgres-docker node24 check-core"
 sprite_prefix=bots-pool- sprite_pool=33 sprite_shards=6 sprite_dir=bots
 sprite_keep="node_modules/ /workerd/node_modules/ /workerd/dist/"
 sprite_build_path=workerd

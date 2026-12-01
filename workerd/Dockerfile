@@ -3,7 +3,7 @@
 
 ARG BASE_REGISTRY=docker.io/library
 
-FROM ${BASE_REGISTRY}/node:22-bookworm-slim AS builder
+FROM ${BASE_REGISTRY}/node:24-bookworm-slim AS builder
 WORKDIR /build
 COPY package.json package-lock.json* ./
 RUN npm ci || npm install

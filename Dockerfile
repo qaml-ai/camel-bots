@@ -9,13 +9,13 @@ ARG BASE_REGISTRY=mirror.gcr.io/library
 
 # agent-launcher (sandbox/launcher.c, vendored from qaml-ai/run): the entrypoint, which starts the node and the confined
 # picture-parsing workers (PictureWorker) it asks for. Static, so the final image needs no libseccomp.
-FROM ${BASE_REGISTRY}/node:22-bookworm-slim AS native
+FROM ${BASE_REGISTRY}/node:24-bookworm-slim AS native
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev && rm -rf /var/lib/apt/lists/*
 COPY sandbox/launcher.c /src/launcher.c
 RUN gcc -O2 -Wall -Wextra -Werror -static -o /agent-launcher /src/launcher.c -lseccomp
 
 # The web app (web/), built to dist/web; the node serves it at /. Plain files, so built on the build machine.
-FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/node:22-bookworm-slim AS web
+FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/node:24-bookworm-slim AS web
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -27,7 +27,7 @@ COPY web ./
 COPY src/shared /app/src/shared
 RUN npm run build
 
-FROM ${BASE_REGISTRY}/node:22-bookworm-slim
+FROM ${BASE_REGISTRY}/node:24-bookworm-slim
 
 # Fonts for SVG text rendering (ctx.images.renderSvg): slim images ship none, so librsvg would draw blank boxes.
 RUN apt-get update \
