@@ -625,7 +625,6 @@ async function runSingleGatewayCycle(ctx: {
         scheduleControlReconnect(jittered);
       })();
     }, delayMs);
-    (controlReconnectTimer as unknown as { unref?: () => void }).unref?.();
   };
 
   const initial = await attachControlSocket(true);
@@ -644,7 +643,6 @@ async function runSingleGatewayCycle(ctx: {
       rejectBootstrap(new Error(`Timed out waiting for GatewayControlDO bootstrap on ${params.bucketName}`));
     }
   }, BOOTSTRAP_TIMEOUT_MS);
-  (bootstrapTimeout as unknown as { unref?: () => void }).unref?.();
   try {
     await bootstrapReady;
   } catch (error) {
@@ -680,7 +678,6 @@ async function runSingleGatewayCycle(ctx: {
     holdTimer = null;
     void finishCycle("continue", "step_rotate", true);
   }, holdMs);
-  (holdTimer as unknown as { unref?: () => void }).unref?.();
 
   return await cycleDone;
 }
