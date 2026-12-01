@@ -1552,6 +1552,7 @@ export interface WorkerIsolateCaches {
   readonly readyApps: Map<string, { value: ReadyAppCacheEntry | null; expiresAt: number }>;
   readonly payloadSampledDay: Map<string, { day: string; count: number }>;
   readonly recentGatewayKeys: Map<string, number>;
+  schedulerArmState: { alarmAt: number; minAtMs: number } | null;
   purchasesSchemaReady: boolean;
 }
 
@@ -1574,6 +1575,7 @@ export function createWorkerIsolateCaches(): WorkerIsolateCaches {
     readyApps: new Map<string, { value: ReadyAppCacheEntry | null; expiresAt: number }>(),
     payloadSampledDay: new Map<string, { day: string; count: number }>(),
     recentGatewayKeys: new Map<string, number>(),
+    schedulerArmState: null,
     purchasesSchemaReady: false,
   };
 }
@@ -2298,13 +2300,30 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     schedules = new Schedules(db, { tierGates });
     if (env.SCHEDULER && env.SCHEDULE_ALARM_WAKE !== "off") {
       const schedulerNs = env.SCHEDULER;
-      let earliestArmed = Infinity;
+      let localArmState: { alarmAt: number; minAtMs: number } | null = null;
+      const getArmState = () => (activeIsolateCaches ? activeIsolateCaches.schedulerArmState : localArmState);
+      const setArmState = (next: { alarmAt: number; minAtMs: number } | null) => {
+        if (activeIsolateCaches) activeIsolateCaches.schedulerArmState = next;
+        else localArmState = next;
+      };
       schedules.onSet = (at, source) => {
         if (source !== "alarm") return;
+        const now = Date.now();
         const atMs = at.getTime();
-        if (atMs - Date.now() > ALARM_WAKE_WITHIN_MS) return;
-        if (atMs >= earliestArmed - 250) return;
-        earliestArmed = atMs;
+        if (atMs - now > ALARM_WAKE_WITHIN_MS) return;
+        const current = getArmState();
+        if (current && now < current.alarmAt && Math.max(atMs, current.minAtMs) >= current.alarmAt - 250) {
+          return;
+        }
+        const optimisticAlarmAt = Math.max(now + 1_000, atMs);
+        let optimistic: { alarmAt: number; minAtMs: number } | null = null;
+        if (!current || now >= current.alarmAt) {
+          optimistic = { alarmAt: optimisticAlarmAt, minAtMs: now + 1_000 };
+          setArmState(optimistic);
+        } else if (optimisticAlarmAt < current.alarmAt) {
+          optimistic = { alarmAt: current.alarmAt, minAtMs: Math.min(current.minAtMs, optimisticAlarmAt) };
+          setArmState(optimistic);
+        }
         const headers: Record<string, string> = { "content-type": "application/json" };
         if (internalSecret) headers["x-internal-secret"] = internalSecret;
         const arm = schedulerNs
@@ -2314,8 +2333,23 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
             headers,
             body: JSON.stringify({ atMs, precise: true }),
           })
-          .then((res) => res.arrayBuffer().catch(() => {}))
-          .catch((error) => console.error(JSON.stringify({ type: "cf_worker_scheduler_arm_failed", at: at.toISOString(), error: error instanceof Error ? error.message : String(error) })));
+          .then(async (res) => {
+            if (!res.ok) {
+              await res.arrayBuffer().catch(() => {});
+              if (optimistic && getArmState() === optimistic) setArmState(null);
+              return;
+            }
+            const data = (await res.json().catch(() => null)) as { alarmAt?: unknown; minAtMs?: unknown } | null;
+            if (typeof data?.alarmAt === "number" && Number.isFinite(data.alarmAt)) {
+              const minAtMs =
+                typeof data.minAtMs === "number" && Number.isFinite(data.minAtMs) ? data.minAtMs : data.alarmAt;
+              setArmState({ alarmAt: data.alarmAt, minAtMs });
+            }
+          })
+          .catch((error) => {
+            if (optimistic && getArmState() === optimistic) setArmState(null);
+            console.error(JSON.stringify({ type: "cf_worker_scheduler_arm_failed", at: at.toISOString(), error: error instanceof Error ? error.message : String(error) }));
+          });
         if (options.background) options.background(arm, "scheduler_arm");
         else void arm;
       };
@@ -6021,7 +6055,7 @@ export async function runWorkerScheduled(
               const armRes = await stub.fetch("https://scheduler.internal/arm", {
                 method: "POST",
                 headers,
-                body: JSON.stringify({ atMs: Date.now() + Math.max(6_500, nextDueMs) }),
+                body: JSON.stringify({ atMs: Date.now() + Math.max(7_500, nextDueMs) }),
               });
               if (!armRes.ok) {
                 const text = await armRes.text().catch(() => "");
@@ -6042,7 +6076,13 @@ export async function runWorkerScheduled(
                   { body: { kind: "schedule_claim", round: 11 }, delaySeconds: 55 },
                 ]);
               } else {
-                await armRes.arrayBuffer().catch(() => {});
+                const cronCaches = options?.isolateCaches ?? (options?.db ? undefined : isolateHotPathCaches);
+                const data = (await armRes.json().catch(() => null)) as { alarmAt?: unknown; minAtMs?: unknown } | null;
+                if (cronCaches && typeof data?.alarmAt === "number" && Number.isFinite(data.alarmAt)) {
+                  const minAtMs =
+                    typeof data.minAtMs === "number" && Number.isFinite(data.minAtMs) ? data.minAtMs : data.alarmAt;
+                  cronCaches.schedulerArmState = { alarmAt: data.alarmAt, minAtMs };
+                }
               }
             }
           }

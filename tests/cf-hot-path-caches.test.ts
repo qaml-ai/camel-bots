@@ -8,6 +8,7 @@ import { WorkerdBotStore } from "../src/storage/workerd-store.ts";
 import type { WorkerdClient } from "../src/runtime/index.ts";
 import {
   createWorkerIsolateCaches,
+  createWorkerNode,
   handleWorkerRequest,
   runWorkerScheduled,
   type DurableObjectNamespaceLike,
@@ -679,14 +680,14 @@ describe("Tier 2 zero-PG hot path, direct WAE binding, and SchedulerDO dynamic a
     assert.equal(tickCount, 1);
     assert.equal(storage.alarm, clock + 12_000);
 
-    // Rapid staggered repeating schedules (nextDueMs = 500ms) coalesce to >= 6.5s (<= 9 alarms/min, zero CF warning!)
+    // Rapid staggered repeating schedules (nextDueMs = 500ms) coalesce to >= 7.5s (<= 8 alarms/min, zero CF warning!)
     nextDueResponse = 500;
     clock += 12_000;
     await scheduler.alarm();
     assert.equal(tickCount, 2);
-    assert.equal(storage.alarm, clock + 6_500);
+    assert.equal(storage.alarm, clock + 7_500);
 
-    // Explicit one-shot alarm (`precise: true`) can still wake earlier (e.g. +2s)
+    // Explicit one-shot alarm (`precise: true`) can still wake earlier (e.g. +2s) while within budget
     const preciseArm = await scheduler.fetch(
       new Request("https://scheduler.internal/arm", {
         method: "POST",
@@ -694,7 +695,9 @@ describe("Tier 2 zero-PG hot path, direct WAE binding, and SchedulerDO dynamic a
         body: JSON.stringify({ atMs: clock + 2_000, precise: true }),
       }),
     );
-    assert.equal((await preciseArm.json() as { armed: boolean; alarmAt: number }).alarmAt, clock + 2_000);
+    const preciseBody = (await preciseArm.json()) as { armed: boolean; alarmAt: number; minAtMs: number };
+    assert.equal(preciseBody.alarmAt, clock + 2_000);
+    assert.ok(Number.isFinite(preciseBody.minAtMs) && preciseBody.minAtMs <= preciseBody.alarmAt);
 
     // When nextDueMs >= 60s, no alarm is armed (minute cron reconciles it -> 0 idle wakeups!)
     nextDueResponse = 120_000;
@@ -743,5 +746,136 @@ describe("Tier 2 zero-PG hot path, direct WAE binding, and SchedulerDO dynamic a
       0,
       "runWorkerScheduled must skip the 11×5s schedule_claim polling jobs when SCHEDULER DO is bound",
     );
+  });
+
+  it("SchedulerDO enforces <=9 setAlarm writes per 60s sliding window under 25-bot precise burst storm and shares isolate arm state", async () => {
+    let clock = 1_700_000_000_000;
+    const setAlarmWallTimes: number[] = [];
+    const baseStorage = new SimpleStorage();
+    const storage: DurableObjectStorageLike = {
+      get: (k) => baseStorage.get(k),
+      put: (k, v) => baseStorage.put(k, v),
+      delete: (k) => baseStorage.delete(k as string),
+      list: () => baseStorage.list(),
+      getAlarm: () => baseStorage.getAlarm(),
+      async setAlarm(t: number | Date) {
+        setAlarmWallTimes.push(clock);
+        return baseStorage.setAlarm(t);
+      },
+      deleteAlarm: () => baseStorage.deleteAlarm(),
+    };
+
+    let tickCount = 0;
+    const scheduler = new SchedulerDO(
+      { storage, waitUntil(p) { void p.catch(() => {}); } },
+      {
+        INTERNAL_SECRET: "sec-burst",
+        DISPATCH_SERVICE: {
+          fetch: async () => {
+            tickCount++;
+            return new Response(JSON.stringify({ ok: true, claimed: 5, nextDueMs: 500 }), {
+              headers: { "content-type": "application/json" },
+            });
+          },
+        },
+      },
+      { now: () => clock },
+    );
+
+    let lastMinAtMs = Infinity;
+    const simEnd = clock + 180_000;
+    let botIndex = 0;
+    while (clock < simEnd) {
+      if (baseStorage.alarm !== null && clock >= baseStorage.alarm) {
+        baseStorage.alarm = null;
+        await scheduler.alarm();
+      }
+      // 25 bots hammering precise alarms at +1.5s..+5s every 500ms
+      for (let i = 0; i < 3; i++) {
+        const targetOffset = 1_500 + ((botIndex * 140) % 3_500);
+        botIndex++;
+        const armRes = await scheduler.fetch(
+          new Request("https://scheduler.internal/arm", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-internal-secret": "sec-burst" },
+            body: JSON.stringify({ atMs: clock + targetOffset, precise: true }),
+          }),
+        );
+        const body = (await armRes.json()) as { armed: boolean; alarmAt: number; minAtMs: number };
+        assert.ok(Number.isFinite(body.minAtMs) && body.minAtMs > 0);
+        lastMinAtMs = body.minAtMs;
+      }
+      clock += 500;
+    }
+
+    assert.ok(tickCount >= 18, `expected >=18 ticks across 180s without stalling, got ${tickCount}`);
+    assert.ok(Number.isFinite(lastMinAtMs));
+    for (let i = 0; i < setAlarmWallTimes.length; i++) {
+      const start = setAlarmWallTimes[i]!;
+      const in60s = setAlarmWallTimes.filter((t) => t >= start && t < start + 60_000).length;
+      assert.ok(in60s <= 9, `exceeded 9 setAlarm calls in 60s window at offset ${start}: count=${in60s}`);
+    }
+
+    // SeparateScheduler instance when idle still honors a single precise +2_000 alarm
+    const idleStorage = new SimpleStorage();
+    let idleClock = 1_700_100_000_000;
+    const idleSched = new SchedulerDO(
+      { storage: idleStorage, waitUntil(p) { void p.catch(() => {}); } },
+      { INTERNAL_SECRET: "sec-idle" },
+      { now: () => idleClock },
+    );
+    const singleRes = await idleSched.fetch(
+      new Request("https://scheduler.internal/arm", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-idle" },
+        body: JSON.stringify({ atMs: idleClock + 2_000, precise: true }),
+      }),
+    );
+    const singleBody = (await singleRes.json()) as { alarmAt: number; minAtMs: number };
+    assert.equal(singleBody.alarmAt, idleClock + 2_000);
+
+    // Isolate-level schedulerArmState shares SchedulerDO's { alarmAt, minAtMs } across createWorkerNode instances
+    const sharedCaches = createWorkerIsolateCaches();
+    const rpcPayloads: Array<{ atMs: number; precise?: boolean }> = [];
+    const bgPromises: Promise<unknown>[] = [];
+    let isolateSchedAlarm: number | null = null;
+    const schedBinding: DurableObjectNamespaceLike = {
+      idFromName: (name) => ({ name, toString: () => name }),
+      get: () => ({
+        fetch: async (_input, init) => {
+          const parsed = JSON.parse(String(init?.body)) as { atMs: number; precise?: boolean };
+          rpcPayloads.push(parsed);
+          // Pretend rolling pull-forward budget is exhausted after the first write: minAtMs = alarmAt
+          const alarmAt = isolateSchedAlarm ?? Math.max(Date.now() + 7_500, parsed.atMs);
+          isolateSchedAlarm = alarmAt;
+          return new Response(JSON.stringify({ ok: true, armed: true, alarmAt, minAtMs: alarmAt }), {
+            headers: { "content-type": "application/json" },
+          });
+        },
+      }),
+    };
+    const fakeDb = { async query() { return { rows: [], rowCount: 0 }; }, async end() {} } as unknown as pg.Pool;
+    const envWithSched: WorkerEnv = {
+      INTERNAL_SECRET: "sec-iso",
+      DISCORD_APPLICATION_ID: "500000000000000001",
+      DISCORD_TOKEN: "tok",
+      ENCRYPTION_KEY: "11".repeat(32),
+      SCHEDULER: schedBinding,
+    };
+
+    const n1 = createWorkerNode(envWithSched, { db: fakeDb, isolateCaches: sharedCaches, background: (p) => { bgPromises.push(p); } });
+    assert.ok(n1.schedules);
+    n1.schedules.onSet?.(new Date(Date.now() + 10_000), "alarm");
+    await Promise.all(bgPromises.splice(0));
+    await n1.close();
+    assert.equal(rpcPayloads.length, 1);
+
+    // Second request in the same isolate asking for an even earlier alarm (e.g. +2s) is suppressed locally while minAtMs === alarmAt!
+    const n2 = createWorkerNode(envWithSched, { db: fakeDb, isolateCaches: sharedCaches, background: (p) => { bgPromises.push(p); } });
+    assert.ok(n2.schedules);
+    n2.schedules.onSet?.(new Date(Date.now() + 2_000), "alarm");
+    await Promise.all(bgPromises.splice(0));
+    await n2.close();
+    assert.equal(rpcPayloads.length, 1, "throttled minAtMs === alarmAt must suppress redundant /arm RPCs across requests in the same isolate");
   });
 });

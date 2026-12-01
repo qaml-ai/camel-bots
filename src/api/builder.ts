@@ -970,10 +970,10 @@ export class Builder {
         toolIdentity: { subject: owner, context: { builder: "user" } },
         language: language ?? null,
       };
-      const synced = await BuilderV2.upsertAgent(tenant, userAgentKey(this.config.publicUrl, owner), payload, this.config.camelRun.fetch);
-      if (row.v2_agent && synced.id !== row.v2_agent) {
-        await BuilderV2.upsertAgent(tenant, row.v2_agent, payload, this.config.camelRun.fetch);
-      }
+      // Only update the active v2 agent; never re-upsert userAgentKey(owner) when row.v2_agent differs,
+      // which would wake and re-enable compactOnIdle on a superseded pre-restore agent.
+      const targetIdOrKey = row.v2_agent || userAgentKey(this.config.publicUrl, owner);
+      await BuilderV2.upsertAgent(tenant, targetIdOrKey, payload, this.config.camelRun.fetch);
       await this.config.db.query("update builder_agents set setup = $2, updated_at = now() where owner = $1 and runtime = 'v2'", [owner, setup]);
       return { ...row, setup };
     } catch (error) {
@@ -1185,6 +1185,21 @@ export class Builder {
       return row;
     });
     if (!updated) throw new ApiError(404, "not_found", `No builder_agents row for owner ${owner}`);
+    if (opts?.appendFromAgentId && opts.appendFromAgentId !== targetAgentId) {
+      await BuilderV2.upsertAgent(
+        tenant,
+        opts.appendFromAgentId,
+        { compactOnIdle: null },
+        fetcher,
+      ).catch((error) => {
+        console.warn(JSON.stringify({
+          type: "builder_v2_retire_old_failed",
+          owner,
+          agentId: opts.appendFromAgentId,
+          error: (error as Error).message,
+        }));
+      });
+    }
     return {
       owner,
       runtime: updated.runtime,
@@ -1192,6 +1207,43 @@ export class Builder {
       v2Agent: updated.v2_agent,
       appendedFromSource,
       ...(messageCount !== null ? { messageCount } : {}),
+    };
+  }
+
+  /**
+   * Disables `compactOnIdle` on an orphaned CamelRun v2 builder agent so its Durable Object can go idle,
+   * hibernate, and upgrade cleanly without interrupting any active user or manager agent.
+   */
+  async retireOrphanedV2Agent(agentId: string) {
+    const { rows: builderRows } = await this.config.db.query<{ owner: string }>(
+      "select owner from builder_agents where v2_agent = $1 or agent = $1 limit 1",
+      [agentId],
+    );
+    if (builderRows.length > 0) {
+      throw new ApiError(409, "agent_active", "Refusing to retire an agent that is still referenced by builder_agents");
+    }
+    const { rows: managerRows } = await this.config.db.query<{ bot: string }>(
+      "select bot from bot_managers where v2_agent = $1 or agent = $1 limit 1",
+      [agentId],
+    );
+    if (managerRows.length > 0) {
+      throw new ApiError(409, "agent_active", "Refusing to retire an agent that is still referenced by bot_managers");
+    }
+    const tenant = this.v2Tenant;
+    const fetcher = this.config.camelRun.fetch ?? fetch;
+    const state = await BuilderV2.getState(tenant, agentId, fetcher);
+    if (state.id !== agentId) {
+      throw new ApiError(404, "agent_not_found", `CamelRun v2 agent '${agentId}' did not match returned id '${state.id}'`);
+    }
+    if (state.activeRunId) {
+      throw new ApiError(409, "agent_busy", "Refusing to retire an agent with an active run");
+    }
+    const upserted = await BuilderV2.upsertAgent(tenant, state.key || agentId, { compactOnIdle: null }, fetcher);
+    return {
+      retired: true,
+      agentId: upserted.id,
+      key: state.key,
+      previousMessageCount: state.messageCount ?? null,
     };
   }
 

@@ -55,7 +55,7 @@ export interface V2AgentUpsert {
   /** Optional per-agent compaction threshold in input tokens (CamelRun v2). */
   compactThresholdTokens?: number;
   /** Optional warm-cache prefix-preserving idle compaction policy (CamelRun v2). */
-  compactOnIdle?: V2CompactOnIdle;
+  compactOnIdle?: V2CompactOnIdle | null;
   builtins?: string[];
   mcpServers?: Array<Record<string, unknown>>;
   /** CamelRun v2 First-Class Skills attached to the agent (exact slugs or prefix globs like `camel-bots/*`). */

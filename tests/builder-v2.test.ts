@@ -10,6 +10,7 @@ import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { nodeListener } from "../src/discord/http.ts";
 import { DiscordApiError } from "../src/discord/rest.ts";
+import { opsHandler } from "../src/ops/api.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -1789,4 +1790,106 @@ test("v2 publish_bot hides owner webhooks from collaborators and waits while man
   const okAll = await callTool(ownerActor, "add_all_channels", { bot, guild: managedGuild }, { key: "all-ok", approved: true });
   assert.equal(okAll.isError, false, String(okAll.value));
   assert.deepEqual([channelListCalls, bindCalls], [1, 2]);
+});
+
+test("syncV2AgentDefinition skips superseded userAgentKey, commitV1HistoryRestore disables old compactOnIdle, and ops retire guards active/busy agents", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const owner = config.owner;
+  const restoredId = "agt_restored_v2";
+  const orphanId = "agt_orphan_v176";
+  const orphanKey = userAgentKey(publicUrl, owner);
+  const activeMgrId = "agt_active_mgr";
+  const busyOrphanId = "agt_busy_orphan";
+
+  await db.query("insert into users (id, name) values ($1, 'Restored User')", [owner]);
+  await db.query(
+    "insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, 'legacy-1', 'stale-setup', 'v2', $2)",
+    [owner, restoredId],
+  );
+  await db.query("insert into discord_bots (bot, name) values ('bot_mgr_1', 'mgrbot')");
+  await db.query("insert into app_bots (bot, owner) values ('bot_mgr_1', $1)", [owner]);
+  await db.query("insert into bot_managers (bot, agent, v2_agent) values ('bot_mgr_1', $1, $1)", [activeMgrId]);
+
+  const upserts: Array<{ target: string; body: Record<string, unknown> }> = [];
+  const fetchRuntime: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    if (method === "PUT" && url.pathname.startsWith("/v2/definitions/")) {
+      return Response.json({ slug: url.pathname.split("/").at(-1) });
+    }
+    if (method === "PUT" && url.pathname.startsWith("/v2/agents/")) {
+      const target = decodeURIComponent(url.pathname.slice("/v2/agents/".length));
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      upserts.push({ target, body });
+      return Response.json({ id: target === orphanKey ? orphanId : target, key: target });
+    }
+    if (method === "GET" && url.pathname === `/v2/agents/${orphanId}`) {
+      return Response.json({ id: orphanId, key: orphanKey, status: "idle", activeRunId: null, messageCount: 42 });
+    }
+    if (method === "GET" && url.pathname === `/v2/agents/${busyOrphanId}`) {
+      return Response.json({ id: busyOrphanId, key: "busy-orphan-key", status: "running", activeRunId: "run_live_1", messageCount: 7 });
+    }
+    if (method === "POST" && url.pathname === `/v2/agents/${restoredId}/import-history`) {
+      return Response.json({ imported: 0, appendedFromSource: 2, alreadyImported: false, messageCount: 10 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url.pathname}`);
+  };
+
+  const builder = new Builder({
+    db,
+    bots: {} as never,
+    auth: {} as never,
+    credits: {} as never,
+    publicUrl,
+    camelRun: { url: "https://v1.example", apiKey: "v1-key", fetch: fetchRuntime },
+    v2Tenant: config,
+  });
+
+  // 1. ensureAgent() -> syncV2AgentDefinition() must ONLY upsert restoredId (never stale userAgentKey(owner))
+  await builder.ensureAgent(owner);
+  assert.deepEqual(
+    upserts.map((u) => u.target),
+    [restoredId],
+    "syncV2AgentDefinition must not re-upsert userAgentKey(owner) when row.v2_agent differs",
+  );
+
+  // 2. commitV1HistoryRestore() disables compactOnIdle on appendFromAgentId after switching
+  upserts.length = 0;
+  await builder.commitV1HistoryRestore(owner, restoredId, "new-setup", { appendFromAgentId: orphanId });
+  assert.deepEqual(upserts, [{ target: orphanId, body: { compactOnIdle: null } }]);
+
+  // 3. POST /ops/builder-v1/restore { mode: "retire" } guards & succeeds
+  const opsToken = "ops-secret-test-token";
+  const handleOps = opsHandler({ db, token: opsToken, builder });
+  const callRetire = (agentId: string) =>
+    handleOps(
+      new Request(`${publicUrl}/ops/builder-v1/restore`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${opsToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ mode: "retire", agentId }),
+      }),
+    );
+
+  // Refuses active builder_agents row (409)
+  const resActiveBuilder = await callRetire(restoredId);
+  assert.equal(resActiveBuilder?.status, 409);
+
+  // Refuses active bot_managers row (409)
+  const resActiveManager = await callRetire(activeMgrId);
+  assert.equal(resActiveManager?.status, 409);
+
+  // Refuses agent with active run (409)
+  const resBusy = await callRetire(busyOrphanId);
+  assert.equal(resBusy?.status, 409);
+
+  // Retires orphaned idle agent by clearing compactOnIdle
+  upserts.length = 0;
+  const resRetire = await callRetire(orphanId);
+  assert.equal(resRetire?.status, 200);
+  const retiredJson = (await resRetire!.json()) as { retired: boolean; agentId: string; key: string; previousMessageCount: number };
+  assert.equal(retiredJson.retired, true);
+  assert.equal(retiredJson.key, orphanKey);
+  assert.equal(retiredJson.previousMessageCount, 42);
+  assert.deepEqual(upserts, [{ target: orphanKey, body: { compactOnIdle: null } }]);
 });

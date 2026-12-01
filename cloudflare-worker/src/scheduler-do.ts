@@ -4,8 +4,9 @@
  *
  * Design:
  * - Zero idle cost: sleeps completely between alarms.
- * - `POST /arm { atMs }`: called by `Schedules.onSet()` or cron; only writes `storage.setAlarm()`
- *   when no alarm is armed or `atMs` is earlier than the currently armed alarm by >250ms.
+ * - `POST /arm { atMs, precise? }`: called by `Schedules.onSet()` or cron; only writes `storage.setAlarm()`
+ *   when no alarm is armed or `atMs` is earlier than the currently armed alarm by >250ms, while enforcing a
+ *   rolling <=9 `setAlarm()` budget per 65s window so bursts never trip Cloudflare's >10/min billing alert.
  * - `alarm()`: calls `POST https://internal/_internal/scheduler/tick` on `DISPATCH_SERVICE`
  *   (which runs `claimScheduleWave()` + `schedules.nextDueMs()`), then reconciles the next alarm
  *   through `#armEarlier()` so an intervening `/arm` with an earlier deadline is never overwritten.
@@ -27,10 +28,17 @@ export interface SchedulerDoEnv {
   WORKER_ORIGIN?: string;
 }
 
-const MIN_COALESCED_DELAY_MS = 6_500;
+const MIN_COALESCED_DELAY_MS = 7_500;
 const MIN_PRECISE_DELAY_MS = 1_000;
 const MAX_ALARM_DELAY_MS = 60_000;
 const EARLIER_REARM_SLOP_MS = 250;
+const ALARM_BUDGET_WINDOW_MS = 65_000;
+const MAX_SET_ALARMS_PER_WINDOW = 9;
+const MAX_PULL_FORWARD_BUDGET = 4;
+const LONG_SLEEP_PULL_THRESHOLD_MS = 15_000;
+const MAX_LONG_SLEEP_PULL_BUDGET = 7;
+const PACING_START_COUNT = 5;
+const WINDOW_ROLLOVER_BUFFER_MS = 1_000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -44,6 +52,7 @@ export class SchedulerDO {
   readonly #env: SchedulerDoEnv;
   readonly #now: () => number;
   readonly #fetchImpl: typeof globalThis.fetch;
+  readonly #recentSetAlarms: number[] = [];
   #armedAt: number | null | undefined = undefined;
 
   constructor(
@@ -57,6 +66,48 @@ export class SchedulerDO {
     this.#fetchImpl = options.fetch ?? globalThis.fetch;
   }
 
+  #pruneRecent(now: number): void {
+    const cutoff = now - ALARM_BUDGET_WINDOW_MS;
+    while (this.#recentSetAlarms.length > 0 && this.#recentSetAlarms[0]! <= cutoff) {
+      this.#recentSetAlarms.shift();
+    }
+  }
+
+  #minAllowedAlarmAt(now: number, precise: boolean): number {
+    this.#pruneRecent(now);
+    const minDelay =
+      precise && this.#recentSetAlarms.length < MAX_PULL_FORWARD_BUDGET
+        ? MIN_PRECISE_DELAY_MS
+        : MIN_COALESCED_DELAY_MS;
+    const base = now + minDelay;
+    if (this.#recentSetAlarms.length < PACING_START_COUNT) {
+      return base;
+    }
+    const oldest = this.#recentSetAlarms[0]!;
+    const remainingSlots = Math.max(1, MAX_SET_ALARMS_PER_WINDOW - this.#recentSetAlarms.length);
+    const rolloverTarget =
+      oldest + ALARM_BUDGET_WINDOW_MS + (remainingSlots === 1 ? WINDOW_ROLLOVER_BUFFER_MS : 0);
+    const pacedDelay = Math.ceil(Math.max(0, rolloverTarget - now) / remainingSlots);
+    return Math.max(base, now + Math.max(MIN_COALESCED_DELAY_MS, pacedDelay));
+  }
+
+  #canPullForward(now: number, current: number): boolean {
+    if (this.#recentSetAlarms.length >= MAX_SET_ALARMS_PER_WINDOW) return false;
+    if (this.#recentSetAlarms.length < MAX_PULL_FORWARD_BUDGET) return true;
+    return (
+      current - now > LONG_SLEEP_PULL_THRESHOLD_MS &&
+      this.#recentSetAlarms.length < MAX_LONG_SLEEP_PULL_BUDGET
+    );
+  }
+
+  #computeMinAtMs(now: number, alarmAt: number): number {
+    this.#pruneRecent(now);
+    if (!this.#canPullForward(now, alarmAt)) {
+      return alarmAt;
+    }
+    return Math.min(alarmAt, this.#minAllowedAlarmAt(now, true));
+  }
+
   async #currentAlarm(): Promise<number | null> {
     if (this.#armedAt !== undefined) return this.#armedAt;
     const stored = this.#ctx.storage.getAlarm ? await this.#ctx.storage.getAlarm() : null;
@@ -64,18 +115,40 @@ export class SchedulerDO {
     return this.#armedAt;
   }
 
-  async #armEarlier(targetMs: number, precise = false): Promise<{ armed: boolean; alarmAt: number }> {
+  async #armEarlier(
+    targetMs: number,
+    precise = false,
+  ): Promise<{ armed: boolean; alarmAt: number; minAtMs: number }> {
     const now = this.#now();
-    const minDelay = precise ? MIN_PRECISE_DELAY_MS : MIN_COALESCED_DELAY_MS;
-    const clamped = Math.max(now + minDelay, Math.min(targetMs, now + MAX_ALARM_DELAY_MS));
+    this.#pruneRecent(now);
     const current = await this.#currentAlarm();
-    // If an alarm is already armed in the future and no later than targetMs + slop, skip the storage write.
-    if (current !== null && current >= now && current <= clamped + EARLIER_REARM_SLOP_MS) {
-      return { armed: false, alarmAt: current };
+    const minFloor = this.#minAllowedAlarmAt(now, precise);
+    const maxBound = Math.min(
+      Math.max(now + MAX_ALARM_DELAY_MS, minFloor),
+      now + ALARM_BUDGET_WINDOW_MS + WINDOW_ROLLOVER_BUFFER_MS,
+    );
+    const clamped = Math.max(minFloor, Math.min(targetMs, maxBound));
+
+    if (current !== null && current >= now) {
+      if (this.#recentSetAlarms.length >= MAX_SET_ALARMS_PER_WINDOW) {
+        return { armed: false, alarmAt: current, minAtMs: current };
+      }
+      if (current <= clamped + EARLIER_REARM_SLOP_MS) {
+        return { armed: false, alarmAt: current, minAtMs: this.#computeMinAtMs(now, current) };
+      }
+      if (!this.#canPullForward(now, current)) {
+        return { armed: false, alarmAt: current, minAtMs: current };
+      }
+    } else if (this.#recentSetAlarms.length >= MAX_SET_ALARMS_PER_WINDOW) {
+      // Rolling budget exhausted even without an armed alarm: defer to the 1-minute cron safety backstop.
+      const deferAt = now + MAX_ALARM_DELAY_MS;
+      return { armed: false, alarmAt: deferAt, minAtMs: deferAt };
     }
+
     await this.#ctx.storage.setAlarm?.(clamped);
     this.#armedAt = clamped;
-    return { armed: true, alarmAt: clamped };
+    this.#recentSetAlarms.push(now);
+    return { armed: true, alarmAt: clamped, minAtMs: this.#computeMinAtMs(now, clamped) };
   }
 
   async #runTick(): Promise<{ ok: boolean; claimed?: number; nextDueMs?: number | null; error?: string }> {
@@ -102,8 +175,7 @@ export class SchedulerDO {
       } | null;
       const nextDueMs = typeof data?.nextDueMs === "number" && Number.isFinite(data.nextDueMs) ? data.nextDueMs : null;
       if (nextDueMs !== null && nextDueMs < MAX_ALARM_DELAY_MS) {
-        // Coalesce repeating schedules to >=6.5s so staggered bots batch into <=9 alarms/min (zero CF >10/min
-        // billing alerts, 25% fewer ticks than the old 5s cron when busy, and 0 alarms when idle).
+        // Coalesce repeating schedules to >=7.5s (<=8 ticks/min) and pace bursts to <=9 alarms per 65s window.
         const nextAt = this.#now() + Math.max(MIN_COALESCED_DELAY_MS, nextDueMs);
         await this.#armEarlier(nextAt, false);
       }

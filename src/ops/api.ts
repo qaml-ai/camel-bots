@@ -368,6 +368,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           append?: unknown;
           compaction?: unknown;
           appendFromAgentId?: unknown;
+          agentId?: unknown;
         } | null;
         if (!body || typeof body !== "object") return json({ error: "JSON body required" }, 400);
         try {
@@ -402,7 +403,11 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
               appendFromAgentId: typeof body.appendFromAgentId === "string" ? body.appendFromAgentId : null,
             }));
           }
-          return json({ error: "mode must be init, chunk, or commit" }, 400);
+          if (body.mode === "retire") {
+            if (typeof body.agentId !== "string" || !body.agentId.trim()) return json({ error: "agentId is required" }, 400);
+            return json(await config.builder.retireOrphanedV2Agent(body.agentId.trim()));
+          }
+          return json({ error: "mode must be check, init, chunk, commit, or retire" }, 400);
         } catch (error) {
           return json({ error: clip(error) }, error instanceof ApiError ? error.status : 500);
         }
