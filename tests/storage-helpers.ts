@@ -8,6 +8,7 @@ import pg from "pg";
 import { MIGRATIONS, compareMigrations, migrate } from "../src/db.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore, Ownership, WorkerdBotStore } from "../src/storage/index.ts";
+import { cloneTemplateDatabase, dropClonedDatabase, isLocalDatabaseUrl } from "./pg-template.ts";
 
 /** CI's Postgres service; locally, camelRun's agent-runtime-pg container works. */
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? "postgres://postgres:test@127.0.0.1:55432/postgres";
@@ -30,8 +31,26 @@ after(async () => {
  * current_timestamp still read Postgres's clock; the ops code doesn't use them.)
  */
 export async function testDatabase(options: { upTo?: string; now?: Date } = {}) {
-  const admin = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
   const schema = `test_${randomBytes(6).toString("hex")}`;
+  if (!options.upTo && !options.now && isLocalDatabaseUrl(TEST_DATABASE_URL)) {
+    let cloned: string;
+    try {
+      cloned = await cloneTemplateDatabase(TEST_DATABASE_URL, schema);
+    } catch (error) {
+      throw new Error(`The storage tests need Postgres at ${TEST_DATABASE_URL} (set TEST_DATABASE_URL): ${(error as Error).message}`);
+    }
+    const url = new URL(cloned);
+    url.searchParams.set("application_name", schema);
+    const urlString = url.toString();
+    const pools: pg.Pool[] = [];
+    const pool = () => { const created = new pg.Pool({ connectionString: urlString, max: 4 }); pools.push(created); return created; };
+    cleanups.push(async () => {
+      for (const created of pools) await created.end().catch(() => {});
+      await dropClonedDatabase(TEST_DATABASE_URL, schema);
+    });
+    return { pool, schema, url: urlString };
+  }
+  const admin = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
   try {
     try { await admin.connect(); }
     catch (error) { throw new Error(`The storage tests need Postgres at ${TEST_DATABASE_URL} (set TEST_DATABASE_URL): ${(error as Error).message}`); }
@@ -45,8 +64,9 @@ export async function testDatabase(options: { upTo?: string; now?: Date } = {}) 
   // Names this world's connections in pg_stat_activity, so a test can tell its own sessions from other files' sharing
   // the database (tests/server-commands-storage.test.ts counts only its own advisory locks).
   url.searchParams.set("application_name", schema);
+  const urlString = url.toString();
   const pools: pg.Pool[] = [];
-  const pool = () => { const created = new pg.Pool({ connectionString: url.toString(), max: 4 }); pools.push(created); return created; };
+  const pool = () => { const created = new pg.Pool({ connectionString: urlString, max: 4 }); pools.push(created); return created; };
   // Register before migration: failed setup must still drop its schema. Neither setup-only connection stays open
   // between worlds; concurrent test files otherwise exhaust Postgres before their file-level after hooks run.
   cleanups.push(async () => {
@@ -57,7 +77,7 @@ export async function testDatabase(options: { upTo?: string; now?: Date } = {}) 
       await cleanup.query(`drop schema ${schema} cascade`);
     } finally { await cleanup.end(); }
   });
-  const migration = new pg.Pool({ connectionString: url.toString(), max: 1 });
+  const migration = new pg.Pool({ connectionString: urlString, max: 1 });
   try {
     if (options.upTo) {
       // Only the migrations up to `upTo` (a file name), so a test can lay out the rows a later one changes.
@@ -68,7 +88,7 @@ export async function testDatabase(options: { upTo?: string; now?: Date } = {}) 
       await migrate(migration);
     }
   } finally { await migration.end(); }
-  return { pool, schema };
+  return { pool, schema, url: urlString };
 }
 
 /** 23:59:59.9 UTC yesterday: the last tenth of a second of a day, when a day worked out twice moves on to the next. */

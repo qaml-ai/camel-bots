@@ -19,9 +19,30 @@ runs:
       env:
         POSTGRES_IMAGE: ${{ inputs.image }}
       run: |
+        candidates=("$POSTGRES_IMAGE" "public.ecr.aws/docker/library/postgres:16-alpine" "postgres:16-alpine")
+        pulled=""
+        for img in "${candidates[@]}"; do
+          [ -n "$img" ] || continue
+          if docker image inspect "$img" >/dev/null 2>&1; then
+            pulled="$img"
+            break
+          fi
+          for attempt in 1 2; do
+            if docker pull -q "$img" >/dev/null 2>&1; then
+              pulled="$img"
+              break 2
+            fi
+            sleep $((RANDOM % 3 + 1))
+          done
+        done
+        if [ -z "$pulled" ]; then
+          echo "::error::Failed to pull Postgres 16 image from all registries."
+          exit 1
+        fi
         id=$(docker run -d --rm --tmpfs /var/lib/postgresql/data \
-          -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "$POSTGRES_IMAGE" \
-          -c max_connections=1000 -c fsync=off -c synchronous_commit=off -c full_page_writes=off)
+          -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "$pulled" \
+          -c max_connections=1000 -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+          -c autovacuum=off -c shared_buffers=256MB -c work_mem=16MB)
         echo "container=$id" >> "$GITHUB_OUTPUT"
         for _ in $(seq 1 60); do
           if docker exec "$id" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; then

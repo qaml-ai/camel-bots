@@ -8,7 +8,7 @@ import { runScanAccount } from "../scripts/scan-account.ts";
 import { runScanLogin } from "../scripts/scan-login.ts";
 import { scanLoginTokenHash } from "../src/api/scan-login-shared.ts";
 import { manageScanAccount } from "../src/ops/scan-account.ts";
-import { TEST_DATABASE_URL, tempDir, testDatabase } from "./storage-helpers.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const BASE = "https://staging.example";
 const ENDPOINT = `${BASE}/ops/admin/mcp`;
@@ -88,14 +88,12 @@ test("scan-login writes the remotely minted token only to a new 0600 file", asyn
 
 test("scan-login audits a direct mint and refuses to mint for an ordinary user", async t => {
   const { stdout } = captureOutput(t);
-  const { pool, schema } = await testDatabase();
+  const { pool, url: dbUrl } = await testDatabase();
   const db = pool();
   const created = await manageScanAccount(db, { action: "create", name: "CLI scanner" });
   assert.ok("account" in created && created.account);
-  const url = new URL(TEST_DATABASE_URL);
-  url.searchParams.set("options", `-c search_path=${schema}`);
   const secret = randomBytes(32).toString("base64url");
-  const env = { DATABASE_URL: url.href, SCAN_LOGIN_SECRET: secret };
+  const env = { DATABASE_URL: dbUrl, SCAN_LOGIN_SECRET: secret };
   const directory = tempDir();
   const output = join(directory, "scan-token");
   assert.equal(await runScanLogin([output], { ...env, SCAN_LOGIN_USER: created.account.id }), 0);
