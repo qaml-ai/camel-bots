@@ -568,14 +568,16 @@ export class CfWorkerdExec implements CodeExecutor {
             reportCapsObserved(scope.shard, resObj?.capsObserved ?? msgObj.capsObserved, resObj?.warningObserved ?? msgObj.warningObserved, scope.capReport, this.onCapObserved);
             const cpuMs = typeof resObj?.cpuMs === "number" ? resObj.cpuMs : undefined;
             const dbBytes = typeof resObj?.databaseSizeBytes === "number" ? resObj.databaseSizeBytes : undefined;
-            console.log(JSON.stringify({
-              type: "workerd_exec_done",
-              ms,
-              connectMs,
-              shard: scope.shard ?? null,
-              ...(cpuMs !== undefined ? { cpuMs } : {}),
-              ...(dbBytes !== undefined ? { dbBytes } : {}),
-            }));
+            if (ms >= 1500 || (cpuMs !== undefined && cpuMs >= 250)) {
+              console.log(JSON.stringify({
+                type: "workerd_exec_done",
+                ms,
+                connectMs,
+                shard: scope.shard ?? null,
+                ...(cpuMs !== undefined ? { cpuMs } : {}),
+                ...(dbBytes !== undefined ? { dbBytes } : {}),
+              }));
+            }
           }
           deliver(parsed);
         });

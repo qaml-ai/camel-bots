@@ -20,6 +20,11 @@ runs:
       run: npm --prefix workerd ci
     - shell: bash
       run: npm --prefix workerd run build
+    - name: Prepare migrated Postgres template database
+      shell: bash
+      run: node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/prepare-test-db.ts
+      env:
+        TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:${{ steps.postgres.outputs.port }}/postgres
     - shell: bash
       run: npm test
       env:

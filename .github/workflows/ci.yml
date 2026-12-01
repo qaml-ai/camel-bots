@@ -63,7 +63,6 @@ jobs:
     env:
       TEST_SHARD: ${{ matrix.shard }}/16
       TEST_CONCURRENCY: '2'
-      TEST_DATABASE_PER_FILE: 'true'
     steps:
       - uses: actions/checkout@v4
       - if: matrix.kind == 'test'
