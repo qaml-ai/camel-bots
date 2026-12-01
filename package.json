@@ -7,7 +7,9 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "./node_modules/typescript-native/bin/tsc --noEmit -p .",
+    "typecheck:templates": "./node_modules/typescript-native/bin/tsc --noEmit -p templates",
+    "typecheck:workerd": "./node_modules/typescript-native/bin/tsc --noEmit -p workerd",
     "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning src/app/main.ts",
     "release": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/release.ts",
     "openapi": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/openapi.ts",
@@ -48,6 +50,7 @@
     "@types/node": "^22.10.0",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
+    "typescript-native": "npm:typescript@^7.0.2",
     "workerd": "^1.20261124.2"
   }
 }

@@ -14,7 +14,7 @@ runs:
       run: npm --prefix workerd ci
     - name: Typecheck workerd
       shell: bash
-      run: npm --prefix workerd run typecheck
+      run: npm run typecheck:workerd
     - name: Build workerd
       shell: bash
       run: npm --prefix workerd run build
@@ -37,6 +37,4 @@ runs:
       run: node --test scripts/ci-reuse.test.cjs
     - name: Typecheck root
       shell: bash
-      env:
-        NODE_OPTIONS: --max-old-space-size=4096
       run: npm run typecheck

@@ -6,7 +6,7 @@ runs:
     - uses: ./.github/actions/node-dependencies
     - name: Typecheck templates
       shell: bash
-      run: npx tsc -p templates --noEmit
+      run: npm run typecheck:templates
     - name: Generate embedded Worker assets
       shell: bash
       run: npm run generate:worker-assets

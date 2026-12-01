@@ -6,7 +6,7 @@
   "scripts": {
     "generate:assets": "node --experimental-strip-types --disable-warning=ExperimentalWarning ../scripts/generate-worker-assets.ts",
     "pretypecheck": "npm run generate:assets",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "./node_modules/typescript-native/bin/tsc --noEmit",
     "predeploy": "npm run generate:assets",
     "deploy": "wrangler deploy",
     "predeploy:dry-run": "npm run generate:assets",
@@ -22,6 +22,7 @@
     "@cloudflare/workers-types": "^5.20261123.1",
     "@types/node": "^22.10.0",
     "@types/pg": "^8.23.1",
+    "typescript-native": "npm:typescript@^7.0.2",
     "wrangler": "^4.168.0"
   }
 }
