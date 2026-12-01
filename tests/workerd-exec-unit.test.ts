@@ -172,6 +172,54 @@ describe("WorkerdExec", () => {
     }
   });
 
+  it("attributes pending tool call when guest timeout arrives before host timer", async () => {
+    let seenTimeoutMs: unknown;
+    const mock = await startMockWsServer(ws => {
+      ws.on("message", raw => {
+        const msg = JSON.parse(raw.toString("utf8")) as WireMessage;
+        if (msg.type === "request" && msg.method === "execute") {
+          seenTimeoutMs = msg.params.timeoutMs;
+          ws.send(JSON.stringify({
+            type: "request",
+            id: "tool-1",
+            method: "tool",
+            params: { name: "ai", args: {} },
+          }));
+          setTimeout(() => {
+            ws.send(JSON.stringify({
+              type: "response",
+              id: msg.id,
+              error: "Codemode timed out after 500ms",
+            }));
+          }, 15);
+        }
+      });
+    });
+
+    const pool = new WorkerdExec({ url: mock.url });
+    try {
+      await assert.rejects(
+        executeCode({
+          code: "await tools.ai({});",
+          bridge: {
+            names: ["ai"],
+            call: (_name, _args, signal) => new Promise((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+          },
+          pool,
+          timeoutMs: 5_000,
+        }),
+        /Codemode timed out after \d+ms while ai was still running/,
+      );
+      assert.equal(seenTimeoutMs, 5_250);
+      assert.equal(pool.running, 0);
+    } finally {
+      pool.close();
+      await mock.close();
+    }
+  });
+
   it("reports HTTP 401 upgrade rejection cleanly without leaking slots", async () => {
     const mock = await startMockWsServer(() => {}, { rejectUpgradeStatus: 401 });
     const pool = new WorkerdExec({ url: mock.url, authToken: "wrong-token" });

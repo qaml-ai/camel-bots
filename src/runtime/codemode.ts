@@ -217,16 +217,21 @@ export async function executeCode(options: {
         if (left > 0) pending.set(name, left); else pending.delete(name);
       }
     };
-    // Rounded up, so the guest's own deadline never falls before this side's timer: its
-    // answer at that moment is a wall-clock failure, which should read as the timeout.
-    const remainingMs = Math.max(1, Math.ceil(maxTimeoutMs - (performance.now() - started)));
+    // camel-bots: give the guest a 250 ms backstop margin past this side's authoritative
+    // EventClock timer (and don't subtract pre-start queue/connect time when notifyStarted
+    // resets the clock on "started") so the guest never beats host-side timeout attribution.
     const notifyStarted = Boolean(options.onQueued || options.onStarted);
+    const guestBaseMs = notifyStarted ? maxTimeoutMs : Math.max(1, Math.ceil(maxTimeoutMs - (performance.now() - started)));
+    const remainingMs = Math.min(SANDBOX_LIMITS.maxTimeoutMs, guestBaseMs + 250);
     const result = await channel.request("execute", { code: options.code, tools: options.bridge.names, maxOutputCharacters, timeoutMs: remainingMs, cpuMs, ...(notifyStarted ? { notifyStarted: true } : {}) });
     return guestResult(result, maxOutputCharacters);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
-    // The guest's own deadline can report just before this side's timer fires (including when `started` shifted on `"started"`).
-    if (performance.now() - started >= maxTimeoutMs || /^Codemode timed out\b/.test(errorText(error))) {
+    // The guest's own deadline can report just before this side's timer fires.
+    if (
+      performance.now() - started >= maxTimeoutMs ||
+      (guest?.dispatched && /^Codemode timed out\b/.test(errorText(error)))
+    ) {
       throw new Error(timedOut());
     }
     throw error;

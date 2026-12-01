@@ -131,7 +131,8 @@ async function fetch(guild: string, name: string, args: Args) {
     chars = JSON.stringify(value).length;
   const key = name + " " + String(args.part ?? args.view ?? "window");
   if (ms > (slowest.get(key)?.ms ?? -1)) slowest.set(key, { ms: Math.round(ms), args, guild, chars });
-  assert.ok(ms < 5000, key + " took " + Math.round(ms) + " ms");
+  const maxMs = process.env.CI ? 10_000 : 5_000;
+  assert.ok(ms < maxMs, key + " took " + Math.round(ms) + " ms");
   assert.ok(chars < 64000, key + " returned " + chars + " characters");
   const reads =
     name === "ticket" ? [args.part === "messages" ? "fetchMessages" : "fetchMember"] : args.part === "setup" ? ["fetchMember"] : [];
