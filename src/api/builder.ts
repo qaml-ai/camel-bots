@@ -970,10 +970,21 @@ export class Builder {
         toolIdentity: { subject: owner, context: { builder: "user" } },
         language: language ?? null,
       };
-      // Only update the active v2 agent; never re-upsert userAgentKey(owner) when row.v2_agent differs,
-      // which would wake and re-enable compactOnIdle on a superseded pre-restore agent.
-      const targetIdOrKey = row.v2_agent || userAgentKey(this.config.publicUrl, owner);
-      await BuilderV2.upsertAgent(tenant, targetIdOrKey, payload, this.config.camelRun.fetch);
+      const canonicalKey = userAgentKey(this.config.publicUrl, owner);
+      const synced = await BuilderV2.upsertAgent(tenant, canonicalKey, payload, this.config.camelRun.fetch);
+      if (row.v2_agent && synced.id !== row.v2_agent) {
+        // Restore-switched user: keep the active restored agent synced, and immediately disarm
+        // compactOnIdle on the superseded canonical-key agent so it never spins in the background.
+        await BuilderV2.upsertAgent(tenant, row.v2_agent, payload, this.config.camelRun.fetch);
+        await BuilderV2.upsertAgent(tenant, canonicalKey, { compactOnIdle: null }, this.config.camelRun.fetch).catch((err) => {
+          console.warn(JSON.stringify({
+            type: "builder_v2_disarm_superseded_failed",
+            owner,
+            superseded: synced.id,
+            error: (err as Error).message,
+          }));
+        });
+      }
       await this.config.db.query("update builder_agents set setup = $2, updated_at = now() where owner = $1 and runtime = 'v2'", [owner, setup]);
       return { ...row, setup };
     } catch (error) {

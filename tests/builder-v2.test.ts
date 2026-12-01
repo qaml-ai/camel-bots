@@ -1846,12 +1846,17 @@ test("syncV2AgentDefinition skips superseded userAgentKey, commitV1HistoryRestor
     v2Tenant: config,
   });
 
-  // 1. ensureAgent() -> syncV2AgentDefinition() must ONLY upsert restoredId (never stale userAgentKey(owner))
+  // 1. ensureAgent() -> syncV2AgentDefinition() syncs restoredId and immediately disarms compactOnIdle on superseded userAgentKey(owner)
   await builder.ensureAgent(owner);
   assert.deepEqual(
     upserts.map((u) => u.target),
-    [restoredId],
-    "syncV2AgentDefinition must not re-upsert userAgentKey(owner) when row.v2_agent differs",
+    [orphanKey, restoredId, orphanKey],
+    "syncV2AgentDefinition must sync restoredId and disarm superseded userAgentKey(owner)",
+  );
+  assert.deepEqual(
+    upserts[2],
+    { target: orphanKey, body: { compactOnIdle: null } },
+    "superseded pre-restore agent must have compactOnIdle cleared after canonical sync",
   );
 
   // 2. commitV1HistoryRestore() disables compactOnIdle on appendFromAgentId after switching
