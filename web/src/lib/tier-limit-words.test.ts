@@ -30,11 +30,11 @@ describe("tier-limit translations", () => {
       }
     });
 
-    it(`explains the Free owner's 12 live bots and the 3 to pause on Pro in ${locale}`, () => {
-      const detail = tierLimitCounts("bot", "free", 12, 1)!;
+    it(`explains the Free owner's 17 live bots and the 3 to pause on Pro in ${locale}`, () => {
+      const detail = tierLimitCounts("bot", "free", 17, 1)!;
       const line = tierLimitWords(detail, (source, values) => formatMessage(source, values, catalog));
       expect(line).not.toBe(tierLimitWords(detail));
-      expect(line).toContain("12");
+      expect(line).toContain("17");
       expect(line).toContain("3");
     });
   }
@@ -42,23 +42,23 @@ describe("tier-limit translations", () => {
   const inLocale = (locale: Locale) => (source: string, values?: Record<string, string | number>) => formatMessage(source, values, catalogs[locale]);
 
   it("reads as whole sentences in Spanish and Japanese", () => {
-    const free = tierLimitCounts("bot", "free", 12, 1)!;
+    const free = tierLimitCounts("bot", "free", 17, 1)!;
     expect(tierLimitWords(free, inLocale("es"))).toBe(
-      "Tienes 12 bots activos, por encima del límite de 1 de tu plan gratuito. Los bots que ya tienes siguen en línea. "
-      + "Pausa 12 bots para hacer espacio, o mejora a camelBot Pro y pausa 3.",
+      "Tienes 17 bots activos, por encima del límite de 1 de tu plan gratuito. Los bots que ya tienes siguen en línea. "
+      + "Pausa 17 bots para hacer espacio, o mejora a camelBot Pro y pausa 3.",
     );
     expect(tierLimitWords(free, inLocale("ja"))).toBe(
-      "稼働中のボットが12個あり、無料プランの上限1を超えています。既存のボットはオンラインのままです。"
-      + "空きを作るには、ボットを12個一時停止してください。camelBot Proにアップグレードすれば、3個で済みます。",
+      "稼働中のボットが17個あり、無料プランの上限1を超えています。既存のボットはオンラインのままです。"
+      + "空きを作るには、ボットを17個一時停止してください。camelBot Proにアップグレードすれば、3個で済みます。",
     );
-    const pro = tierLimitCounts("bot", "pro", 12, 1)!;
+    const pro = tierLimitCounts("bot", "pro", 17, 1)!;
     expect(tierLimitWords(pro, inLocale("es"))).toBe(
-      "Tienes 12 bots activos, por encima del límite de 10 de tu camelBot Pro. Los bots que ya tienes siguen en línea. Pausa 3 bots para hacer espacio.",
+      "Tienes 17 bots activos, por encima del límite de 15 de tu camelBot Pro. Los bots que ya tienes siguen en línea. Pausa 3 bots para hacer espacio.",
     );
     const reached = tierLimitCounts("bot", "free", 1, 1)!;
     expect(tierLimitWords(reached, inLocale("es"))).toBe(
       "Llegaste al límite de tu plan gratuito, que es de 1 bot activo. Los bots que ya tienes siguen en línea. "
-      + "Mejora a camelBot Plus para tener hasta 3, o a camelBot Pro para tener hasta 10.",
+      + "Mejora a camelBot Plus para tener hasta 5, o a camelBot Pro para tener hasta 15.",
     );
   });
 });

@@ -73,8 +73,8 @@ const ROWAN = { id: "200000000000000001", name: "Rowan", username: "rowan", avat
  */
 const LIMITS: Partial<Record<TransferProblemCode, Omit<TransferProblem, "code">>> = {
   over_feeds: { count: 112, limit: 100, adds: 12 }, over_twitch: { count: 312, limit: 300, adds: 20 },
-  plan_live_bots: { tier: "plus", count: 3, limit: 3, adds: 1 },
-  plan_apps: { tier: "free", count: 0, limit: 0, adds: 1 },
+  plan_live_bots: { tier: "plus", count: 5, limit: 5, adds: 1 },
+  plan_apps: { tier: "free", count: 1, limit: 1, adds: 1 },
   over_webhooks: { count: 104, limit: 100, adds: 6 }, over_apps: { count: 26, limit: 25, adds: 1 },
 };
 /** `&mockTransferScope=others`: the feeds and Twitch limits are the ones for other people's servers and DMs. */

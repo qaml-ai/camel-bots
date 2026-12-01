@@ -606,6 +606,24 @@ export function seedState(scenario: string | null): MockState {
     juniper.app.app.installRedirectUri = "https://bots.camelai.com/auth/install/callback";
     add(juniper);
   }
+  if (scenario === "five-apps") {
+    const entries: Array<[string, string, string, string, Kind, string, string]> = [
+      ["bot_juniper", "juniper", "🌿", "Welcomes people to Cozy Corner.", "welcome", "1300000000000000091", "Juniper"],
+      ["bot_nimbus", "nimbus", "☁️", "Says hello in the tavern.", "general", "1300000000000000092", "Nimbus"],
+      ["bot_pebble", "pebble", "🪨", "Runs quick polls.", "poll", "1300000000000000093", "Pebble"],
+      ["bot_sprocket", "sprocket", "⚙️", "Rolls dice for raids.", "dice", "1300000000000000094", "Sprocket"],
+      ["bot_biscuit", "biscuit", "🍪", "Hosts trivia night.", "trivia", "1300000000000000095", "Biscuit"],
+    ];
+    for (const [id, name, emoji, description, kind, appId, appName] of entries) {
+      add(seedOwnApp(
+        now,
+        { id, name, emoji, description, kind },
+        { id: appId, name: appName, picture: null, status: "ready" },
+        { guild: GUILDS[0], channelId: "910000000000000003", channelName: "memes" },
+        true,
+      ));
+    }
+  }
   if (scenario === "apps" || scenario === "book-club") {
     add(seedOwnApp(
       now,

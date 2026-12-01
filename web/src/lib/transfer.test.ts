@@ -104,13 +104,13 @@ describe("problems, each with its way out", () => {
   it.each([
     {
       code: "plan_live_bots", count: 1, limit: 1, resource: "live bot",
-      counted: "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 3, or camelBot Pro for up to 10. Then check again.",
+      counted: "You've reached your Free plan limit of 1 live bot. Existing bots stay online. Upgrade to camelBot Plus for up to 5, or camelBot Pro for up to 15. Then check again.",
       fallback: "Pause a bot or upgrade your plan, then check again.",
       owner: "mochi is live, so it would count toward Sam's live bots. They'll need to pause a bot or upgrade their plan before they can accept.",
     },
     {
-      code: "plan_apps", count: 0, limit: 0, resource: "Discord app",
-      counted: "Custom Discord apps aren't included in your Free plan. Upgrade to camelBot Plus for 1, or camelBot Pro for up to 5. Then check again.",
+      code: "plan_apps", count: 1, limit: 1, resource: "Discord app",
+      counted: "You've reached your Free plan limit of 1 custom Discord app. Existing apps stay online. Upgrade to camelBot Plus for up to 5, or camelBot Pro for up to 15. Then check again.",
       fallback: "Remove a Discord app you don't use or upgrade your plan, then check again.",
       owner: "mochi has its own Discord app, which would count toward Sam's plan. They'll need to remove an app or upgrade their plan before they can accept.",
     },

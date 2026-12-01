@@ -4,7 +4,7 @@ import { tierLimitCounts, type TierLimitCounts } from "@shared/tier-limit-words"
 import { openPaywall } from "./paywall";
 
 /**
- * Room for another of the person's own Discord apps, before any setup. Free includes none, Plus one and Pro five
+ * Room for another of the person's own Discord apps, before any setup. Free includes 1, Plus 5 and Pro 15
  * (@shared/tiers maxByobApps), and connecting one past that is refused at the token step (a 402 tier_limit, resource
  * byob). So wherever own-app setup starts, the person's plan is checked first: with no room, the option shows the plan
  * it comes with, and choosing it opens the paywall instead of Discord's developer site.

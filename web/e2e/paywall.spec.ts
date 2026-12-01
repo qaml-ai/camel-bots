@@ -82,6 +82,8 @@ test("the rail gift opens the free credits page, and copying the invite says Cop
 });
 
 test("the paywall's invite box links to every way to earn", async ({ page }) => {
+  await page.clock.install({ time: "2026-11-15T12:00:00Z" });
+  await page.clock.resume();
   await open(page, "&mockReferrals=on&mockRewards=on&mockAnnouncement=invite");
   await mochi(page);
   await page.getByRole("button", { name: "Get my link" }).click();
@@ -126,6 +128,8 @@ test("a person with credits sees no usage bar", async ({ page }) => {
 });
 
 test("the invite announcement opens the invite and stays closed", async ({ page }) => {
+  await page.clock.install({ time: "2026-11-15T12:00:00Z" });
+  await page.clock.resume();
   await open(page, "&mockReferrals=on&mockAnnouncement=invite");
   await mochi(page);
   await page.getByRole("button", { name: "Get my link" }).click();

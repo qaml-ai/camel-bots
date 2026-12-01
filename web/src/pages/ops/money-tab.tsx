@@ -3,6 +3,7 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { api, type OpsMoney, type OpsMoneyDay } from "@/api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { count, money } from "@/lib/ops";
+import { TIER_LIMITS } from "@shared/tiers";
 import { DayColumns, HBars, LinesChart, SplitBar, Stat } from "./charts";
 import { Card, Choice, Empty, Figure, Hint, OPS_OPTIONS, SectionHead, opsKey, toolMissing } from "./parts";
 
@@ -271,7 +272,7 @@ export function MoneyTab({ view, setView }: { view: MoneyView; setView: Dispatch
 
         <Card
           title={`Bots without "Made with camelAI"`}
-          note={`Published bots whose About me has no "Made with camelAI" line now. camelBot Plus takes it off up to 3 of a person's bots. Anyone else pays 100 credits for each 30 days.`}
+          note={`Published bots whose About me has no "Made with camelAI" line now. camelBot Plus takes it off up to ${TIER_LIMITS.plus.madeWithFreeBots} of a person's bots. Anyone else pays 100 credits for each 30 days.`}
           query={query}
           figure={s && lineBots ? <Figure value={count(lineBots)}>{lineBots === 1 ? "bot" : "bots"}</Figure> : null}
         >
