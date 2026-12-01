@@ -100,13 +100,6 @@ export class VersionBundleCache {
     }
   }
 
-  delete(key: string): void {
-    const existing = this.#entries.get(key);
-    if (!existing) return;
-    this.#entries.delete(key);
-    this.#bytes -= existing.bytes;
-  }
-
   clear(): void {
     this.#entries.clear();
     this.#bytes = 0;
@@ -351,27 +344,6 @@ export class Versions {
     }
     if (encodedBlob) void cleanupIfUnreferenced(encodedBlob.version, encodedBlob.key);
     throw new ApiError(409, "version_conflict", "The bot's version changed during all five publish attempts. Try publishing again.");
-  }
-
-  /**
-   * Take back a version that was made for a publish a plan limit refused (src/api/bots.ts), its label with it, so the
-   * same publish works once there is room. Never one that is or was live: true when it was taken back. Its number is
-   * the next version's again, which never ran either.
-   */
-  async discard(bot: string, version: number): Promise<boolean> {
-    const discarded = await transaction(this.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtext('bot-versions:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
-      const { rows } = await sql.query<{ blob_key: string | null }>(`delete from bot_versions v where v.bot = $1 and v.version = $2
-          and not exists (select 1 from bot_releases r where r.bot = $1 and r.version = $2)
-          and not exists (select 1 from bot_versions w where w.bot = $1 and w.parent_version = $2)
-          and not exists (select 1 from manager_briefs t where t.bot = $1 and t.released_version = $2)
-        returning v.blob_key`, [bot, version]);
-      return rows[0] ?? null;
-    });
-    if (!discarded) return false;
-    this.bundles.delete(`${bot}/${version}`);
-    if (discarded.blob_key && this.objects) await deleteVersionBlobKey(this.objects, discarded.blob_key).catch(() => {});
-    return true;
   }
 
   /**

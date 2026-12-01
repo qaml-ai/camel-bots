@@ -212,9 +212,7 @@ test("database gates grandfather existing resources through the service entry po
     } },
     withReleaseSnapshot: async (_bot: string, _files: unknown, _snapshot: unknown, work: (pin: () => Promise<string>) => Promise<unknown>) => work(async () => "head"),
   };
-  // Bots whose commands were synced, after their profile changed.
-  const registered: string[] = [];
-  const registrar = { syncGuild: async () => ({}), registerBot: async (id: string) => { registered.push(id); return []; } };
+  const registrar = { syncGuild: async () => ({}), registerBot: async () => [] };
   // Runs where Node's and the Workers' release do their own work (agents, commands) between Bots.release's first
   // live-bot check and the locked one in the release transaction.
   let beforeLockedCheck: ((bot: string) => Promise<unknown>) | undefined;
@@ -298,7 +296,7 @@ test("database gates grandfather existing resources through the service entry po
     assert.equal(rows.length, 1);
   });
 
-  await t.test("a rename with a resume that loses the last live place leaves the bot as it was", async t => {
+  await t.test("a rename with a resume that loses the last live place keeps the name, records it, and stays paused", async t => {
     // Node's directory, and the Workers' with its per-isolate profile cache.
     for (const [i, dir] of [new PgBotDirectory(db), new PgBotDirectory(db, undefined, db, createDirectoryHotCache())].entries()) {
       const owner = `rename-owner-${i}`, resumed = `rename-${i}`, other = `rename-other-${i}`;
@@ -311,7 +309,7 @@ test("database gates grandfather existing resources through the service entry po
       }
       const racing = new Bots({ ...deps, admin: { ...deps.admin, directory: dir } });
       t.mock.method(racing, "get", async (_owner: string, id: string) => ({ id }));
-      // The rename's own reads are done and it is about to save the profile when the owner's other bot resumes.
+      // Past the rename's first live-bot check, as it is about to save the profile, the owner's other bot resumes.
       const manifestOf = dir.manifest.bind(dir);
       let raced = false;
       t.mock.method(dir, "manifest", async (id: string) => {
@@ -322,27 +320,21 @@ test("database gates grandfather existing resources through the service entry po
         return manifestOf(id);
       });
       assert.equal((await dir.bot(resumed))?.name, resumed);
-      registered.length = 0;
-      await assert.rejects(racing.update(owner, resumed, { name: "renamed", paused: false }), isTierRefusal);
+      await assert.rejects(racing.update(owner, resumed, { name: "renamed", paused: false }), (error: unknown) => {
+        assert.ok(isTierRefusal(error));
+        assert.deepEqual([error.status, error.code, error.tierLimit.resource, error.tierLimit.current], [402, "tier_limit", "bot", 1]);
+        return true;
+      });
       assert.ok(raced);
-      assert.equal((await dir.bot(resumed))?.name, resumed);
-      assert.deepEqual((await db.query("select b.name, a.paused from discord_bots b join app_bots a using (bot) where bot = $1", [resumed])).rows,
-        [{ name: resumed, paused: true }]);
-      assert.deepEqual((await db.query("select kind from bot_changes where bot = $1", [resumed])).rows, []);
-      assert.deepEqual(registered, []);
-
-      // With room again, the same request renames and resumes it, records both, then syncs its commands.
-      await racing.update(owner, other, { paused: true });
-      await racing.update(owner, resumed, { name: "renamed", paused: false });
       assert.equal((await dir.bot(resumed))?.name, "renamed");
-      assert.deepEqual((await db.query("select a.paused from app_bots a where bot = $1", [resumed])).rows, [{ paused: false }]);
-      assert.deepEqual((await db.query("select kind from bot_changes where bot = $1 order by id", [resumed])).rows.map(row => row.kind), ["renamed", "resumed"]);
-      assert.deepEqual(registered, [resumed]);
-      await racing.update(owner, resumed, { paused: true });
+      assert.deepEqual((await db.query("select b.name, a.paused from discord_bots b join app_bots a using (bot) where bot = $1", [resumed])).rows,
+        [{ name: "renamed", paused: true }]);
+      assert.deepEqual((await db.query("select kind, detail from bot_changes where bot = $1 order by id", [resumed])).rows,
+        [{ kind: "renamed", detail: { name: { from: resumed, to: "renamed" } } }]);
     }
   });
 
-  await t.test("a labelled publish that loses the last live place keeps neither its version nor its label", async () => {
+  await t.test("a labelled publish that loses the last live place gives its label back", async () => {
     const owner = "label-owner", saved = files;
     files = {};
     try {
@@ -360,14 +352,15 @@ test("database gates grandfather existing resources through the service entry po
       const lost = attempts.findIndex(attempt => attempt.status === "rejected");
       assert.ok(isTierRefusal((attempts[lost] as PromiseRejectedResult).reason));
       const [winner, loser] = lost === 0 ? ["label-b", "label-a"] : ["label-a", "label-b"];
-      assert.deepEqual((await db.query("select version, label from bot_versions where bot = $1", [winner])).rows, [{ version: 1, label: "launch" }]);
-      assert.deepEqual((await db.query("select version, label from bot_versions where bot = $1", [loser])).rows, []);
+      const versionsOf = async (id: string) => (await db.query(`select v.version, v.label, r.version is not null as released
+        from bot_versions v left join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1 order by v.version`, [id])).rows;
+      assert.deepEqual(await versionsOf(winner), [{ version: 1, label: "launch", released: true }]);
+      assert.deepEqual(await versionsOf(loser), [{ version: 1, label: null, released: false }]);
 
       // Once there is room, the same labelled publish works.
       await bots.update(owner, winner, { paused: true });
       await bots.release(loser, undefined, owner, undefined, "launch");
-      assert.deepEqual((await db.query("select v.version, v.label from bot_versions v join bot_releases r using (bot, version) where v.bot = $1", [loser])).rows,
-        [{ version: 1, label: "launch" }]);
+      assert.deepEqual(await versionsOf(loser), [{ version: 1, label: null, released: false }, { version: 2, label: "launch", released: true }]);
       await bots.update(owner, loser, { paused: true });
     } finally {
       beforeLockedCheck = undefined;
@@ -375,7 +368,7 @@ test("database gates grandfather existing resources through the service entry po
     }
   });
 
-  await t.test("a rollback or a labelled re-release that loses the last live place leaves the versions as they were", async () => {
+  await t.test("a rollback or a labelled re-release that loses the last live place publishes nothing and keeps the label", async () => {
     const owner = "rollback-owner";
     await db.query("insert into users (id, name) values ($1, 'Owner')", [owner]);
     await db.query("insert into app_bots (bot, owner, paused) values ('roll', $1, false), ('roll-other', $1, true)", [owner]);
@@ -383,7 +376,7 @@ test("database gates grandfather existing resources through the service entry po
     await versions.create("roll", script, manifest, { snapshot: "snap_roll", label: "first" });
     await versions.create("roll-other", "", manifest);
     await versions.release("roll-other", 1);
-    const versionsOf = async () => (await db.query("select version, label from bot_versions where bot = 'roll' order by version")).rows;
+    const labelOfFirst = async () => (await db.query("select label from bot_versions where bot = 'roll' and version = 1")).rows[0].label;
     // The owner's other bot resumes once the request is past its first check.
     const takeLastPlace = async (id: string) => {
       if (id !== "roll") return;
@@ -393,17 +386,19 @@ test("database gates grandfather existing resources through the service entry po
     try {
       beforeLockedCheck = takeLastPlace;
       await assert.rejects(bots.rollback("roll", 1, owner), isTierRefusal);
-      assert.deepEqual(await versionsOf(), [{ version: 1, label: "first" }]);
+      assert.equal(await versions.released("roll"), null);
 
       await bots.update(owner, "roll-other", { paused: true });
       beforeLockedCheck = takeLastPlace;
       await assert.rejects(bots.release("roll", 1, owner, undefined, "launch"), isTierRefusal);
-      assert.deepEqual(await versionsOf(), [{ version: 1, label: "first" }]);
+      assert.equal(await versions.released("roll"), null);
+      assert.equal(await labelOfFirst(), "first");
 
       await bots.update(owner, "roll-other", { paused: true });
       await bots.rollback("roll", 1, owner);
-      assert.deepEqual(await versionsOf(), [{ version: 1, label: "first" }, { version: 2, label: null }]);
-      assert.equal((await versions.released("roll"))?.version, 2);
+      assert.deepEqual((await db.query("select v.rolled_back_from from bot_releases r join bot_versions v using (bot, version) where r.bot = 'roll'")).rows,
+        [{ rolled_back_from: 1 }]);
+      assert.equal(await labelOfFirst(), "first");
     } finally {
       beforeLockedCheck = undefined;
     }

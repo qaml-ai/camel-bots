@@ -5,7 +5,6 @@
  * saved, so a release Discord can't take is refused rather than half-applied.
  */
 
-import type { Sql } from "../db.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
 import { AppUnavailable, type DiscordApps } from "./apps.ts";
 import { ManifestError, botCommand, registrationDetail, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
@@ -55,12 +54,12 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
 /**
  * Create a bot or change its name, description or prefix (a rename renames its command in every guild). Under its own
  * app (as saved, whatever `profile.app` says) there is nothing to register: its commands are the app's own, which
- * carry neither. `alongside` commits with the profile (BotDirectory.upsertBot), before anything is synced.
+ * carry neither.
  */
-export async function saveBotProfile(admin: DiscordAdmin, profile: BotProfile, alongside?: (sql: Sql | null) => Promise<void>): Promise<SyncResult[]> {
+export async function saveBotProfile(admin: DiscordAdmin, profile: BotProfile): Promise<SyncResult[]> {
   const manifest = await admin.directory.manifest(profile.id);
   if (manifest) botCommand(profile, manifest);
-  await admin.directory.upsertBot(profile, alongside);
+  await admin.directory.upsertBot(profile);
   return (await admin.directory.bot(profile.id))?.app ? [] : admin.registrar.registerBot(profile.id);
 }
 

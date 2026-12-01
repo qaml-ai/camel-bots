@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Db, Sql } from "../db.ts";
+import type { Db } from "../db.ts";
 
 /**
  * Who changed what on a bot (bot_changes, migrations/202611091807_bot_changes.sql), for the team's investigations of
@@ -9,8 +9,7 @@ import type { Db, Sql } from "../db.ts";
  * Discord's commands. A detail is small: ids, and old and new values only when short (a name, an emoji, a voice).
  * Never a message, a prompt, code, a setting's value or a secret's value: secret and setting names only.
  *
- * Recording never throws and never fails the change: a failed write is a log line (bot_change_failed). The exception is
- * recordChangeIn, for a change whose entry must commit with it (a rename that comes with a resume, src/api/bots.ts).
+ * Recording never throws and never fails the change: a failed write is a log line (bot_change_failed).
  */
 
 /**
@@ -83,21 +82,17 @@ export function fromTo<T>(from: T, to: T): { from: T; to: T } | undefined {
  * made, outside its transaction. Never throws.
  */
 export async function recordChange(db: Db, bot: string, person: string | null | undefined, kind: BotChangeKind, detail: Record<string, unknown> | null = null): Promise<void> {
-  try { await recordChangeIn(db, bot, person, kind, detail); }
-  catch (error) {
+  try {
+    const kept = detail && small(detail) as Record<string, unknown>;
+    // The team's removal reason is kept here after the asset row is gone.
+    if (kind === "image_asset_removed" && kept && detail?.team === true && typeof detail.reason === "string") {
+      kept.reason = detail.reason.slice(0, 1000);
+    }
+    await db.query("insert into bot_changes (bot, person, via, kind, detail) values ($1, $2, $3, $4, $5)",
+      [bot, person ?? null, currentVia(), kind, kept && Object.keys(kept).length ? JSON.stringify(kept) : null]);
+  } catch (error) {
     console.error(JSON.stringify({ type: "bot_change_failed", bot, kind, error: (error as Error).message }));
   }
-}
-
-/** recordChange in the change's own transaction: the entry commits with the change or neither does. It throws. */
-export async function recordChangeIn(sql: Db | Sql, bot: string, person: string | null | undefined, kind: BotChangeKind, detail: Record<string, unknown> | null = null): Promise<void> {
-  const kept = detail && small(detail) as Record<string, unknown>;
-  // The team's removal reason is kept here after the asset row is gone.
-  if (kind === "image_asset_removed" && kept && detail?.team === true && typeof detail.reason === "string") {
-    kept.reason = detail.reason.slice(0, 1000);
-  }
-  await sql.query("insert into bot_changes (bot, person, via, kind, detail) values ($1, $2, $3, $4, $5)",
-    [bot, person ?? null, currentVia(), kind, kept && Object.keys(kept).length ? JSON.stringify(kept) : null]);
 }
 
 export async function pruneBotChanges(db: Db): Promise<void> {
