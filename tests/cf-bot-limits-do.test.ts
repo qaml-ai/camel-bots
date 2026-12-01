@@ -20,7 +20,7 @@ import {
   mergeWindows,
   type BotLimitWindows,
 } from "../cloudflare-worker/src/bot-limits-do.ts";
-import type { DurableObjectStateLike, DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-do.ts";
+import type { DurableObjectStateLike, DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-protocol.ts";
 import { SendLimiter } from "../src/discord/host.ts";
 import { Outbound } from "../src/app/outbound.ts";
 import { Dispatcher, type DispatcherOptions } from "../src/app/dispatcher.ts";

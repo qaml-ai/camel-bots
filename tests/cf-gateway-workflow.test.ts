@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { VoiceStates } from "../src/discord/server-events.ts";
 import { HIDDEN_CHANNEL_NAME } from "../src/discord/api.ts";
 import {
+  BoundedDispatchQueue,
   CONTROL_SUPERSEDED_CLOSE,
   EDGE_INTENTS,
   GatewayOp,
@@ -10,6 +11,7 @@ import {
   PRESENCE_ASKS_PER_MINUTE,
   RECONNECT_CLOSE,
   WS_OPEN,
+  configuredShardCount,
   type DurableObjectStateLike,
   type DurableObjectStorageLike,
   type GatewayDispatchEnvelope,
@@ -849,8 +851,8 @@ describe("GatewayControlDO (Hibernating) + runGatewayWorkflow end-to-end", () =>
   });
 });
 
-describe("Phase A dual-mode cutover routing (worker-node + worker-voice)", () => {
-  it("stops legacy DOs BEFORE starting/reconciling GatewayControlDO when workflow backend is enabled, and routes voice/presence/status", async () => {
+describe("Unified GatewayControlDO routing (worker-node + worker-voice) and protocol helpers", () => {
+  it("routes scheduled wakeups, voice commands/occupants, presence reads, and /_internal/gateway/status through GATEWAY_CONTROL", async () => {
     const calls: string[] = [];
     const makeNs = (prefix: string): DurableObjectNamespaceLike => ({
       idFromName(name: string) {
@@ -859,7 +861,7 @@ describe("Phase A dual-mode cutover routing (worker-node + worker-voice)", () =>
       get(id) {
         const name = id.name ?? id.toString();
         return {
-          async fetch(input, init) {
+          async fetch(input) {
             const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
             calls.push(`${prefix}:${name}:${url.pathname}`);
             if (url.pathname === "/presence/read") {
@@ -884,22 +886,14 @@ describe("Phase A dual-mode cutover routing (worker-node + worker-voice)", () =>
     const env: WorkerEnv = {
       INTERNAL_SECRET: "cutover-secret",
       SHARED_SHARD_COUNT: "2",
-      APP_GATEWAY_POOLS: "2",
       GATEWAY_APP_BUCKETS: "4",
-      SHARED_GATEWAY_BACKEND: "workflow",
-      APP_GATEWAY_BACKEND: "workflow",
-      SHARED_GATEWAY: makeNs("legacy-shared"),
-      APP_GATEWAY_POOL: makeNs("legacy-pool"),
       GATEWAY_CONTROL: makeNs("wf-control"),
     };
 
     const summary = await runWorkerScheduled({ scheduledTime: Date.now() }, env);
     assert.equal(summary.sharedShardsWoken, 2);
-
-    // Legacy shared shards MUST be stopped before wf-control shared shards are started!
-    const firstLegacyStop = calls.indexOf("legacy-shared:shared-shard-0:/stop");
-    const firstWfStart = calls.indexOf("wf-control:shared-shard-0:/start");
-    assert.ok(firstLegacyStop >= 0 && firstWfStart > firstLegacyStop, "legacy SharedGatewayDO must be stopped before GatewayControlDO starts");
+    assert.ok(calls.includes("wf-control:shared-shard-0:/start"));
+    assert.ok(calls.includes("wf-control:shared-shard-1:/start"));
 
     // Voice send & occupants route to GATEWAY_CONTROL for both shared and app
     const sentShared = await sendGatewayVoiceState(env, "999999999999999999", "999999999999999999", "111111111111111111", "222222222222222222", true);
@@ -927,71 +921,67 @@ describe("Phase A dual-mode cutover routing (worker-node + worker-voice)", () =>
       { waitUntil() {} },
     );
     assert.equal(statusRes.status, 200);
-    const statusBody = (await statusRes.json()) as { sharedBackend: string; appBackend: string; sharedShards: unknown[]; appPools: unknown[] };
-    assert.equal(statusBody.sharedBackend, "workflow");
-    assert.equal(statusBody.appBackend, "workflow");
+    const statusBody = (await statusRes.json()) as { backend: string; sharedShards: unknown[]; appPools: unknown[] };
+    assert.equal(statusBody.backend, "workflow");
     assert.equal(statusBody.sharedShards.length, 2);
     assert.equal(statusBody.appPools.length, 4);
   });
 
-  it("aborts workflow activation when legacy /stop fails (preventing duplicate sessions) and stops workflows on rollback to 'do'", async () => {
-    const calls: string[] = [];
-    const makeFailingStopNs = (): DurableObjectNamespaceLike => ({
-      idFromName: (name) => ({ toString: () => name, name }),
-      get: (id) => ({
-        async fetch(input) {
-          const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
-          calls.push(`legacy:${id.name}:${url.pathname}`);
-          if (url.pathname === "/stop") return new Response("boom", { status: 500 });
-          return new Response(JSON.stringify({ ok: true, status: { intents: EDGE_INTENTS } }), {
-            headers: { "content-type": "application/json" },
-          });
-        },
-      }),
-    });
-    const makeRecordingNs = (tag: string): DurableObjectNamespaceLike => ({
-      idFromName: (name) => ({ toString: () => name, name }),
-      get: (id) => ({
-        async fetch(input) {
-          const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
-          calls.push(`${tag}:${id.name}:${url.pathname}`);
-          return new Response(JSON.stringify({ ok: true, status: { intents: EDGE_INTENTS } }), {
-            headers: { "content-type": "application/json" },
-          });
-        },
-      }),
-    });
-
-    // Forward cutover fails to stop legacy shard -> MUST NOT start wf-control shard!
-    const failCutoverSummary = await runWorkerScheduled(
-      { scheduledTime: Date.now() },
-      {
-        INTERNAL_SECRET: "s",
-        SHARED_SHARD_COUNT: "1",
-        SHARED_GATEWAY_BACKEND: "workflow",
-        SHARED_GATEWAY: makeFailingStopNs(),
-        GATEWAY_CONTROL: makeRecordingNs("wf"),
+  it("ignores reserved close codes (1005/1006) in GatewayControlDO.webSocketClose without throwing", async () => {
+    const harness = createControlDoHarness("shared-shard-0", { internalSecret: "sec-close" });
+    const fakeWs: HibernatableWebSocketLike & { closeCalled: boolean } = {
+      closeCalled: false,
+      readyState: WS_OPEN,
+      send() {},
+      close() {
+        this.closeCalled = true;
+        throw new Error("Invalid close code 1006");
       },
-    );
-    assert.equal(failCutoverSummary.sharedShardsWoken, 0);
-    assert.ok(!calls.includes("wf:shared-shard-0:/start"), "workflow shard must not start when legacy stop fails");
-
-    // Emergency rollback ("workflow" -> "do") stops wf-control shard BEFORE waking legacy SharedGatewayDO!
-    calls.length = 0;
-    const rollbackSummary = await runWorkerScheduled(
-      { scheduledTime: Date.now() },
-      {
-        INTERNAL_SECRET: "s",
-        SHARED_SHARD_COUNT: "1",
-        SHARED_GATEWAY_BACKEND: "do",
-        SHARED_GATEWAY: makeRecordingNs("legacy"),
-        GATEWAY_CONTROL: makeRecordingNs("wf"),
+      deserializeAttachment() {
+        return { generation: 1, workflowId: "wf-1", cycle: 0 };
       },
-    );
-    assert.equal(rollbackSummary.sharedShardsWoken, 1);
-    const wfStopIdx = calls.indexOf("wf:shared-shard-0:/stop");
-    const legacyStartIdx = calls.indexOf("legacy:shared-shard-0:/start");
-    assert.ok(wfStopIdx >= 0 && legacyStartIdx > wfStopIdx, "rollback must stop GatewayControlDO before starting legacy DO");
+    };
+    await harness.doRef.webSocketClose(fakeWs, 1006, "");
+    await harness.doRef.webSocketClose(fakeWs, 1005, "");
+    assert.equal(fakeWs.closeCalled, false, "must not call ws.close() for reserved 1005/1006 codes");
+  });
+
+  it("BoundedDispatchQueue enforces concurrency and drops oldest on overflow, and configuredShardCount parses valid counts", async () => {
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: "3" }), 3);
+    assert.equal(configuredShardCount({ DISCORD_TOTAL_SHARDS: "4" }), 4);
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: "0" }), undefined);
+    assert.equal(configuredShardCount({ SHARED_SHARD_COUNT: "invalid" }), undefined);
+
+    const ran: number[] = [];
+    const releases: Array<() => void> = [];
+    const queue = new BoundedDispatchQueue({
+      maxConcurrency: 1,
+      maxQueued: 2,
+      dispatch: async (env) => {
+        ran.push((env.data as { id: number }).id);
+        await new Promise<void>((r) => releases.push(r));
+      },
+      onOverflow: () => {},
+    });
+    for (let i = 1; i <= 4; i++) {
+      queue.enqueue({
+        source: "shared",
+        shardId: 0,
+        totalShards: 1,
+        type: "MESSAGE_CREATE",
+        data: { id: i },
+        meta: { session: "s", seq: i },
+        receivedAt: Date.now(),
+      });
+    }
+    assert.equal(queue.stats().dropped, 1, "item 2 should be dropped when queue capacity 2 overflows");
+    assert.deepEqual(ran, [1]);
+    while (releases.length > 0) {
+      releases.shift()!();
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await queue.drain(1_000);
+    assert.deepEqual(ran, [1, 3, 4]);
   });
 
   it("preserves BYO 4014 downgrade and 4004 needs_token across step rotations and keeps Presences in memory only", async () => {

@@ -49,7 +49,7 @@ const queueCoverage: Record<string, WorkerQueueJob["kind"]> = {
 };
 const otherCoverage: Record<string, string> = {
   inbox: "Cron sweeps pending event_inbox rows",
-  shared: "SharedGatewayDO", appGateways: "AppGatewayPoolDO", sharedFeed: "Gateway Durable Objects",
+  shared: "GatewayWorkflow + GatewayControlDO", appGateways: "GatewayWorkflow + GatewayControlDO", sharedFeed: "GatewayWorkflow + GatewayControlDO",
   ownership: "No process-wide ownership heartbeat on Workers", nodesTimer: "No ECS node heartbeat stats on Workers",
   activityLaunch: "Read on demand; what Discord said is kept in the isolate for 10 minutes (#910)",
   prune: "The minute-0 cron runs node.ts's prune list, batched",

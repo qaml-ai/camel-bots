@@ -61,7 +61,7 @@ const sharedGateway = {
 };
 const controller = createWorkerVoice({
   voiceService: { fetch: async () => Response.json({}) } as never,
-  env: { CAMELRUN_WEBHOOK_SECRET: secret, INTERNAL_SECRET: "internal", SHARED_GATEWAY: sharedGateway } as never,
+  env: { CAMELRUN_WEBHOOK_SECRET: secret, INTERNAL_SECRET: "internal", GATEWAY_CONTROL: sharedGateway } as never,
   db,
   directory: {} as never,
   restOf: async () => ({}) as never,

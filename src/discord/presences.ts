@@ -85,7 +85,7 @@ export const differs = (a: MemberPresence, b: MemberPresence) => a.customStatus 
 /**
  * What a presence read on an own app's connection without presences says: the app hasn't the Presence intent (`reads`:
  * its released version asks for presences), or its version doesn't ask. The node (app-gateways.ts) and the Workers pool
- * (cloudflare-worker/src/app-gateway-pool-do.ts) both say this. Check again reads the app's intents from Discord, and
+ * (cloudflare-worker/src/gateway-engine.ts) both say this. Check again reads the app's intents from Discord, and
  * the next reconcile connects with them.
  */
 export function presencesOff(app: Snowflake, reads: boolean): string {

@@ -71,16 +71,7 @@ function makeHarness(options: {
     INTERNAL_SECRET: "int-sec",
     CAMELRUN_WEBHOOK_SECRET: WEBHOOK_SECRET,
     DISCORD_APPLICATION_ID: SHARED_APP,
-    SHARED_GATEWAY: {
-      idFromName: (name: string) => ({ toString: () => name }),
-      get: (id) => ({
-        async fetch(_input, init) {
-          gatewayCommands.push({ pool: id.toString(), body: JSON.parse(String(init?.body ?? "{}")) });
-          return Response.json({ ok: true });
-        },
-      }),
-    },
-    APP_GATEWAY_POOL: {
+    GATEWAY_CONTROL: {
       idFromName: (name: string) => ({ toString: () => name }),
       get: (id) => ({
         async fetch(_input, init) {
@@ -279,7 +270,7 @@ test("human VOICE_STATE_UPDATE clears voice_idle_holds and auto-joins shared and
   );
   assert.equal(voiceOps.length, opsBefore);
 
-  // BYO app: wrong channel doesn't join, configured channel joins via APP_GATEWAY_POOL.
+  // BYO app: wrong channel doesn't join, configured channel joins via GATEWAY_CONTROL.
   assert.equal(
     await controller.maybeAutoJoinVoice(BYO_APP, {
       guild_id: guildByo,
@@ -298,7 +289,7 @@ test("human VOICE_STATE_UPDATE clears voice_idle_holds and auto-joins shared and
     }),
     true,
   );
-  assert.ok(gatewayCommands.some((c) => c.pool.startsWith("app-pool-") && c.body.applicationId === BYO_APP));
+  assert.ok(gatewayCommands.some((c) => c.pool.startsWith("app-bucket-") && c.body.applicationId === BYO_APP));
 });
 
 test("leave() notifies camelRun BEFORE closing media worker and records 'left' hold blocking mute-toggle re-joins", async () => {

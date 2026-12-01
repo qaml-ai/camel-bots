@@ -14,7 +14,7 @@ import {
   handleWorkerRequest,
   type WorkerEnv,
 } from "../cloudflare-worker/src/worker-node.ts";
-import type { GatewayDispatchEnvelope } from "../cloudflare-worker/src/gateway-do.ts";
+import type { GatewayDispatchEnvelope } from "../cloudflare-worker/src/gateway-protocol.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
 

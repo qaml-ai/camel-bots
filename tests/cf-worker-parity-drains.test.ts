@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Db } from "../src/db.ts";
 import { AppDmStops } from "../src/discord/dm-stops.ts";
 import { BotLimitsController, type BotLimitsNamespaceLike } from "../cloudflare-worker/src/bot-limits-do.ts";
-import type { DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-do.ts";
+import type { DurableObjectStorageLike } from "../cloudflare-worker/src/gateway-protocol.ts";
 import type { QueueProducerLike, QueueSendBatchItem, WorkerQueueJob } from "../cloudflare-worker/src/request-scope.ts";
 import {
   WorkerBotChatBreaker,

@@ -3,8 +3,6 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import {
   GatewayOp,
-  SharedGatewayController,
-  SharedGatewayDO,
   WS_OPEN,
   type DurableObjectStorageLike,
   type GatewayDispatchEnvelope,
@@ -12,8 +10,13 @@ import {
   type WebSocketCloseEventLike,
   type WebSocketLike,
   type WebSocketMessageEventLike,
-} from "../cloudflare-worker/src/gateway-do.ts";
-import { AppGatewayPoolController, AppGatewayPoolDO } from "../cloudflare-worker/src/app-gateway-pool-do.ts";
+} from "../cloudflare-worker/src/gateway-protocol.ts";
+import {
+  GatewayBucketEngine,
+  appSpecFromPoolSpec,
+  sharedSpecFromConfig,
+} from "../cloudflare-worker/src/gateway-engine.ts";
+import { GatewayControlDO } from "../cloudflare-worker/src/gateway-control-do.ts";
 import { handleWorkerRequest, type WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
 import { createApi, createApiState } from "../src/api/api.ts";
 import { notFound } from "../src/api/http.ts";
@@ -108,7 +111,7 @@ function voiceState(userId: string, channelId: string | null, extra: Record<stri
   };
 }
 
-describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, and worker-node dispatch", () => {
+describe("P0 #8: VoiceStates tracking across GatewayBucketEngine, GatewayControlDO, and worker-node dispatch", () => {
   it("VoiceStates seeds from GUILD_CREATE, ignores mute/deafen/camera toggles, tracks moves & leaves, and clears on READY", () => {
     const voice = new VoiceStates();
     voice.observe("GUILD_CREATE", {
@@ -147,19 +150,19 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     assert.equal(afterClear?.to, LOUNGE);
   });
 
-  it("SharedGatewayController tracks GUILD_CREATE voice_states before trimming and annotates VOICE_STATE_UPDATE envelopes", async () => {
-    const storage = new MemoryStorage();
+  it("GatewayBucketEngine (shared) tracks GUILD_CREATE voice_states before trimming and annotates VOICE_STATE_UPDATE envelopes", async () => {
     const sockets: FakeWebSocket[] = [];
     const dispatches: GatewayDispatchEnvelope[] = [];
     const pending: Promise<unknown>[] = [];
 
-    const controller = new SharedGatewayController({
-      storage,
-      token: "bot-token",
-      shardId: 0,
-      totalShards: 1,
+    const engine = new GatewayBucketEngine({
+      bucketName: "shared-shard-0",
+      kind: "shared",
+      bucketIndex: 0,
+      bucketCount: 1,
       useInternalTimers: false,
       jitter: false,
+      connectWaveDelayMs: 0,
       waitUntil: (p) => { pending.push(p); },
       createWebSocket: () => {
         const ws = new FakeWebSocket();
@@ -171,7 +174,7 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
       },
     });
 
-    await controller.start();
+    await engine.reconcile([sharedSpecFromConfig({ shardId: 0, totalShards: 1, token: "bot-token" })]);
     const ws1 = sockets[0]!;
     ws1.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
     ws1.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "sess-1", resume_gateway_url: "wss://resume.discord.gg", user: { id: SHARED_APP } } });
@@ -245,18 +248,19 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     assert.equal(afterVoice[6]!.channelOccupants, undefined, "unseeded guild after READY must omit channelOccupants");
   });
 
-  it("AppGatewayPoolController tracks per-app VoiceStates cleanly across GUILD_CREATE, toggles, moves, leaves, and READY", async () => {
-    const storage = new MemoryStorage();
+  it("GatewayBucketEngine (app) tracks per-app VoiceStates cleanly across GUILD_CREATE, toggles, moves, leaves, and READY", async () => {
     const sockets: FakeWebSocket[] = [];
     const dispatches: GatewayDispatchEnvelope[] = [];
     const pending: Promise<unknown>[] = [];
 
-    const pool = new AppGatewayPoolController({
-      storage,
-      poolIndex: 0,
-      poolCount: 1,
+    const engine = new GatewayBucketEngine({
+      bucketName: "app-bucket-0",
+      kind: "app",
+      bucketIndex: 0,
+      bucketCount: 1,
       useInternalTimers: false,
       jitter: false,
+      connectWaveDelayMs: 0,
       waitUntil: (p) => { pending.push(p); },
       createWebSocket: () => {
         const ws = new FakeWebSocket();
@@ -268,7 +272,7 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
       },
     });
 
-    await pool.reconcile([{ applicationId: OWN_APP, token: "app-tok", generation: 1, botUserId: OWN_BOT_USER }]);
+    await engine.reconcile([appSpecFromPoolSpec({ applicationId: OWN_APP, token: "app-tok", generation: 1, botUserId: OWN_BOT_USER })]);
     const ws = sockets[0]!;
     ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
     ws.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "app-s1", resume_gateway_url: "wss://resume.discord.gg", user: { id: OWN_BOT_USER } } });
@@ -299,33 +303,23 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     assert.deepEqual(
       voiceEnvelopes[3]!.channelOccupants?.map((o) => o.userId),
       [ANA],
-      "AppGatewayPoolController attaches complete channelOccupants when guild is seeded by GUILD_CREATE",
+      "GatewayBucketEngine attaches complete channelOccupants when guild is seeded by GUILD_CREATE",
     );
     assert.deepEqual(
-      pool.channelOccupants(OWN_APP, GUILD, LOUNGE).occupants?.map((o) => o.userId),
+      engine.channelOccupants(`app:${OWN_APP}`, GUILD, LOUNGE).occupants?.map((o) => o.userId),
       [ANA],
-      "AppGatewayPoolController.channelOccupants returns live reconciled snapshot",
+      "GatewayBucketEngine.channelOccupants returns live reconciled snapshot",
     );
   });
 
-  it("SharedGatewayDO and AppGatewayPoolDO expose POST /voice/occupants for post-insert autojoin reconciliation", async () => {
+  it("GatewayControlDO exposes POST /voice/occupants from persisted chunked VoiceStates checkpoints for both shared and BYO apps", async () => {
     const sharedStorage = new MemoryStorage();
-    let sharedWs!: FakeWebSocket;
-    const sharedDo = new SharedGatewayDO(
+    const sharedDo = new GatewayControlDO(
       { storage: sharedStorage, waitUntil: () => {}, id: { name: "shared-shard-0" } },
       { INTERNAL_SECRET: "sec-occ", DISCORD_TOKEN: "tok" },
-      {
-        useInternalTimers: false,
-        jitter: false,
-        createWebSocket: () => (sharedWs = new FakeWebSocket()),
-        onDispatch: () => {},
-      },
     );
-    await sharedDo.controller.start({ shardId: 0, totalShards: 1, token: "tok" });
-    sharedWs.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
-    sharedWs.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s-occ", resume_gateway_url: "wss://resume.discord.gg" } });
 
-    // Before GUILD_CREATE: complete=false
+    // Before GUILD_CREATE checkpoint: complete=false
     const unseededRes = await sharedDo.fetch(
       new Request("https://gateway.internal/voice/occupants", {
         method: "POST",
@@ -334,9 +328,22 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
       }),
     );
     assert.equal(unseededRes.status, 200);
-    assert.deepEqual(await unseededRes.json(), { ok: true, complete: false });
+    assert.deepEqual(await unseededRes.json(), { ok: true, complete: false, occupants: null });
 
-    // After GUILD_CREATE + mid-autojoin VOICE_STATE_UPDATE: complete=true with both occupants
+    // Persist a shared engine checkpoint after GUILD_CREATE + VOICE_STATE_UPDATE
+    let sharedWs!: FakeWebSocket;
+    const sharedEngine = new GatewayBucketEngine({
+      bucketName: "shared-shard-0",
+      kind: "shared",
+      useInternalTimers: false,
+      jitter: false,
+      connectWaveDelayMs: 0,
+      createWebSocket: () => (sharedWs = new FakeWebSocket()),
+      onDispatch: () => {},
+    });
+    await sharedEngine.reconcile([sharedSpecFromConfig({ shardId: 0, totalShards: 1, token: "tok" })]);
+    sharedWs.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
+    sharedWs.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "s-occ", resume_gateway_url: "wss://resume.discord.gg" } });
     sharedWs.receive({
       op: GatewayOp.DISPATCH,
       s: 2,
@@ -349,6 +356,16 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
       t: "VOICE_STATE_UPDATE",
       d: voiceState(BO, LOUNGE),
     });
+    const cp = await sharedEngine.rotateForNextStep();
+    const cpRes = await sharedDo.fetch(
+      new Request("https://gateway.internal/checkpoint", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-occ" },
+        body: JSON.stringify({ workflowGeneration: 0, checkpoint: cp }),
+      }),
+    );
+    assert.equal(cpRes.status, 200);
+
     const seededRes = await sharedDo.fetch(
       new Request("https://gateway.internal/voice/occupants", {
         method: "POST",
@@ -362,22 +379,23 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     assert.equal(seededBody.complete, true);
     assert.deepEqual(seededBody.occupants.map((o) => o.userId), [ANA, BO]);
 
-    // AppGatewayPoolDO /voice/occupants
-    const poolStorage = new MemoryStorage();
-    let appWs!: FakeWebSocket;
-    const poolDo = new AppGatewayPoolDO(
-      { storage: poolStorage, waitUntil: () => {}, id: { name: "app-pool-0" } },
+    // BYO app bucket /voice/occupants
+    const appStorage = new MemoryStorage();
+    const appDo = new GatewayControlDO(
+      { storage: appStorage, waitUntil: () => {}, id: { name: "app-bucket-0" } },
       { INTERNAL_SECRET: "sec-occ" },
-      {
-        poolIndex: 0,
-        poolCount: 1,
-        useInternalTimers: false,
-        jitter: false,
-        createWebSocket: () => (appWs = new FakeWebSocket()),
-        onDispatch: () => {},
-      },
     );
-    await poolDo.controller.reconcile([{ applicationId: OWN_APP, token: "app-tok", generation: 1, botUserId: OWN_BOT_USER }]);
+    let appWs!: FakeWebSocket;
+    const appEngine = new GatewayBucketEngine({
+      bucketName: "app-bucket-0",
+      kind: "app",
+      useInternalTimers: false,
+      jitter: false,
+      connectWaveDelayMs: 0,
+      createWebSocket: () => (appWs = new FakeWebSocket()),
+      onDispatch: () => {},
+    });
+    await appEngine.reconcile([appSpecFromPoolSpec({ applicationId: OWN_APP, token: "app-tok", generation: 1, botUserId: OWN_BOT_USER })]);
     appWs.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });
     appWs.receive({ op: GatewayOp.DISPATCH, s: 1, t: "READY", d: { session_id: "as-occ", resume_gateway_url: "wss://resume.discord.gg", user: { id: OWN_BOT_USER } } });
     appWs.receive({
@@ -386,7 +404,15 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
       t: "GUILD_CREATE",
       d: { id: GUILD, name: "App Occ Guild", voice_states: [{ user_id: BO, channel_id: LOUNGE }] },
     });
-    const appRes = await poolDo.fetch(
+    const appCp = await appEngine.rotateForNextStep();
+    await appDo.fetch(
+      new Request("https://gateway.internal/checkpoint", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-internal-secret": "sec-occ" },
+        body: JSON.stringify({ workflowGeneration: 0, checkpoint: appCp }),
+      }),
+    );
+    const appRes = await appDo.fetch(
       new Request("https://gateway.internal/voice/occupants", {
         method: "POST",
         headers: { "content-type": "application/json", "x-internal-secret": "sec-occ" },
@@ -433,28 +459,27 @@ describe("P0 #8: VoiceStates tracking across SharedGatewayDO, AppGatewayPoolDO, 
     };
 
     const runDispatchSequence = async (source: "shared" | "app") => {
-      const storage = new MemoryStorage();
       const sockets: FakeWebSocket[] = [];
       const envelopes: GatewayDispatchEnvelope[] = [];
       const pending: Promise<unknown>[] = [];
 
-      if (source === "shared") {
-        const ctrl = new SharedGatewayController({
-          storage, token: "t", shardId: 0, totalShards: 1, useInternalTimers: false, jitter: false,
-          waitUntil: (p) => { pending.push(p); },
-          createWebSocket: () => { const ws = new FakeWebSocket(); sockets.push(ws); return ws; },
-          onDispatch: (e) => { envelopes.push(JSON.parse(JSON.stringify(e)) as GatewayDispatchEnvelope); },
-        });
-        await ctrl.start();
-      } else {
-        const ctrl = new AppGatewayPoolController({
-          storage, poolIndex: 0, poolCount: 1, useInternalTimers: false, jitter: false,
-          waitUntil: (p) => { pending.push(p); },
-          createWebSocket: () => { const ws = new FakeWebSocket(); sockets.push(ws); return ws; },
-          onDispatch: (e) => { envelopes.push(JSON.parse(JSON.stringify(e)) as GatewayDispatchEnvelope); },
-        });
-        await ctrl.reconcile([{ applicationId: OWN_APP, token: "t", generation: 1, botUserId: OWN_BOT_USER }]);
-      }
+      const engine = new GatewayBucketEngine({
+        bucketName: source === "shared" ? "shared-shard-0" : "app-bucket-0",
+        kind: source,
+        bucketIndex: 0,
+        bucketCount: 1,
+        useInternalTimers: false,
+        jitter: false,
+        connectWaveDelayMs: 0,
+        waitUntil: (p) => { pending.push(p); },
+        createWebSocket: () => { const ws = new FakeWebSocket(); sockets.push(ws); return ws; },
+        onDispatch: (e) => { envelopes.push(JSON.parse(JSON.stringify(e)) as GatewayDispatchEnvelope); },
+      });
+      await engine.reconcile(
+        source === "shared"
+          ? [sharedSpecFromConfig({ shardId: 0, totalShards: 1, token: "t" })]
+          : [appSpecFromPoolSpec({ applicationId: OWN_APP, token: "t", generation: 1, botUserId: OWN_BOT_USER })],
+      );
 
       const ws = sockets[0]!;
       ws.receive({ op: GatewayOp.HELLO, d: { heartbeat_interval: 41_250 } });

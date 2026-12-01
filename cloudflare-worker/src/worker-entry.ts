@@ -19,8 +19,6 @@ import {
 } from "./gateway-workflow.ts";
 import type { DurableObjectStateLike, HibernatableWebSocketLike } from "./gateway-protocol.ts";
 
-export { SharedGatewayDO } from "./gateway-do.ts";
-export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export { BotLimitsDO } from "./bot-limits-do.ts";
 export { PublicRateLimitDO } from "./public-rate-limit-do.ts";
 
@@ -40,8 +38,8 @@ export class GatewayControlDO extends DurableObject<GatewayControlEnv> {
     return this.#impl.webSocketMessage(ws, message);
   }
 
-  async webSocketClose(ws: HibernatableWebSocketLike): Promise<void> {
-    return this.#impl.webSocketClose(ws);
+  async webSocketClose(ws: HibernatableWebSocketLike, code?: number, reason?: string): Promise<void> {
+    return this.#impl.webSocketClose(ws, code, reason);
   }
 
   async webSocketError(ws: HibernatableWebSocketLike): Promise<void> {

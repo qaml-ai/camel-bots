@@ -13,7 +13,7 @@
  * - Carries `Presences` snapshots purely in memory across 20-min Workflow step rotations
  *   (never written to DO storage).
  * - Enforces single-active-workflow fencing via monotonic `workflowGeneration` and self-retires
- *   if disabled by backend rollback or shard/bucket shrink.
+ *   if stopped or shrunk out of the active shard/bucket range.
  */
 
 import { VoiceStates, type VoiceStatesSnapshot } from "../../src/discord/server-events.ts";
@@ -70,8 +70,6 @@ export interface GatewayControlEnv {
   DISCORD_TOTAL_SHARDS?: string;
   SHARED_SHARD_COUNT?: string;
   GATEWAY_APP_BUCKETS?: string;
-  SHARED_GATEWAY_BACKEND?: string;
-  APP_GATEWAY_BACKEND?: string;
   INTERNAL_SECRET?: string;
   WORKER_ORIGIN?: string;
   DISPATCH_URL?: string;
@@ -354,15 +352,13 @@ export class GatewayControlDO {
     this.#loaded = true;
   }
 
-  /** Returns true when this bucket is disabled by backend rollback or shard/bucket count reduction. */
+  /** Returns true when this bucket is retired by a shard/bucket count reduction. */
   #isRetiredByEnv(): boolean {
     if (this.#meta.kind === "shared") {
-      if (this.#env.SHARED_GATEWAY_BACKEND === "do") return true;
       const envShardCount = configuredShardCount(this.#env);
       if (envShardCount !== undefined && (this.#meta.shardId ?? 0) >= envShardCount) return true;
       return false;
     }
-    if (this.#env.APP_GATEWAY_BACKEND === "do") return true;
     const rawBuckets = Number(this.#env.GATEWAY_APP_BUCKETS);
     if (Number.isInteger(rawBuckets) && rawBuckets >= 1 && rawBuckets <= 256) {
       if ((this.#meta.bucketIndex ?? 0) >= rawBuckets) return true;
@@ -939,11 +935,15 @@ export class GatewayControlDO {
   }
 
   /** Hibernatable WebSocket close handler. */
-  async webSocketClose(ws: HibernatableWebSocketLike): Promise<void> {
+  async webSocketClose(ws: HibernatableWebSocketLike, code?: number, reason?: string): Promise<void> {
     await this.#load();
-    try {
-      ws.close();
-    } catch {}
+    // Only echo close on RFC 6455 sendable codes when still open (never echo reserved 1005/1006/1015, which throws in workerd!).
+    const canEchoClose = code !== undefined && (code === 1000 || (code >= 3000 && code <= 4999));
+    if (canEchoClose && ws.readyState === WS_OPEN) {
+      try {
+        ws.close(code, reason);
+      } catch {}
+    }
     if (this.#getActiveControlSocket(ws) === null) {
       for (const [reqId, pending] of [...this.#pendingRpc.entries()]) {
         clearTimeout(pending.timer);
@@ -955,7 +955,7 @@ export class GatewayControlDO {
 
   /** Hibernatable WebSocket error handler. */
   async webSocketError(ws: HibernatableWebSocketLike): Promise<void> {
-    await this.webSocketClose(ws);
+    await this.webSocketClose(ws, 1006);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -1540,8 +1540,11 @@ export class GatewayControlDO {
   }
 
   async #stopBucket(): Promise<void> {
-    // Capture live control WS and send graceful stop RPC BEFORE bumping generation so the RPC actually executes!
     const liveWs = this.#getActiveControlSocket();
+    if (this.#meta.stopped && this.#wf.activeWorkflowId === null && !liveWs) {
+      return;
+    }
+    // Capture live control WS and send graceful stop RPC BEFORE bumping generation so the RPC actually executes!
     if (liveWs) {
       await this.#sendRpc(liveWs, "stop", {}, 1_500).catch(() => null);
     }

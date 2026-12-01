@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FetcherLike } from "../cloudflare-worker/src/gateway-do.ts";
+import type { FetcherLike } from "../cloudflare-worker/src/gateway-protocol.ts";
 import { handleWorkerRequest, serveActivityAsset } from "../cloudflare-worker/src/worker-node.ts";
 import { ACTIVITY_CSP } from "../src/app/activity-csp.ts";
 

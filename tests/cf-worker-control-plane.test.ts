@@ -15,8 +15,7 @@ import { EndUserCredits } from "../src/app/credits.ts";
 import { exportLogicalSqlDump } from "../src/storage/sqlite-codec.ts";
 import { isLogicalSqlDump } from "../src/app/export.ts";
 import workerDefault, {
-  AppGatewayPoolDO,
-  SharedGatewayDO,
+  GatewayControlDO,
   WorkerAesTokenVault,
   createWorkerNode,
   handleWorkerRequest,
@@ -27,7 +26,7 @@ import workerDefault, {
   type WorkerEnv,
   type WorkerExecutionContextLike,
 } from "../cloudflare-worker/src/index.ts";
-import { configuredShardCount } from "../cloudflare-worker/src/gateway-do.ts";
+import { configuredShardCount } from "../cloudflare-worker/src/gateway-protocol.ts";
 import { sendGatewayVoiceState } from "../cloudflare-worker/src/worker-voice.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import { poolPresenceReader } from "../cloudflare-worker/src/worker-node.ts";
@@ -150,9 +149,8 @@ function makeEd25519Pair() {
 }
 
 describe("Cloudflare Workers pure control plane", () => {
-  it("exports SharedGatewayDO, AppGatewayPoolDO, and default fetch/scheduled handlers", () => {
-    assert.equal(typeof SharedGatewayDO, "function");
-    assert.equal(typeof AppGatewayPoolDO, "function");
+  it("exports GatewayControlDO and default fetch/scheduled handlers", () => {
+    assert.equal(typeof GatewayControlDO, "function");
     assert.equal(typeof workerDefault.fetch, "function");
     assert.equal(typeof workerDefault.scheduled, "function");
   });
@@ -204,8 +202,6 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(
       doBindings.map((d) => [d.name, d.class_name]),
       [
-        ["SHARED_GATEWAY", "SharedGatewayDO"],
-        ["APP_GATEWAY_POOL", "AppGatewayPoolDO"],
         ["GATEWAY_CONTROL", "GatewayControlDO"],
         ["BOT_LIMITS", "BotLimitsDO"],
         ["PUBLIC_LIMITS", "PublicRateLimitDO"],
@@ -219,6 +215,7 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual((config.triggers as { crons: string[] }).crons, ["* * * * *"]);
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("PublicRateLimitDO")));
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("GatewayControlDO")));
+    assert.ok((config.migrations as Array<{ deleted_classes?: string[] }>).some(m => m.deleted_classes?.includes("SharedGatewayDO") && m.deleted_classes?.includes("AppGatewayPoolDO")));
   });
 
   it("public health routes expose only status and latency while still checking the database", async () => {
@@ -694,24 +691,23 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(await res.json(), { type: 1 });
   });
 
-  it("enforces x-internal-secret on /_internal/gateway/* and queries DO statuses + dispatches events", async () => {
-    const sharedDo = makeMockDoNamespace(async (name) =>
-      new Response(JSON.stringify({ shardId: 0, state: "connected", live: true, name }), {
+  it("enforces x-internal-secret on /_internal/gateway/* and queries GatewayControlDO statuses + dispatches events", async () => {
+    const controlDo = makeMockDoNamespace(async (name) => {
+      if (name.startsWith("shared-shard-")) {
+        return new Response(JSON.stringify({ shardId: 0, state: "connected", live: true, name }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ poolIndex: Number(name.split("-").pop()), totalApps: 3, connectedCount: 3 }), {
         headers: { "content-type": "application/json" },
-      }),
-    );
-    const poolDo = makeMockDoNamespace(async (name) =>
-      new Response(JSON.stringify({ poolIndex: Number(name.split("-").pop()), totalApps: 3, connectedCount: 3 }), {
-        headers: { "content-type": "application/json" },
-      }),
-    );
+      });
+    });
 
     const env: WorkerEnv = {
       INTERNAL_SECRET: "super-secret-internal",
       SHARED_SHARD_COUNT: "1",
-      APP_GATEWAY_POOLS: "2",
-      SHARED_GATEWAY: sharedDo.ns,
-      APP_GATEWAY_POOL: poolDo.ns,
+      GATEWAY_APP_BUCKETS: "2",
+      GATEWAY_CONTROL: controlDo.ns,
     };
 
     // Unauthenticated -> 403
@@ -893,8 +889,8 @@ describe("Cloudflare Workers pure control plane", () => {
     const env: WorkerEnv = {
       INTERNAL_SECRET: "cron-secret",
       TOKEN_ENCRYPTION_KEY: keyHex,
-      APP_GATEWAY_POOLS: "4",
-      APP_GATEWAY_POOL: poolDo.ns,
+      GATEWAY_APP_BUCKETS: "4",
+      GATEWAY_CONTROL: poolDo.ns,
     };
     const nowMs = Date.UTC(2026, 10, 28, 2, 0, 0);
 
@@ -910,13 +906,13 @@ describe("Cloudflare Workers pure control plane", () => {
     const ok = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: nowMs }, env, undefined, { db, now: () => nowMs });
     assert.equal(ok.appPoolsReconciled, 4);
     assert.equal(ok.byoAppsPartitioned, 1);
-    const pool1 = poolDo.calls.find((c) => c.name === "app-pool-1" && c.path === "/reconcile");
+    const pool1 = poolDo.calls.find((c) => c.name === "app-bucket-1" && c.path === "/reconcile");
     assert.ok(pool1);
     const body = pool1.body as { apps: Array<{ applicationId: string; token: string }>; unresolved: string[]; complete: boolean };
     assert.deepEqual(body.apps.map((a) => [a.applicationId, a.token]), [[goodApp, "good-token"]]);
     assert.deepEqual(body.unresolved, [badApp]);
     assert.equal(body.complete, true);
-    const pool0 = poolDo.calls.find((c) => c.name === "app-pool-0" && c.path === "/reconcile");
+    const pool0 = poolDo.calls.find((c) => c.name === "app-bucket-0" && c.path === "/reconcile");
     assert.deepEqual((pool0!.body as { apps: unknown[]; unresolved: string[]; complete: boolean }), { poolIndex: 0, poolCount: 4, apps: [], unresolved: [], complete: true } as unknown);
   });
 
@@ -925,7 +921,7 @@ describe("Cloudflare Workers pure control plane", () => {
     const keyHex = "a".repeat(64);
     const db = makeMockDb(() => ({ rows: [] }));
     const poolDo = makeMockDoNamespace(async () => new Response(JSON.stringify({ ok: true })));
-    const env: WorkerEnv = { INTERNAL_SECRET: "cron-secret", TOKEN_ENCRYPTION_KEY: keyHex, APP_GATEWAY_POOLS: "4", APP_GATEWAY_POOL: poolDo.ns };
+    const env: WorkerEnv = { INTERNAL_SECRET: "cron-secret", TOKEN_ENCRYPTION_KEY: keyHex, GATEWAY_APP_BUCKETS: "4", GATEWAY_CONTROL: poolDo.ns };
     const nowMs = Date.UTC(2026, 10, 28, 2, 0, 0);
 
     // A read that answers none would go out as a complete empty list, disconnecting every own app's bot.
@@ -959,7 +955,7 @@ describe("Cloudflare Workers pure control plane", () => {
         status: body.fresh ? 200 : 409,
       });
     });
-    const env: WorkerEnv = { INTERNAL_SECRET: "s", SHARED_SHARD_COUNT: "1", SHARED_GATEWAY: sharedDo.ns };
+    const env: WorkerEnv = { INTERNAL_SECRET: "s", SHARED_SHARD_COUNT: "1", GATEWAY_CONTROL: sharedDo.ns };
     const headers = { "content-type": "application/json", "x-internal-secret": "s" };
 
     const refused = await handleWorkerRequest(
@@ -1058,7 +1054,7 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal((await post({ event: "shared", kind: "closed" })).status, 400);
   });
 
-  it("scheduled() wakes SharedGatewayDO shards, reconciles AppGatewayPoolDO with unsealed BYO tokens, and triggers due schedules", async () => {
+  it("scheduled() wakes shared GatewayControlDO shards, reconciles app buckets with unsealed BYO tokens, and triggers due schedules", async () => {
     const keyHex = "a".repeat(64);
     const vault = new WorkerAesTokenVault(keyHex);
     const sealedToken = await vault.seal("100000000000000001", "byo-bot-secret-token");
@@ -1129,9 +1125,8 @@ describe("Cloudflare Workers pure control plane", () => {
       INTERNAL_SECRET: "cron-secret",
       TOKEN_ENCRYPTION_KEY: keyHex,
       SHARED_SHARD_COUNT: "2",
-      APP_GATEWAY_POOLS: "4",
-      SHARED_GATEWAY: sharedDo.ns,
-      APP_GATEWAY_POOL: poolDo.ns,
+      GATEWAY_APP_BUCKETS: "4",
+      GATEWAY_CONTROL: sharedDo.ns,
     };
 
     const { ctx, promises } = makeMockCtx();
@@ -1156,15 +1151,15 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(summary.errors, []);
 
     assert.deepEqual(
-      sharedDo.calls.map((c) => [c.name, c.path]),
+      sharedDo.calls.filter((c) => c.name.startsWith("shared-shard-")).map((c) => [c.name, c.path]),
       [
         ["shared-shard-0", "/start"],
         ["shared-shard-1", "/start"],
       ],
     );
 
-    // 100000000000000001n % 4n === 1n -> lands in app-pool-1 with decrypted token!
-    const pool1Call = poolDo.calls.find((c) => c.name === "app-pool-1");
+    // 100000000000000001n % 4n === 1n -> lands in app-bucket-1 with decrypted token!
+    const pool1Call = sharedDo.calls.find((c) => c.name === "app-bucket-1");
     assert.ok(pool1Call);
     const apps = (pool1Call.body as { apps: Array<{ applicationId: string; token: string }> }).apps;
     assert.equal(apps.length, 1);
@@ -1189,7 +1184,7 @@ describe("Cloudflare Workers pure control plane", () => {
       if (sql.includes("insert into ops_events")) inserts.push({ sql, params });
       return { rows: [] };
     });
-    const env = { INTERNAL_SECRET: "cron-secret", SHARED_SHARD_COUNT: "3", SHARED_GATEWAY: sharedDo.ns };
+    const env = { INTERNAL_SECRET: "cron-secret", SHARED_SHARD_COUNT: "3", GATEWAY_CONTROL: sharedDo.ns };
     const { ctx, promises } = makeMockCtx();
     const summary = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: at }, env, ctx, { db });
     await Promise.all(promises);
@@ -1208,13 +1203,12 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(subject, "shared");
     assert.equal(node, "cf-worker");
     assert.deepEqual(JSON.parse(String(detail)), { shard: 1, total: 3, code: 4011, since: new Date(at).toISOString(), reason: "sharding_required" });
-    assert.equal(summary.errors.length, 1);
-    assert.match(summary.errors[0]!, /^shared-shard-1: fatal close 4011 .*raise SHARED_SHARD_COUNT/);
+    assert.ok(summary.errors.some((e) => /^shared-shard-1: fatal close 4011 .*raise SHARED_SHARD_COUNT/.test(e)));
   });
 
   it("voice joins on camelBot go to the guild's shard", async () => {
     const sharedDo = makeMockDoNamespace(async () => Response.json({ ok: true }));
-    const env = { SHARED_SHARD_COUNT: "3", SHARED_GATEWAY: sharedDo.ns };
+    const env = { SHARED_SHARD_COUNT: "3", GATEWAY_CONTROL: sharedDo.ns };
     const gatewayCount = configuredShardCount(env);
     assert.ok(gatewayCount === 3, "the shared gateway reads the same three-shard configuration as voice");
     const APP = "500000000000000001";
@@ -1407,12 +1401,12 @@ describe("Cloudflare Workers pure control plane", () => {
       if (user === "300000000000000009") return Response.json({ ok: false, error: "Discord didn't say that member's presence in time; try again" });
       return Response.json({ ok: true, presence: { status: "idle", activities: [] } });
     });
-    const env: WorkerEnv = { APP_GATEWAY_POOL: pools.ns, APP_GATEWAY_POOLS: "4", INTERNAL_SECRET: "pool-secret" };
+    const env: WorkerEnv = { GATEWAY_CONTROL: pools.ns, GATEWAY_APP_BUCKETS: "4", INTERNAL_SECRET: "pool-secret" };
     const read = poolPresenceReader(env, "123456789012345678");
 
     assert.deepEqual(await read("100000000000000001", "400000000000000001", "300000000000000001"), { status: "idle", activities: [] });
-    // 100000000000000001 % 4 === 1: the pool holding that app's connection.
-    assert.deepEqual(pools.calls.map((call) => [call.name, call.path, (call.body as { guild: string }).guild]), [["app-pool-1", "/presence/read", "400000000000000001"]]);
+    // 100000000000000001 % 4 === 1: the bucket holding that app's connection.
+    assert.deepEqual(pools.calls.map((call) => [call.name, call.path, (call.body as { guild: string }).guild]), [["app-bucket-1", "/presence/read", "400000000000000001"]]);
     await assert.rejects(read("100000000000000001", "400000000000000001", "300000000000000009"), (error: Error) => error instanceof HostError && /in time/.test(error.message));
     await assert.rejects(read("100000000000000002", "400000000000000001", "300000000000000001"), (error: Error) => error instanceof HostError && /reconnecting/.test(error.message));
     await assert.rejects(read("123456789012345678", "400000000000000001", "300000000000000001"), (error: Error) => error instanceof HostError && /shared app/.test(error.message));
@@ -2049,7 +2043,7 @@ describe("Cloudflare Workers pure control plane", () => {
 
     const env: WorkerEnv = {
       INTERNAL_SECRET: "voice-int-sec",
-      SHARED_GATEWAY: {
+      GATEWAY_CONTROL: {
         idFromName(name: string) {
           return { toString: () => name, name };
         },

@@ -22,7 +22,7 @@
  * - Full `Dispatcher` (`src/app/dispatcher.ts` + `src/runtime/run.ts` host RPC bridge)
  * - Full `createApi` + `opsHandler` + `createOpsMcp` + `agentToolsHandler` + `Webhooks` + `Twitch`
  * - Discord Interactions Ed25519 verification & routing (`createInteractionHandler` / `createAppInteractionHandler`)
- * - Durable Object Discord Gateway orchestration (`SharedGatewayDO` & `AppGatewayPoolDO`)
+ * - Unified Discord Gateway orchestration (`GatewayWorkflow` + Hibernating `GatewayControlDO`)
  * - Voice Service Binding proxy (`env.VOICE_SERVICE` -> `camel-bots-voice`)
  * - Static SPA asset fallback (`env.ASSETS`)
  */
@@ -305,13 +305,23 @@ import type {
   VoiceRecording,
 } from "../../src/types.ts";
 import {
-  DEFAULT_POOL_COUNT,
-  appPoolIndex,
-  appPoolName,
-  partitionAppsByPool,
+  DEFAULT_GATEWAY_APP_BUCKETS,
+  SHARDING_REQUIRED_ACTION,
+  appBucketName,
+  appBucketNameByIndex,
+  gatewayBucketIndex,
+  partitionAppsByBucket,
+  refusedIntentFlagBits,
+  sharedBucketName,
+  type ActivityType,
+  type PersistedFatal,
+  type FetcherLike,
+  type GatewayDispatchEnvelope,
   type PoolAppSpec,
   type PoolPresenceAnswer,
-} from "./app-gateway-pool-do.ts";
+  type PresenceStatus,
+  type WorkflowBindingLike,
+} from "./gateway-protocol.ts";
 import { createWorkerVoice, staleWorkerVoiceCall, type WorkerVoiceController } from "./worker-voice.ts";
 import { createServerCommandWorker, enqueueJoinedGuild, roundJobs, runRound, type WorkerRounds } from "./worker-rounds.ts";
 import { syncBuilderSkills } from "./worker-skills.ts";
@@ -331,22 +341,6 @@ import {
   type ScheduleDispatchItem,
   type WorkerQueueJob,
 } from "./request-scope.ts";
-import {
-  DEFAULT_GATEWAY_APP_BUCKETS,
-  SHARDING_REQUIRED_ACTION,
-  appBucketName,
-  appBucketNameByIndex,
-  gatewayBucketIndex,
-  partitionAppsByBucket,
-  refusedIntentFlagBits,
-  sharedBucketName,
-  type ActivityType,
-  type PersistedFatal,
-  type FetcherLike,
-  type GatewayDispatchEnvelope,
-  type PresenceStatus,
-  type WorkflowBindingLike,
-} from "./gateway-protocol.ts";
 import type { GatewayWorkflowParams } from "./gateway-control-do.ts";
 
 // Register pure-Workers PNG encoder & SVG renderer globally so `src/runtime/run.ts` NEVER loads native `sharp`.
@@ -524,8 +518,6 @@ export interface WorkerEnv {
   SVG_RENDERER?: SvgRendererServiceBinding;
   CAMELRUN_V2?: FetcherLike;
   CAMELRUN_INGRESS?: FetcherLike;
-  SHARED_GATEWAY?: DurableObjectNamespaceLike;
-  APP_GATEWAY_POOL?: DurableObjectNamespaceLike;
   GATEWAY_CONTROL?: DurableObjectNamespaceLike;
   GATEWAY_WORKFLOW?: WorkflowBindingLike<GatewayWorkflowParams>;
   /** One Durable Object per bot: its abuse caps' windows across isolates (bot-limits-do.ts). Unbound: caps are per isolate. */
@@ -623,10 +615,6 @@ export interface WorkerEnv {
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   SHARED_SHARD_COUNT?: string;
-  APP_GATEWAY_POOLS?: string;
-  APP_POOL_COUNT?: string;
-  SHARED_GATEWAY_BACKEND?: string;
-  APP_GATEWAY_BACKEND?: string;
   GATEWAY_APP_BUCKETS?: string;
   GATEWAY_STEP_HOLD_MS?: string;
   GATEWAY_MAX_CYCLES?: string;
@@ -954,45 +942,21 @@ export function parsePositiveInt(raw: string | undefined, fallback: number, max 
 }
 
 /**
- * ctx.discord.getPresence on Workers: members' presences live in the memory of the AppGatewayPoolDO holding the own
- * app's connection (src/discord/presences.ts), so the read goes there (POST /presence/read). The shared app's shards keep
- * none (no SHARED_PRESENCE here), so a shared-app bot is told so, as on a node without its Presence intent.
+ * ctx.discord.getPresence on Workers: members' presences live in the memory of the GatewayWorkflow bucket holding the own
+ * app's connection (src/discord/presences.ts), bridged by Hibernating GatewayControlDO (POST /presence/read). The shared
+ * app's shards keep none (no SHARED_PRESENCE here), so a shared-app bot is told so, as on a node without its Presence intent.
  */
-export function useWorkflowSharedGateway(
-  env: Pick<WorkerEnv, "GATEWAY_CONTROL" | "SHARED_GATEWAY" | "SHARED_GATEWAY_BACKEND">,
-): boolean {
-  return Boolean(env.GATEWAY_CONTROL) && (env.SHARED_GATEWAY_BACKEND === "workflow" || !env.SHARED_GATEWAY);
-}
-
-export function useWorkflowAppGateway(
-  env: Pick<WorkerEnv, "GATEWAY_CONTROL" | "APP_GATEWAY_POOL" | "APP_GATEWAY_BACKEND">,
-): boolean {
-  return Boolean(env.GATEWAY_CONTROL) && (env.APP_GATEWAY_BACKEND === "workflow" || !env.APP_GATEWAY_POOL);
-}
-
 export function poolPresenceReader(
-  env: Pick<
-    WorkerEnv,
-    | "APP_GATEWAY_POOL"
-    | "APP_GATEWAY_POOLS"
-    | "APP_POOL_COUNT"
-    | "GATEWAY_CONTROL"
-    | "APP_GATEWAY_BACKEND"
-    | "GATEWAY_APP_BUCKETS"
-    | "INTERNAL_SECRET"
-  >,
+  env: Pick<WorkerEnv, "GATEWAY_CONTROL" | "GATEWAY_APP_BUCKETS" | "INTERNAL_SECRET">,
   sharedAppId: Snowflake,
 ): (app: Snowflake, guild: Snowflake, user: Snowflake) => Promise<MemberPresence> {
   return async (app, guild, user) => {
     if (app === sharedAppId) {
       throw new HostError("Discord hasn't given camel's shared app its Presence intent yet: connect the bot's own app to read statuses");
     }
-    const useWf = useWorkflowAppGateway(env);
-    const ns = useWf ? env.GATEWAY_CONTROL : env.APP_GATEWAY_POOL;
+    const ns = env.GATEWAY_CONTROL;
     if (!ns) throw new HostError("ctx.discord.getPresence isn't available here");
-    const targetName = useWf
-      ? appBucketName(app, parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256))
-      : appPoolName(app, parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64));
+    const targetName = appBucketName(app, parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256));
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
     const response = await ns.get(ns.idFromName(targetName)).fetch("https://gateway.internal/presence/read", {
@@ -1593,7 +1557,7 @@ export function isolateBotRoles(rest?: DiscordRest): BotRoles {
 
 /**
  * How long routing may wait on Discord to look a channel or role up. A dispatch holds one of its gateway's few forward
- * slots (gateway-do.ts BoundedDispatchQueue) while it routes, and the queue drops the oldest waiting events when they
+ * slots (gateway-protocol.ts BoundedDispatchQueue) while it routes, and the queue drops the oldest waiting events when they
  * are full, so a slow or rate-limited Discord fails the lookup rather than the slots: no retries, and a lookup that
  * fails counts as unknown (threads.ts, bot-roles.ts).
  */
@@ -3794,7 +3758,7 @@ export async function loadReadyByoApps(
   const specs: PoolAppSpec[] = [];
   const unresolved: string[] = [];
   for (const row of rows) {
-    if (filter && appPoolIndex(row.application_id, filter.poolCount) !== filter.poolIndex) {
+    if (filter && gatewayBucketIndex(row.application_id, filter.poolCount) !== filter.poolIndex) {
       continue;
     }
     try {
@@ -3878,12 +3842,11 @@ async function handleHealthz(request: Request, node: WorkerNode, details = false
       api: Boolean(node.api),
       ops: Boolean(node.ops),
       gateways: {
-        shared: Boolean(node.env.SHARED_GATEWAY || node.env.GATEWAY_CONTROL),
-        appPool: Boolean(node.env.APP_GATEWAY_POOL || node.env.GATEWAY_CONTROL),
+        shared: Boolean(node.env.GATEWAY_CONTROL),
+        appPool: Boolean(node.env.GATEWAY_CONTROL),
         control: Boolean(node.env.GATEWAY_CONTROL),
         workflow: Boolean(node.env.GATEWAY_WORKFLOW),
-        sharedBackend: useWorkflowSharedGateway(node.env) ? "workflow" : "do",
-        appBackend: useWorkflowAppGateway(node.env) ? "workflow" : "do",
+        backend: "workflow",
       },
       voice: Boolean(node.env.VOICE_SERVICE),
       queue: Boolean(node.env.JOBS_QUEUE),
@@ -4594,20 +4557,16 @@ async function handleGatewayDispatch(
 
 async function queryGatewayClusterStatus(env: WorkerEnv) {
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
-  const useWfShared = useWorkflowSharedGateway(env);
-  const useWfApps = useWorkflowAppGateway(env);
-  const appPoolCount = useWfApps
-    ? parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256)
-    : parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+  const appPoolCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
   const headers: Record<string, string> = {};
   if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
 
-  const sharedNs = useWfShared ? env.GATEWAY_CONTROL : env.SHARED_GATEWAY;
-  const sharedPromises = sharedNs
+  const controlNs = env.GATEWAY_CONTROL;
+  const sharedPromises = controlNs
     ? Array.from({ length: sharedShardCount }, async (_, shardId) => {
         const name = sharedBucketName(shardId);
         try {
-          const stub = sharedNs.get(sharedNs.idFromName(name));
+          const stub = controlNs.get(controlNs.idFromName(name));
           const res = await stub.fetch("https://gateway.internal/status", { method: "GET", headers });
           const body = await res.json().catch(() => null);
           return { name, shardId, ok: res.ok, status: body };
@@ -4617,12 +4576,11 @@ async function queryGatewayClusterStatus(env: WorkerEnv) {
       })
     : [];
 
-  const appNs = useWfApps ? env.GATEWAY_CONTROL : env.APP_GATEWAY_POOL;
-  const poolPromises = appNs
+  const poolPromises = controlNs
     ? Array.from({ length: appPoolCount }, async (_, poolIndex) => {
-        const name = useWfApps ? appBucketNameByIndex(poolIndex) : `app-pool-${poolIndex}`;
+        const name = appBucketNameByIndex(poolIndex);
         try {
-          const stub = appNs.get(appNs.idFromName(name));
+          const stub = controlNs.get(controlNs.idFromName(name));
           const res = await stub.fetch("https://gateway.internal/status", { method: "GET", headers });
           const body = await res.json().catch(() => null);
           return { name, poolIndex, ok: res.ok, status: body };
@@ -4635,8 +4593,7 @@ async function queryGatewayClusterStatus(env: WorkerEnv) {
   const [sharedShards, appPools] = await Promise.all([Promise.all(sharedPromises), Promise.all(poolPromises)]);
   return {
     ok: true,
-    sharedBackend: useWfShared ? "workflow" : "do",
-    appBackend: useWfApps ? "workflow" : "do",
+    backend: "workflow",
     sharedShardCount,
     appPoolCount,
     sharedShards,
@@ -5024,8 +4981,8 @@ export async function handleWorkerRequest(
             ? {
                 poolIndex: Number(poolParam),
                 poolCount: parsePositiveInt(
-                  countParam ?? (useWorkflowAppGateway(env) ? env.GATEWAY_APP_BUCKETS : (env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT)),
-                  useWorkflowAppGateway(env) ? DEFAULT_GATEWAY_APP_BUCKETS : DEFAULT_POOL_COUNT,
+                  countParam ?? env.GATEWAY_APP_BUCKETS,
+                  DEFAULT_GATEWAY_APP_BUCKETS,
                   256,
                 ),
               }
@@ -5037,13 +4994,12 @@ export async function handleWorkerRequest(
       // Operator: clear a shared shard's persisted fatal state and IDENTIFY afresh (`{ shardId, fresh: true }`).
       // Without `fresh: true` a fatal shard answers 409 and stays down; this is the only path out of fatal.
       if (request.method === "POST" && pathname === "/_internal/gateway/shared/reconnect") {
-        const sharedNs = useWorkflowSharedGateway(env) ? env.GATEWAY_CONTROL : env.SHARED_GATEWAY;
-        if (!sharedNs) return jsonResponse({ ok: false, error: "shared_gateway_not_bound" }, 503);
+        if (!env.GATEWAY_CONTROL) return jsonResponse({ ok: false, error: "shared_gateway_not_bound" }, 503);
         const body = (await request.json().catch(() => null)) as { shardId?: number; fresh?: boolean } | null;
         const shardId = body?.shardId ?? 0;
         if (!Number.isInteger(shardId) || shardId < 0) return jsonResponse({ ok: false, error: "invalid_shard" }, 400);
         const name = sharedBucketName(shardId);
-        const stub = sharedNs.get(sharedNs.idFromName(name));
+        const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name));
         const headers: Record<string, string> = { "content-type": "application/json" };
         if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
         const res = await stub.fetch("https://gateway.internal/reconnect", {
@@ -5075,7 +5031,7 @@ export async function handleWorkerRequest(
         } | null;
         if (!body) return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
         if (body.event === "shared") {
-          // The shared shard's own health (SharedGatewayDO onStatus): the ops events the Node gateway wrote, which the
+          // The shared shard's own health (GatewayBucketEngine onSharedStatus): the ops events the Node gateway wrote, which the
           // watcher's shared-gateway check (gateway_closed/stalled/fatal in the window) and `health` read.
           const kind = body.kind;
           if (kind !== "closed" && kind !== "stalled" && kind !== "fatal" || typeof body.shardId !== "number") {
@@ -5106,7 +5062,7 @@ export async function handleWorkerRequest(
           notifyVoiceIdentified(body.applicationId);
         } else if (node.db) {
           if (body.event === "gateway") {
-            // An app's gateway state, from its pool (AppGatewayPoolDO onGatewayState), on the record as the Node
+            // An app's gateway state, from its bucket (GatewayBucketEngine onAppGatewayState), on the record as the Node
             // gateways kept it (DiscordApps.setGateway: `connected`/`reconnecting`/`offline`, since, and one
             // `app_gateway` ops event per change): what bot pages show, what owner notices' downApps and recovery
             // read, and what the watcher's app_status check counts. Before this, the Worker set it only to `offline`
@@ -5677,9 +5633,9 @@ interface DueScheduleRow {
 /**
  * 1-minute Cron Trigger handler.
  * 0. Enqueues housekeeping and claims the minute's schedules and alarms when `JOBS_QUEUE` is bound.
- * 1. Wakes/reconciles all `SharedGatewayDO` shards (`shared-shard-0..N-1`).
- * 2. Loads ready BYO apps via Hyperdrive PG + `WorkerAesTokenVault`, partitions across `AppGatewayPoolDO`
- *    (`app-pool-0..P-1`), and pushes `POST /reconcile`.
+ * 1. Wakes/reconciles all shared `GatewayControlDO` buckets (`shared-shard-0..N-1`).
+ * 2. Loads ready BYO apps via Hyperdrive PG + `WorkerAesTokenVault`, partitions across `GatewayControlDO`
+ *    buckets (`app-bucket-0..B-1`), and pushes `POST /reconcile`.
  * 3. Claims and triggers due schedules when `JOBS_QUEUE` is absent.
  * 4. Sweeps pending inbox rows and gives up on exhausted retries.
  * 5. Runs the hourly retention prunes.
@@ -5706,7 +5662,7 @@ export async function runWorkerScheduled(
   scope.defer(() => node.testServers?.settled());
   const now = new Date(options?.now ? options.now() : controller.scheduledTime || Date.now());
   const sharedShardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
-  const appPoolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
+  const appBucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
 
@@ -5815,39 +5771,16 @@ export async function runWorkerScheduled(
         )
       : undefined;
 
-    // 1. Wake / ensure every shared shard is running (either unified GatewayWorkflow+GatewayControlDO
-    //    or legacy SharedGatewayDO during phased cutover). Verify the inactive backend stopped cleanly
-    //    (2xx) BEFORE activating the target backend so there are NEVER duplicate Discord sessions,
-    //    both on forward cutover ("do" -> "workflow") and emergency rollback ("workflow" -> "do").
-    const useWfShared = useWorkflowSharedGateway(env);
-    const sharedNs = useWfShared ? env.GATEWAY_CONTROL : env.SHARED_GATEWAY;
-    const inactiveSharedNs = useWfShared ? env.SHARED_GATEWAY : env.GATEWAY_CONTROL;
-    const stoppedSharedShards = new Set<number>();
-    if (inactiveSharedNs) {
-      await Promise.all(
-        Array.from({ length: sharedShardCount }, async (_, shardId) => {
-          const name = sharedBucketName(shardId);
-          try {
-            const stub = inactiveSharedNs.get(inactiveSharedNs.idFromName(name));
-            const res = await stub.fetch("https://gateway.internal/stop", { method: "POST", headers });
-            await res.arrayBuffer().catch(() => {});
-            if (res.ok) stoppedSharedShards.add(shardId);
-            else summary.errors.push(`stop_inactive_${name}: HTTP ${res.status}`);
-          } catch (error) {
-            summary.errors.push(`stop_inactive_${name}: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }),
-      );
-    }
-    if (sharedNs) {
+    // 1. Wake / ensure every shared shard is running via unified GatewayWorkflow + GatewayControlDO.
+    if (env.GATEWAY_CONTROL) {
+      const controlNs = env.GATEWAY_CONTROL;
       const flags = await readSharedAppFlags(node);
       const intents = flags === null ? null : sharedIntents(flags, env.SHARED_PRESENCE === "on");
       await Promise.all(
         Array.from({ length: sharedShardCount }, async (_, shardId) => {
-          if (inactiveSharedNs && !stoppedSharedShards.has(shardId)) return;
           const name = sharedBucketName(shardId);
           try {
-            const stub = sharedNs.get(sharedNs.idFromName(name));
+            const stub = controlNs.get(controlNs.idFromName(name));
             const start = (config: Record<string, unknown>) => stub.fetch("https://gateway.internal/start", {
               method: "POST",
               headers,
@@ -5860,8 +5793,6 @@ export async function runWorkerScheduled(
             });
             const res = await start({});
             if (!res.ok) {
-              // A fatal shard refuses the start (409) with its persisted close, which is for this pair: a /start naming
-              // another pair (a raised count) lifts it first. The watcher's gateway check emails a critical finding.
               const refused = (await res.json().catch(() => null)) as { status?: { fatal?: PersistedFatal | null } } | null;
               const fatal = refused?.status?.fatal;
               if (!fatal) {
@@ -5887,138 +5818,79 @@ export async function runWorkerScheduled(
               summary.errors.push(`${name}: intents HTTP ${configured.status}`);
               return;
             }
-            // Legacy SharedGatewayDO needs explicit /reconnect after /start({intents}); GatewayControlDO reconciles intents immediately.
-            if (!useWfShared) {
-              const reconnected = await stub.fetch("https://gateway.internal/reconnect", { method: "POST", headers, body: JSON.stringify({ fresh: true }) });
-              await reconnected.arrayBuffer().catch(() => {});
-              if (!reconnected.ok) summary.errors.push(`${name}: reconnect HTTP ${reconnected.status}`);
-            }
           } catch (error) {
             summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
           }
         }),
       );
-    }
 
-    // 2. Reconcile BYO apps (either unified GatewayWorkflow+GatewayControlDO buckets or legacy
-    //    AppGatewayPoolDO pools during phased cutover). Verify EVERY inactive backend bucket/pool
-    //    stopped cleanly (2xx) BEFORE activating the target backend so there are NEVER duplicate sessions.
-    const useWfApps = useWorkflowAppGateway(env);
-    const appNs = useWfApps ? env.GATEWAY_CONTROL : env.APP_GATEWAY_POOL;
-    const wfAppBuckets = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
-    const effectiveAppBuckets = useWfApps ? wfAppBuckets : appPoolCount;
-    if (appNs) {
+      // 2. Reconcile all BYO app buckets (`app-bucket-0..B-1`) via unified GatewayWorkflow + GatewayControlDO.
+      // Only run when BYO buckets are configured or a DB/vault is present (so shared-only unit tests omit it cleanly).
       let loaded: ReadyByoApps | null = null;
-      if (!node.db || !node.vault) {
-        summary.errors.push("load_byo_apps: no database or token vault; pools left as they are");
-      } else {
-        try {
-          loaded = await loadReadyByoApps(node.db, node.vault);
-          summary.byoAppsPartitioned = loaded.apps.length;
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          summary.errors.push(`load_byo_apps: ${message}`);
-          console.error(
-            JSON.stringify({ type: "cf_worker_byo_apps_load_failed", poolCount: effectiveAppBuckets, error: message }),
-          );
+      if (env.GATEWAY_APP_BUCKETS !== undefined || node.db || node.vault) {
+        if (!node.db || !node.vault) {
+          summary.errors.push("load_byo_apps: no database or token vault; pools left as they are");
+        } else {
+          try {
+            loaded = await loadReadyByoApps(node.db, node.vault);
+            summary.byoAppsPartitioned = loaded.apps.length;
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            summary.errors.push(`load_byo_apps: ${message}`);
+            console.error(
+              JSON.stringify({ type: "cf_worker_byo_apps_load_failed", poolCount: appBucketCount, error: message }),
+            );
+          }
         }
       }
       if (loaded) {
-        let inactiveDrainOk = true;
-        if (useWfApps && env.APP_GATEWAY_POOL) {
-          await Promise.all(
-            Array.from({ length: appPoolCount }, async (_, poolIndex) => {
-              const name = `app-pool-${poolIndex}`;
-              try {
-                const stub = env.APP_GATEWAY_POOL!.get(env.APP_GATEWAY_POOL!.idFromName(name));
-                const res = await stub.fetch("https://gateway.internal/stop", { method: "POST", headers });
-                await res.arrayBuffer().catch(() => {});
-                if (!res.ok) {
-                  inactiveDrainOk = false;
-                  summary.errors.push(`stop_legacy_${name}: HTTP ${res.status}`);
-                }
-              } catch (error) {
-                inactiveDrainOk = false;
-                summary.errors.push(`stop_legacy_${name}: ${error instanceof Error ? error.message : String(error)}`);
-              }
+        const buckets = partitionAppsByBucket(loaded.apps, appBucketCount);
+        const unresolvedBuckets = new Map<number, string[]>();
+        for (const applicationId of loaded.unresolved) {
+          const idx = gatewayBucketIndex(applicationId, appBucketCount);
+          const list = unresolvedBuckets.get(idx) ?? [];
+          list.push(applicationId);
+          unresolvedBuckets.set(idx, list);
+        }
+        if (loaded.unresolved.length > 0) {
+          console.error(
+            JSON.stringify({
+              type: "cf_worker_byo_apps_unresolved",
+              unresolved: loaded.unresolved.length,
+              loaded: loaded.apps.length,
+              applicationIds: loaded.unresolved.slice(0, 10),
             }),
           );
-        } else if (!useWfApps && env.GATEWAY_CONTROL) {
-          // Symmetric rollback guard: stop all GatewayControlDO app buckets cleanly before waking legacy pools.
-          let stopIdx = 0;
-          await runPool<number>({
-            concurrency: 16,
-            next: () => (stopIdx < wfAppBuckets ? stopIdx++ : null),
-            worker: async (bucketIndex) => {
-              const name = appBucketNameByIndex(bucketIndex);
-              try {
-                const stub = env.GATEWAY_CONTROL!.get(env.GATEWAY_CONTROL!.idFromName(name));
-                const res = await stub.fetch("https://gateway.internal/stop", { method: "POST", headers });
-                await res.arrayBuffer().catch(() => {});
-                if (!res.ok) {
-                  inactiveDrainOk = false;
-                  summary.errors.push(`stop_workflow_${name}: HTTP ${res.status}`);
-                }
-              } catch (error) {
-                inactiveDrainOk = false;
-                summary.errors.push(`stop_workflow_${name}: ${error instanceof Error ? error.message : String(error)}`);
-              }
-            },
-          });
         }
-        if (inactiveDrainOk) {
-          const buckets = useWfApps
-            ? partitionAppsByBucket(loaded.apps, effectiveAppBuckets)
-            : partitionAppsByPool(loaded.apps, effectiveAppBuckets);
-          const unresolvedBuckets = new Map<number, string[]>();
-          for (const applicationId of loaded.unresolved) {
-            const idx = useWfApps
-              ? gatewayBucketIndex(applicationId, effectiveAppBuckets)
-              : appPoolIndex(applicationId, effectiveAppBuckets);
-            const list = unresolvedBuckets.get(idx) ?? [];
-            list.push(applicationId);
-            unresolvedBuckets.set(idx, list);
-          }
-          if (loaded.unresolved.length > 0) {
-            console.error(
-              JSON.stringify({
-                type: "cf_worker_byo_apps_unresolved",
-                unresolved: loaded.unresolved.length,
-                loaded: loaded.apps.length,
-                applicationIds: loaded.unresolved.slice(0, 10),
-              }),
-            );
-          }
-          let nextIdx = 0;
-          await runPool<number>({
-            concurrency: 16,
-            next: () => (nextIdx < effectiveAppBuckets ? nextIdx++ : null),
-            worker: async (bucketIndex) => {
-              const name = useWfApps ? appBucketNameByIndex(bucketIndex) : `app-pool-${bucketIndex}`;
-              const apps = buckets.get(bucketIndex) ?? [];
-              const unresolved = unresolvedBuckets.get(bucketIndex) ?? [];
-              try {
-                const stub = appNs.get(appNs.idFromName(name));
-                const res = await stub.fetch("https://gateway.internal/reconcile", {
-                  method: "POST",
-                  headers,
-                  body: JSON.stringify({
-                    poolIndex: bucketIndex,
-                    poolCount: effectiveAppBuckets,
-                    apps,
-                    unresolved,
-                    complete: true,
-                  }),
-                });
-                await res.arrayBuffer().catch(() => {});
-                if (res.ok) summary.appPoolsReconciled++;
-                else summary.errors.push(`${name}: HTTP ${res.status}`);
-              } catch (error) {
-                summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
-              }
-            },
-          });
-        }
+        let nextIdx = 0;
+        await runPool<number>({
+          concurrency: 16,
+          next: () => (nextIdx < appBucketCount ? nextIdx++ : null),
+          worker: async (bucketIndex) => {
+            const name = appBucketNameByIndex(bucketIndex);
+            const apps = buckets.get(bucketIndex) ?? [];
+            const unresolved = unresolvedBuckets.get(bucketIndex) ?? [];
+            try {
+              const stub = controlNs.get(controlNs.idFromName(name));
+              const res = await stub.fetch("https://gateway.internal/reconcile", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  poolIndex: bucketIndex,
+                  poolCount: appBucketCount,
+                  apps,
+                  unresolved,
+                  complete: true,
+                }),
+              });
+              await res.arrayBuffer().catch(() => {});
+              if (res.ok) summary.appPoolsReconciled++;
+              else summary.errors.push(`${name}: HTTP ${res.status}`);
+            } catch (error) {
+              summary.errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+            }
+          },
+        });
       }
     }
 

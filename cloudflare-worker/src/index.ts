@@ -1,17 +1,16 @@
 /**
- * Entrypoint for `camel-bots-worker` — 100% container-free Cloudflare Workers + Durable Objects control plane.
+ * Entrypoint for `camel-bots-worker` — 100% container-free Cloudflare Workers + Workflows + Durable Objects control plane.
  *
  * Exports:
- * - `SharedGatewayDO`: persistent outbound Discord Gateway Durable Object (one DO per shared shard)
- * - `AppGatewayPoolDO`: 16-pool sharded Durable Object for BYO Discord app Gateways
+ * - `GatewayControlDO`: hibernating control-plane Durable Object for unified Discord Gateway Workflows (shared shards + BYO app buckets)
+ * - `GatewayBucketEngine` & `runGatewayWorkflow`: unified Discord Gateway Workflow engine
  * - `BotLimitsDO`: one Durable Object per bot holding its abuse caps' windows across isolates
+ * - `PublicRateLimitDO`: atomic per-address and per-Activity admission limits across isolates
  * - `default.fetch`: HTTP router (healthz, Discord Interactions, internal gateway dispatch/status,
  *   voice service forwarding, webhooks, Ops API & MCP, full Web API & OAuth/MCP, agent tools, R2 pictures, SPA)
  * - `default.scheduled`: 1-minute Cron Trigger reconciling Gateways and firing due bot schedules
  */
 
-export { SharedGatewayDO } from "./gateway-do.ts";
-export { AppGatewayPoolDO } from "./app-gateway-pool-do.ts";
 export { GatewayControlDO, type GatewayWorkflowParams } from "./gateway-control-do.ts";
 export { GatewayBucketEngine, appSpecFromPoolSpec, sharedSpecFromConfig } from "./gateway-engine.ts";
 export { runGatewayWorkflow, DEFAULT_WORKFLOW_MAX_CYCLES } from "./gateway-workflow.ts";

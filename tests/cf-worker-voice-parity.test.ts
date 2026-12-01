@@ -101,7 +101,7 @@ function makeHarness(opts: {
     INTERNAL_SECRET: "int-sec",
     CAMELRUN_WEBHOOK_SECRET: WEBHOOK_SECRET,
     DISCORD_APPLICATION_ID: SHARED_APP,
-    SHARED_GATEWAY: {
+    GATEWAY_CONTROL: {
       idFromName: (name: string) => ({ toString: () => name }),
       get: () => ({
         async fetch(input, init) {

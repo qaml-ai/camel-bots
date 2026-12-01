@@ -1,6 +1,6 @@
 # Discord gateway operations and legacy Node leases
 
-Production runs the shared Discord shards in `SharedGatewayDO` and own-app connections in `AppGatewayPoolDO`.
+Production runs both the shared Discord shards (`shared-shard-0..N-1`) and own-app buckets (`app-bucket-0..63`) in the unified `GatewayWorkflow` + Hibernating `GatewayControlDO` architecture.
 Use the ops MCP's `errors` tool, `scripts/ops.ts apps` and Workers Logs for `camel-bots-worker`. The authenticated HTTP endpoint
 `GET /ops/gateways` reports Durable Object gateway status. Deploy and roll back through the Worker procedures in the
 [operations runbook](README.md#deploys). After a release that changes a gateway, check that a team bot receives and

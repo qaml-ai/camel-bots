@@ -1,8 +1,8 @@
 /**
  * Pure Cloudflare Workers Discord Voice v2 coordinator.
  *
- * Bridges stateless `camel-bots-worker` requests + Durable Object Discord Gateways
- * (`SharedGatewayDO` / `AppGatewayPoolDO`) with the isolated `camel-bots-voice` Cloudflare Container
+ * Bridges stateless `camel-bots-worker` requests + unified Discord Gateways
+ * (`GatewayWorkflow` + Hibernating `GatewayControlDO`) with the isolated `camel-bots-voice` Cloudflare Container
  * (`VoiceContainerDO`, 1 container per active guild, $0 idle).
  *
  * Zero `@discordjs/voice`, zero `werift`, zero `@snazzah/davey`, zero `minimp3-wasm`, zero `opusscript`.
@@ -45,7 +45,6 @@ import { aiBack, botAiRefusalFor, listenUsed, voicePreviewsUsed } from "../../sr
 import { recordVoiceTurnSpend, settleVoiceSession, type VoiceSpendDeps } from "../../src/app/voice-v2/spend.ts";
 import type { AnalyticsSink } from "../../src/analytics/index.ts";
 import type { R2ObjectStore } from "../../src/storage/r2-object-store.ts";
-import { appPoolIndex, DEFAULT_POOL_COUNT } from "./app-gateway-pool-do.ts";
 import {
   DEFAULT_GATEWAY_APP_BUCKETS,
   GatewayOp,
@@ -300,16 +299,7 @@ function sharedShardForGuild(guild: Snowflake, shardCount: number): number {
 export async function sendGatewayVoiceState(
   env: Pick<
     WorkerEnv,
-    | "SHARED_GATEWAY"
-    | "APP_GATEWAY_POOL"
-    | "GATEWAY_CONTROL"
-    | "SHARED_GATEWAY_BACKEND"
-    | "APP_GATEWAY_BACKEND"
-    | "GATEWAY_APP_BUCKETS"
-    | "INTERNAL_SECRET"
-    | "SHARED_SHARD_COUNT"
-    | "APP_GATEWAY_POOLS"
-    | "APP_POOL_COUNT"
+    "GATEWAY_CONTROL" | "GATEWAY_APP_BUCKETS" | "INTERNAL_SECRET" | "SHARED_SHARD_COUNT"
   >,
   sharedAppId: Snowflake,
   app: Snowflake,
@@ -317,6 +307,7 @@ export async function sendGatewayVoiceState(
   channelId: Snowflake | null,
   speak: boolean,
 ): Promise<boolean> {
+  if (!env.GATEWAY_CONTROL) return false;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
   const payload = {
@@ -327,12 +318,9 @@ export async function sendGatewayVoiceState(
   };
 
   if (app === sharedAppId) {
-    const useWf = Boolean(env.GATEWAY_CONTROL) && (env.SHARED_GATEWAY_BACKEND === "workflow" || !env.SHARED_GATEWAY);
-    const ns = useWf ? env.GATEWAY_CONTROL : env.SHARED_GATEWAY;
-    if (!ns) return false;
     const shardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
     const shardId = sharedShardForGuild(guild, shardCount);
-    const stub = ns.get(ns.idFromName(sharedBucketName(shardId)));
+    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(sharedBucketName(shardId)));
     const res = await stub
       .fetch("https://gateway.internal/command", {
         method: "POST",
@@ -343,24 +331,8 @@ export async function sendGatewayVoiceState(
     return Boolean(res?.ok);
   }
 
-  const useWfApps = Boolean(env.GATEWAY_CONTROL) && (env.APP_GATEWAY_BACKEND === "workflow" || !env.APP_GATEWAY_POOL);
-  if (useWfApps && env.GATEWAY_CONTROL) {
-    const bucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
-    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)));
-    const res = await stub
-      .fetch("https://gateway.internal/command", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ applicationId: app, op: GatewayOp.VOICE_STATE_UPDATE, d: payload }),
-      })
-      .catch(() => null);
-    return Boolean(res?.ok);
-  }
-
-  if (!env.APP_GATEWAY_POOL) return false;
-  const poolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
-  const poolIndex = appPoolIndex(app, poolCount);
-  const stub = env.APP_GATEWAY_POOL.get(env.APP_GATEWAY_POOL.idFromName(`app-pool-${poolIndex}`));
+  const bucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
+  const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)));
   const res = await stub
     .fetch("https://gateway.internal/command", {
       method: "POST",
@@ -378,33 +350,22 @@ export async function sendGatewayVoiceState(
 export async function fetchGatewayVoiceOccupants(
   env: Pick<
     WorkerEnv,
-    | "SHARED_GATEWAY"
-    | "APP_GATEWAY_POOL"
-    | "GATEWAY_CONTROL"
-    | "SHARED_GATEWAY_BACKEND"
-    | "APP_GATEWAY_BACKEND"
-    | "GATEWAY_APP_BUCKETS"
-    | "INTERNAL_SECRET"
-    | "SHARED_SHARD_COUNT"
-    | "APP_GATEWAY_POOLS"
-    | "APP_POOL_COUNT"
+    "GATEWAY_CONTROL" | "GATEWAY_APP_BUCKETS" | "INTERNAL_SECRET" | "SHARED_SHARD_COUNT"
   >,
   sharedAppId: Snowflake,
   app: Snowflake,
   guild: Snowflake,
   channel: Snowflake,
 ): Promise<VoiceOccupantSeed[] | null> {
+  if (!env.GATEWAY_CONTROL) return null;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
 
   let res: Response | null = null;
   if (app === sharedAppId) {
-    const useWf = Boolean(env.GATEWAY_CONTROL) && (env.SHARED_GATEWAY_BACKEND === "workflow" || !env.SHARED_GATEWAY);
-    const ns = useWf ? env.GATEWAY_CONTROL : env.SHARED_GATEWAY;
-    if (!ns) return null;
     const shardCount = parsePositiveInt(env.SHARED_SHARD_COUNT, 1, 64);
     const shardId = sharedShardForGuild(guild, shardCount);
-    const stub = ns.get(ns.idFromName(sharedBucketName(shardId)));
+    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(sharedBucketName(shardId)));
     res = await stub
       .fetch("https://gateway.internal/voice/occupants", {
         method: "POST",
@@ -413,30 +374,15 @@ export async function fetchGatewayVoiceOccupants(
       })
       .catch(() => null);
   } else {
-    const useWfApps = Boolean(env.GATEWAY_CONTROL) && (env.APP_GATEWAY_BACKEND === "workflow" || !env.APP_GATEWAY_POOL);
-    if (useWfApps && env.GATEWAY_CONTROL) {
-      const bucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
-      const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)));
-      res = await stub
-        .fetch("https://gateway.internal/voice/occupants", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ applicationId: app, guild, channel }),
-        })
-        .catch(() => null);
-    } else {
-      if (!env.APP_GATEWAY_POOL) return null;
-      const poolCount = parsePositiveInt(env.APP_GATEWAY_POOLS ?? env.APP_POOL_COUNT, DEFAULT_POOL_COUNT, 64);
-      const poolIndex = appPoolIndex(app, poolCount);
-      const stub = env.APP_GATEWAY_POOL.get(env.APP_GATEWAY_POOL.idFromName(`app-pool-${poolIndex}`));
-      res = await stub
-        .fetch("https://gateway.internal/voice/occupants", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ applicationId: app, guild, channel }),
-        })
-        .catch(() => null);
-    }
+    const bucketCount = parsePositiveInt(env.GATEWAY_APP_BUCKETS, DEFAULT_GATEWAY_APP_BUCKETS, 256);
+    const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(appBucketName(app, bucketCount)));
+    res = await stub
+      .fetch("https://gateway.internal/voice/occupants", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ applicationId: app, guild, channel }),
+      })
+      .catch(() => null);
   }
 
   if (!res?.ok) return null;
@@ -541,7 +487,7 @@ function verifyCamelRunWebhook(body: string, headers: Headers, secret: string, n
 /**
  * Full pure-Workers Discord Voice v2 controller backed by `env.VOICE_SERVICE` (`camel-bots-voice`
  * Cloudflare Containers), Hyperdrive Postgres (`voice_calls` / `voice_recordings` / `voice_turns`),
- * R2 (`blobsStore`), CamelRun realtime voice, and DO Gateways (`SharedGatewayDO` / `AppGatewayPoolDO`).
+ * R2 (`blobsStore`), CamelRun realtime voice, and unified `GatewayWorkflow` + `GatewayControlDO`.
  */
 export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController {
   const {

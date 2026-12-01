@@ -5,7 +5,7 @@ camel-bots turns a description into a running Discord bot: a person tells camel-
 servers under the shared "camel" app or their own. Since 2026-11-26 production is three Cloudflare Workers, deployed
 from main, no AWS in the request path: `camel-bots-worker` (`cloudflare-worker/`: the control plane — interactions,
 web API, builder tools, ops, schedules on Queues and a 1-minute cron; Discord gateways as Durable Objects
-`SharedGatewayDO` and `AppGatewayPoolDO`), `camel-bots-workerd` (`workerd/`: every bot's code and SQLite in a
+`GatewayWorkflow` and `GatewayControlDO`), `camel-bots-workerd` (`workerd/`: every bot's code and SQLite in a
 `BotShardDO`, QuickJS-NG in WASM, no secrets) and `camel-bots-voice` (`voice-worker/`: one Cloudflare Container per
 guild on a call). Postgres is PlanetScale through Hyperdrive, blobs and pictures are R2, analytics are Workers Analytics
 Engine and ClickHouse. `cloudflare-worker/wrangler.jsonc` is the authoritative picture: bindings, routes, every

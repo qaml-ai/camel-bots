@@ -105,17 +105,9 @@
 
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
 
-  // Durable Objects (GatewayControlDO hibernating control plane + legacy gateway DOs during Phase A cutover):
+  // Durable Objects (Hibernating GatewayControlDO + per-bot/public rate-limit DOs):
   "durable_objects": {
     "bindings": [
-      {
-        "name": "SHARED_GATEWAY",
-        "class_name": "SharedGatewayDO"
-      },
-      {
-        "name": "APP_GATEWAY_POOL",
-        "class_name": "AppGatewayPoolDO"
-      },
       {
         "name": "GATEWAY_CONTROL",
         "class_name": "GatewayControlDO"
@@ -158,6 +150,10 @@
     {
       "tag": "v4",
       "new_sqlite_classes": ["GatewayControlDO"]
+    },
+    {
+      "tag": "v5",
+      "deleted_classes": ["SharedGatewayDO", "AppGatewayPoolDO"]
     }
   ],
 
@@ -228,7 +224,7 @@
     ]
   },
 
-  // 1-minute Cron Trigger: keeps SharedGatewayDO & AppGatewayPoolDO warm/reconciled and enqueues due jobs:
+  // 1-minute Cron Trigger: keeps GatewayControlDO/GatewayWorkflow reconciled and enqueues due jobs:
   "triggers": {
     "crons": ["* * * * *"]
   },
@@ -276,11 +272,7 @@
     "TRIAGE_DIGEST": "email",
     // camelBot's gateway shards: Discord refuses a shard of more than 2,500 servers (4011). A change makes every shard IDENTIFY afresh (about a minute of lost gateway events): deploy at a quiet hour.
     "SHARED_SHARD_COUNT": "3",
-    "APP_GATEWAY_POOLS": "16",
     "GATEWAY_CRON_ENABLED": "true",
-    "APP_POOL_COUNT": "16",
-    "SHARED_GATEWAY_BACKEND": "workflow",
-    "APP_GATEWAY_BACKEND": "workflow",
     "GATEWAY_APP_BUCKETS": "64",
     "WORKER_ORIGIN": "https://bots.camelai.com"
   }

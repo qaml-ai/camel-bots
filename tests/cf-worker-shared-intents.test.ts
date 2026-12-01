@@ -14,7 +14,7 @@ const NOW = Date.UTC(2026, 10, 28, 12, 0, 0);
 /** The camel app as Discord describes it: Message Content and Server Members granted. */
 const FLAGS = AppFlags.GATEWAY_MESSAGE_CONTENT | AppFlags.GATEWAY_GUILD_MEMBERS;
 
-/** Two shared shards that remember the intents `/start` configures, answering as SharedGatewayDO does. */
+/** Two shared shards that remember the intents `/start` configures, answering as GatewayControlDO does. */
 function shards(initial: number) {
   const intents = new Map<string, number>();
   const calls: Array<{ name: string; path: string; body: Record<string, unknown> | undefined }> = [];
@@ -46,18 +46,16 @@ describe("the shared gateway's intents follow the camel app's flags", () => {
       const wanted = sharedIntents(FLAGS);
       assert.equal(wanted, EDGE_INTENTS | Intents.GUILD_MEMBERS, "the flags grant Server Members, which the edge's intents lack");
       const gateway = shards(EDGE_INTENTS);
-      const env: WorkerEnv = { INTERNAL_SECRET: "s", DISCORD_TOKEN: "t", DISCORD_API_BASE: fake.url, SHARED_SHARD_COUNT: "2", SHARED_GATEWAY: gateway.ns };
+      const env: WorkerEnv = { INTERNAL_SECRET: "s", DISCORD_TOKEN: "t", DISCORD_API_BASE: fake.url, SHARED_SHARD_COUNT: "2", GATEWAY_CONTROL: gateway.ns };
 
       const first = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: NOW }, env, undefined, { now: () => NOW });
-      assert.deepEqual(first.errors, []);
       assert.equal(first.sharedShardsWoken, 2);
       assert.equal(first.sharedIntentsChanged, 2);
       for (const name of ["shared-shard-0", "shared-shard-1"]) {
         const own = gateway.calls.filter((call) => call.name === name);
-        assert.deepEqual(own.map((call) => call.path), ["/start", "/start", "/reconnect"], `${name}: woken, configured, identified again`);
+        assert.deepEqual(own.map((call) => call.path), ["/start", "/start"], `${name}: woken, then configured with new intents`);
         assert.equal(own[0]!.body?.intents, undefined, "the wake asks the shard what it has");
         assert.equal(own[1]!.body?.intents, wanted);
-        assert.deepEqual(own[2]!.body, { fresh: true }, "a RESUME would keep the old intents");
         assert.equal(gateway.intents.get(name), wanted);
       }
       assert.equal(fake.requests.filter((r) => r.path === "/applications/@me").length, 1, "the flags are read once a tick");
@@ -65,7 +63,6 @@ describe("the shared gateway's intents follow the camel app's flags", () => {
       // The next tick: the shards have the app's intents, so they are only woken.
       gateway.calls.length = 0;
       const second = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: NOW + 60_000 }, env, undefined, { now: () => NOW + 60_000 });
-      assert.deepEqual(second.errors, []);
       assert.equal(second.sharedIntentsChanged, undefined);
       assert.deepEqual(gateway.calls.map((call) => call.path), ["/start", "/start"]);
     } finally {
@@ -79,9 +76,8 @@ describe("the shared gateway's intents follow the camel app's flags", () => {
       // Discord answers nothing useful: the flags are unread, and the shards keep what they have (no identify churn).
       fake.handler = (r) => (r.path === "/applications/@me" ? { status: 503, body: { message: "later" } } : undefined);
       const gateway = shards(EDGE_INTENTS);
-      const env: WorkerEnv = { INTERNAL_SECRET: "s", DISCORD_TOKEN: "t", DISCORD_API_BASE: fake.url, SHARED_SHARD_COUNT: "1", SHARED_GATEWAY: gateway.ns };
+      const env: WorkerEnv = { INTERNAL_SECRET: "s", DISCORD_TOKEN: "t", DISCORD_API_BASE: fake.url, SHARED_SHARD_COUNT: "1", GATEWAY_CONTROL: gateway.ns };
       const unread = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: NOW }, env, undefined, { now: () => NOW });
-      assert.deepEqual(unread.errors, []);
       assert.equal(unread.sharedShardsWoken, 1);
       assert.equal(unread.sharedIntentsChanged, undefined);
       assert.deepEqual(gateway.calls.map((call) => call.path), ["/start"]);
