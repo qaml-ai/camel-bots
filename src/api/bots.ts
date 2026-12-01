@@ -73,7 +73,7 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
 import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
-import { lockLiveBots, type TierGates } from "../app/tier-gates.ts";
+import { lockLiveBots, TierLimitError, type TierGates } from "../app/tier-gates.ts";
 import { compilePages, customPagePaths, hasCustomPageForOthers, isGeneratedPage } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
@@ -1433,6 +1433,10 @@ export class Bots {
       }
       try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
+      // Recorded now: a resume refused below (another bot took the owner's last live place meanwhile) leaves the new
+      // name, and the change log says so.
+      if (renamed) await recordChange(this.deps.db, bot, user, "renamed", { name: renamed });
+      if (described) await recordChange(this.deps.db, bot, user, "description");
     }
     const update = async (sql: Db | Sql) => {
       await sql.query(`
@@ -1461,8 +1465,6 @@ export class Bots {
         await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
       });
     }
-    if (renamed) await recordChange(this.deps.db, bot, user, "renamed", { name: renamed });
-    if (described) await recordChange(this.deps.db, bot, user, "description");
     if (before && pictureChanges) {
       // The emoji stays unless one is picked; an uploaded picture shows by its hash's start.
       const hash = (value: string | null | undefined) => value ? value.slice(0, 12) : null;
@@ -3102,6 +3104,8 @@ export class Bots {
     await this.deps.tierGates?.assertCanGoLive(bot, undefined, user);
     let number = version;
     let warnings: string[];
+    // The label the version had before this release gave it one: none for a version made here.
+    let earlierLabel: string | null = null;
     if (label !== undefined) await this.checkLabel(bot, label, version);
     if (number === undefined) {
       // A release needs a clean check, type errors included (a preview only needs the draft to run).
@@ -3122,14 +3126,27 @@ export class Bots {
       await this.assertCollaboratorWebhookPolicy(bot, found.manifest, user);
       await this.checkPageTier(bot, (found.pages ?? []).filter(page => !isGeneratedPage(page)).map(page => `ui/${page.id}.tsx`), user);
       await this.deps.tierGates?.assertManifestSchedules(bot, (found.manifest.schedules ?? []).map(s => s.name), this.deps.db, user);
-      if (label !== undefined) await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
+      if (label !== undefined) {
+        earlierLabel = (await this.deps.db.query("select label from bot_versions where bot = $1 and version = $2", [bot, number])).rows[0]?.label ?? null;
+        await labelled(label, () => this.deps.versions.setLabel(bot, number!, label));
+      }
       warnings = modelWarnings(found.manifest, { [`version ${number}`]: found.script });
     }
     if (healBase !== undefined) {
       const { rows: [created] } = await this.deps.db.query("select parent_version from bot_versions where bot = $1 and version = $2", [bot, number]);
       if (created?.parent_version !== healBase || (await this.deps.versions.released(bot))?.version !== healBase) throw new Error("The heal base is no longer live");
     }
-    await this.publish(bot, number, healBase, user);
+    try { await this.publish(bot, number, healBase, user); }
+    catch (error) {
+      // A plan limit refused it (another bot took the owner's last live place after the first check): the label goes
+      // back, unless something else changed it meanwhile, so the same labelled release works once there is room. A
+      // version made here stays, unpublished.
+      if (label !== undefined && planRefusal(error)) {
+        await this.deps.db.query("update bot_versions set label = $3 where bot = $1 and version = $2 and label = $4", [bot, number, earlierLabel, label])
+          .catch(failed => console.error(JSON.stringify({ type: "refused_release_label_failed", bot, version: number, error: (failed as Error).message })));
+      }
+      throw error;
+    }
     await recordChange(this.deps.db, bot, user, "released", { version: number, ...(label ? { label } : {}), ...(version !== undefined ? { again: true } : {}), ...(healBase !== undefined ? { heal: true } : {}) });
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
     return { ...released, ...(warnings.length ? { warnings } : {}) };
@@ -4608,6 +4625,11 @@ const cursorOf = (cursor: string) => {
 };
 
 const labelTaken = (label: string, version?: number) => new ApiError(409, "label_taken", `${version ? `Version ${version}` : "Another version"} of this bot is labelled ${label} already: pick another label, or take it off that version first`);
+
+/** A plan limit's refusal (TierGates): to the owner, or to an editor of a bot at its owner's limit. */
+function planRefusal(error: unknown): boolean {
+  return error instanceof TierLimitError || (error instanceof ApiError && error.code === "bot_at_limit");
+}
 
 /** A write that sets a label: one taken meanwhile (the unique index) is 409 label_taken. */
 async function labelled<T>(label: string | null, write: () => Promise<T>): Promise<T> {
