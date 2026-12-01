@@ -168,7 +168,7 @@ test("/camel add links the owner to plans only when an upgrade helps", async () 
   const { bots } = fakeBots();
   bots.publicUrl = "https://bots.test/";
   for (const [tier, editor] of [["free", false], ["free", true], ["pro", false]] as const) {
-    const detail = tierLimitCounts("bot", tier, tier === "pro" ? 10 : 1)!;
+    const detail = tierLimitCounts("bot", tier, tier === "pro" ? 15 : 1)!;
     if (editor) detail.editor = true;
     const message = tierLimitWords(detail)!;
     bots.add = async () => { throw new TierLimitError(detail, message); };

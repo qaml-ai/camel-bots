@@ -157,7 +157,7 @@ test("renders compact plan summary with progressive disclosure, keeping AI usage
   const freeHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
     createElement(CreditsView, { ledger, today: null, tier: "free", older: [], onOlder: () => {}, now: NOW })))
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
-  for (const text of ["Your plan", "Free", "Free forever", "1 live bot · Up to 10 servers per bot · Standard bot capacity", "See all limits", "Upgrade plan"]) {
+  for (const text of ["Your plan", "Free", "Free forever", "1 live bot · Unlimited servers · Standard bot capacity", "See all limits", "Upgrade plan"]) {
     expect(freeHtml).toContain(text);
   }
   expect(freeHtml).not.toContain("Compare everything included");
@@ -166,14 +166,14 @@ test("renders compact plan summary with progressive disclosure, keeping AI usage
   const plusHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
     createElement(CreditsView, { ledger, today: null, tier: "plus", older: [], onOlder: () => {}, now: NOW })))
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
-  for (const text of ["camelBot Plus", "Up to 3 live bots · Unlimited servers · High bot capacity", "Upgrade to Pro"]) {
+  for (const text of ["camelBot Plus", "Up to 5 live bots · Unlimited servers · High bot capacity", "Upgrade to Pro"]) {
     expect(plusHtml).toContain(text);
   }
 
   const proHtml = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
     createElement(CreditsView, { ledger, today: null, tier: "pro", older: [], onOlder: () => {}, now: NOW })))
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
-  for (const text of ["camelBot Pro", "Up to 10 live bots · Unlimited servers · Scale bot capacity"]) {
+  for (const text of ["camelBot Pro", "Up to 15 live bots · Unlimited servers · Scale bot capacity"]) {
     expect(proHtml).toContain(text);
   }
   expect(proHtml).not.toContain("Upgrade plan");
@@ -221,5 +221,5 @@ test("a founder's account (unlimited) says so: no plan limits, nothing to upgrad
     createElement(CreditsView, { ledger: huge, today: null, tier: "plus", unlimited: true, older: [], onOlder: () => {}, now: NOW })))
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/&quot;/g, "\"").replace(/<!-- -->/g, "");
   for (const text of ["Your plan", "Unlimited", "No limits on bots, servers or AI.", "188 used"]) expect(html).toContain(text);
-  for (const text of ["camelBot Plus</span>", "See all limits", "Upgrade to Pro", "Upgrade plan", "175,000,000", "174,999,812", "Up to 3 live bots"]) expect(html).not.toContain(text);
+  for (const text of ["camelBot Plus</span>", "See all limits", "Upgrade to Pro", "Upgrade plan", "175,000,000", "174,999,812", "Up to 5 live bots"]) expect(html).not.toContain(text);
 });

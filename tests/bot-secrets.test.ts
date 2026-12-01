@@ -2,7 +2,7 @@
 // back), camel-builder knows names and asks with request_bot_secret's card (answered once the page saves it), and
 // deleting the bot deletes them. A real node on Postgres, Discord faked at its HTTP boundary, camelRun at its API
 // (tests/camelrun.ts). The runtime's side (stand-ins, ctx.fetch) is in tests/runtime.test.ts.
-import { test, after } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
@@ -41,12 +41,12 @@ test("EventSecrets: base64 Basic credentials are filled too, and values are hidd
   assert.deepEqual(await quiet.fill({ url: "https://a.example/", body: "camel-secret-X-0123" }), { url: "https://a.example/", body: "camel-secret-X-0123" });
 });
 
-test("secrets: added on the bot's page, sealed, names only; camel-builder asks with a card the page answers; gone with the bot", { skip, timeout: 120_000 }, async () => {
+test("secrets: added on the bot's page, sealed, names only; camel-builder asks with a card the page answers; gone with the bot", { skip, timeout: 120_000 }, async t => {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new LocalWorkerdExec();
   let node: BotsNode | undefined;
-  after(async () => {
+  t.after(async () => {
     await node?.crash().catch(() => {});
     v8.close();
     await Promise.all([discord.stop(), camelRun.close()]);
@@ -259,7 +259,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
     response.end(`you sent ${request.headers.authorization}`);
   });
   await new Promise<void>(resolve => echo.listen(0, "127.0.0.1", resolve));
-  after(() => echo.close());
+  t.after(() => echo.close());
   const { script, manifest } = await bundleBot({ "bot.ts": `
     export const manifest = { messages: true };
     export default {

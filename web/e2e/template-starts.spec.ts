@@ -50,30 +50,15 @@ for (const width of [1440, 390]) test.describe(`template start at ${width}px`, (
 });
 
 // Your own app on the Quick-Start, by plan (lib/own-app-room.ts): plans exist in the mock while paid credits are on
-// (`mockCredits=0` is Free, `plan` is Plus), and `mock=activity` has juniper running on its own app.
+// (`mockCredits=0` is Free, `plan` is Plus). `mock=activity` has 1 own-app bot (juniper); `mock=five-apps` has 5.
 test.describe("template start's own app by plan", () => {
   const start = (page: Page, query: string) => page.goto(`/new?start=template_link&mockTemplate=dnd&${query}&fast`);
   const own = (page: Page) => page.getByRole("radio", { name: /^Your own app/ });
   const ownCard = (page: Page) => page.locator("label").filter({ has: own(page) });
   const paywall = (page: Page) => page.getByRole("dialog", { name: "Run your own Discord bot" });
 
-  test("Free: the Plus badge, and choosing it opens the paywall on Plus, never the connector", async ({ page }) => {
+  test("Free with room (0 apps): no badge, and choosing it opens the connector", async ({ page }) => {
     await start(page, "mock=empty&mockCredits=0");
-    await expect(ownCard(page).getByText("Plus", { exact: true })).toBeVisible();
-    await expect(ownCard(page)).toContainText("Comes with camelBot Plus");
-    await expect(page.locator("label").filter({ has: page.getByRole("radio", { name: /^Camel's app/ }) })).toContainText("Free and ready now.");
-    await ownCard(page).getByText("Your own app", { exact: true }).click();
-    await expect(paywall(page)).toBeVisible();
-    await expect(paywall(page)).toContainText("Custom Discord apps aren't included in your Free plan.");
-    await expect(paywall(page).locator("[data-plan=plus]")).toContainText("Recommended");
-    await page.keyboard.press("Escape");
-    await expect(own(page)).not.toBeChecked();
-    await expect(page.getByRole("radio", { name: /^Camel's app/ })).toBeChecked();
-    await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toHaveCount(0);
-  });
-
-  test("Plus with room: no badge, and choosing it opens the connector", async ({ page }) => {
-    await start(page, "mock=empty&mockCredits=plan");
     await expect(ownCard(page).locator("[data-slot=plan-badge]")).toHaveCount(0);
     await ownCard(page).getByText("Your own app", { exact: true }).click();
     await expect(own(page)).toBeChecked();
@@ -81,8 +66,32 @@ test.describe("template start's own app by plan", () => {
     await expect(paywall(page)).toHaveCount(0);
   });
 
-  test("Plus with its one app in use: the Pro badge, and the paywall recommends Pro", async ({ page }) => {
+  test("Free at its 1 app: the Plus badge, and choosing it opens the paywall on Plus, never the connector", async ({ page }) => {
+    await start(page, "mock=activity&mockCredits=0");
+    await expect(ownCard(page).getByText("Plus", { exact: true })).toBeVisible();
+    await expect(ownCard(page)).toContainText("Another app comes with camelBot Plus");
+    await expect(page.locator("label").filter({ has: page.getByRole("radio", { name: /^Camel's app/ }) })).toContainText("Free and ready now.");
+    await ownCard(page).getByText("Your own app", { exact: true }).click();
+    await expect(paywall(page)).toBeVisible();
+    await expect(paywall(page)).toContainText("You've reached your Free plan limit of 1 custom Discord app.");
+    await expect(paywall(page).locator("[data-plan=plus]")).toContainText("Recommended");
+    await page.keyboard.press("Escape");
+    await expect(own(page)).not.toBeChecked();
+    await expect(page.getByRole("radio", { name: /^Camel's app/ })).toBeChecked();
+    await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toHaveCount(0);
+  });
+
+  test("Plus with room (1/5 apps): no badge, and choosing it opens the connector", async ({ page }) => {
     await start(page, "mock=activity&mockCredits=plan");
+    await expect(ownCard(page).locator("[data-slot=plan-badge]")).toHaveCount(0);
+    await ownCard(page).getByText("Your own app", { exact: true }).click();
+    await expect(own(page)).toBeChecked();
+    await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeVisible();
+    await expect(paywall(page)).toHaveCount(0);
+  });
+
+  test("Plus at its 5 apps: the Pro badge, and the paywall recommends Pro", async ({ page }) => {
+    await start(page, "mock=five-apps&mockCredits=plan");
     await expect(ownCard(page).getByText("Pro", { exact: true })).toBeVisible();
     await expect(ownCard(page)).toContainText("Another app comes with camelBot Pro");
     await ownCard(page).getByText("Your own app", { exact: true }).click();

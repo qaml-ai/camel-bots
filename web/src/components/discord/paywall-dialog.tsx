@@ -61,8 +61,10 @@ export function PaywallDialog() {
           }}
           className={cn(modalContent(true), "max-h-[88dvh] overflow-y-auto outline-none sm:max-w-[600px]")}
         >
-          <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
-          {tierLimit?.editor ? null : <ModalClose />}
+          <div className="relative">
+            <PaywallBody me={me} trigger={trigger} tierLimit={tierLimit} />
+            {tierLimit?.editor ? null : <ModalClose />}
+          </div>
         </DialogContent>
       ) : null}
     </Dialog>
@@ -421,7 +423,7 @@ export function CompareDisclosure({ freePeriod = "month" }: { freePeriod?: "day"
       </button>
       {open ? (
         <div id={id} className="overflow-hidden rounded-lg border border-border bg-dc-embed text-xs">
-          <div className="grid grid-cols-[minmax(0,1fr)_54px_60px_68px] gap-x-2 border-b border-border px-3 py-2 text-[11px] font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_70px_76px_84px] sm:gap-x-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_64px_64px_68px] gap-x-2 border-b border-border px-3 py-2 text-[11px] font-semibold text-muted-foreground sm:grid-cols-[minmax(0,1fr)_76px_76px_84px] sm:gap-x-3">
             <span>{t("Included")}</span>
             <span className="text-right text-muted-foreground">{t("Free")}</span>
             <span className="text-right text-dc-strong">Plus</span>
@@ -429,13 +431,13 @@ export function CompareDisclosure({ freePeriod = "month" }: { freePeriod?: "day"
           </div>
           <ul>
             {PLAN_COMPARISON_ROWS(freePeriod, locale).map((row) => (
-              <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_54px_60px_68px] items-center gap-x-2 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_70px_76px_84px] sm:gap-x-3">
-                <span className="truncate text-dc-subtle">{row.label}</span>
-                <span className="text-right text-muted-foreground tabular-nums">
+              <li key={row.label} className="grid grid-cols-[minmax(0,1fr)_64px_64px_68px] items-center gap-x-2 border-t border-border/60 px-3 py-1.5 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_76px_76px_84px] sm:gap-x-3">
+                <span className="min-w-0 leading-snug text-dc-subtle">{row.label}</span>
+                <span className="min-w-0 text-right text-muted-foreground tabular-nums hyphens-auto [overflow-wrap:anywhere]">
                   {row.free}
                 </span>
-                <span className="text-right text-dc-text tabular-nums">{row.plus}</span>
-                <span className="text-right font-medium text-dc-strong tabular-nums">{row.pro}</span>
+                <span className="min-w-0 text-right text-dc-text tabular-nums hyphens-auto [overflow-wrap:anywhere]">{row.plus}</span>
+                <span className="min-w-0 text-right font-medium text-dc-strong tabular-nums hyphens-auto [overflow-wrap:anywhere]">{row.pro}</span>
               </li>
             ))}
           </ul>

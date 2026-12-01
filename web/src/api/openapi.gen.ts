@@ -892,7 +892,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free on all bots with camelBot Pro and up to 3 bots with camelBot Plus. Other bots cost 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
+        /** Show its "Made with camelAI" line, or take it off (paid credits). Off is free on all bots with camelBot Pro and up to 5 bots with camelBot Plus. Other bots cost 100 credits every 30 days, the first now (unless a paid period is still running), renewed from their credits until they're short, when the line comes back. On frees its place in the plan and stops renewing, with no refund. Discord gets the About me again (its servers shortly, its own app at once). 402 credits_short (nothing taken; the message says how many they have and links the store); 409 price_changed when `expect` isn't what turning it off costs now (nothing charged or changed; the message says the price now); 503 credits_unavailable while paid credits are off */
         put: operations["putApiBotsBy_idMadewith"];
         post?: never;
         delete?: never;
@@ -2661,7 +2661,7 @@ export interface components {
                 counted: number;
                 /** @description Of those, ready and running no bot: a bot can move onto one without connecting another */
                 unused: number;
-                /** @description How many their plan allows them to connect (Free 0, Plus 1, Pro 5); null when plan limits don't apply to them (TIER_GATES off, or not covered) */
+                /** @description How many their plan allows them to connect (Free 1, Plus 5, Pro 15); null when plan limits don't apply to them (TIER_GATES off, or not covered) */
                 limit: number | null;
             };
             id: string;
@@ -3061,7 +3061,7 @@ export interface components {
             why: "plan" | "paid" | "shown" | "short" | "paying";
             /** @description ISO 8601. paid: when the paid 30 days end; shown: a paid period still running, so switching off again costs nothing until then; else null */
             until: string | null;
-            /** @description Plus covers up to three bots. Pro covers all bots. Null when the owner has no plan. */
+            /** @description Plus covers up to 5 bots. Pro covers all bots. Null when the owner has no plan. */
             plan: {
                 /** @description How many of the owner's bots their plan covers now (this one too, when it's one) */
                 used: number;
@@ -3074,7 +3074,7 @@ export interface components {
             storeUrl: string;
         };
         SetMadeWith: {
-            /** @description false takes the line off: free on all bots with Pro or up to 3 with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
+            /** @description false takes the line off: free on all bots with Pro or up to 5 with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund) */
             shown: boolean;
             /** @description With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now */
             expect?: 0 | 100;

@@ -1,5 +1,5 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
-import { PLAN_TIERS } from "../shared/tiers.ts";
+import { PLAN_TIERS, TIER_LIMITS } from "../shared/tiers.ts";
 import { z } from "zod";
 import { PUBLIC_TEXT_KINDS, PUBLIC_TEXT_MAX } from "../shared/bot-legal.ts";
 import { BotConfigViewSchema, ConfigOptionSchema, ConfigPatchSchema, ConfigSchemaSchema, ConfigValueSchema, CopyTestSettingsSchema } from "../runtime/config-schema.ts";
@@ -62,7 +62,7 @@ export const Me = z.object({
   ownApps: z.object({
     counted: z.number().int().describe("Their own Discord apps that count toward their plan: all but those deleted on Discord"),
     unused: z.number().int().describe("Of those, ready and running no bot: a bot can move onto one without connecting another"),
-    limit: z.number().int().nullable().describe("How many their plan allows them to connect (Free 0, Plus 1, Pro 5); null when plan limits don't apply to them (TIER_GATES off, or not covered)"),
+    limit: z.number().int().nullable().describe(`How many their plan allows them to connect (Free ${TIER_LIMITS.free.maxByobApps}, Plus ${TIER_LIMITS.plus.maxByobApps}, Pro ${TIER_LIMITS.pro.maxByobApps}); null when plan limits don't apply to them (TIER_GATES off, or not covered)`),
   }).optional().describe("Their own Discord apps, so the create flow can show the plan an own app needs before any setup: connecting another is refused (402 tier_limit, resource byob) when limit is not null and counted >= limit. Absent while own apps are off on this server"),
   id: z.string(), name: z.string(), avatarUrl: z.string().nullable(),
   sharedActivity: z.boolean().describe("Camel's shared app has Discord Activities on, so its bots' dashboards open inside Discord"),
@@ -241,12 +241,12 @@ export const MadeWith = z.object({
   plan: z.object({
     used: z.number().int().describe("How many of the owner's bots their plan covers now (this one too, when it's one)"),
     of: z.number().int().nullable().describe("How many bots the plan covers. Null for unlimited."),
-  }).nullable().describe("Plus covers up to three bots. Pro covers all bots. Null when the owner has no plan."),
+  }).nullable().describe(`Plus covers up to ${TIER_LIMITS.plus.madeWithFreeBots} bots. Pro covers all bots. Null when the owner has no plan.`),
   price: z.union([z.literal(0), z.literal(100)]).describe("What switching the line off costs now, in credits, by the same checks the switch makes: 0 with a free place in the plan (none while a payment for this bot is going through) or paid days left, or when it's off already; else 100. Show it, and send it back as SetMadeWith's `expect`"),
   storeUrl: z.string().describe("Discord store for credit packs and subscriptions"),
 }).meta({ id: "MadeWith" });
 export const SetMadeWith = z.object({
-  shown: z.boolean().describe("false takes the line off: free on all bots with Pro or up to 3 with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)"),
+  shown: z.boolean().describe(`false takes the line off: free on all bots with Pro or up to ${TIER_LIMITS.plus.madeWithFreeBots} with Plus, else 100 credits every 30 days, the first now; true puts it back, frees its place in the plan and stops renewing (no refund)`),
   expect: z.union([z.literal(0), z.literal(100)]).optional().describe("With shown false: the price the page showed, in credits (0: free, by the plan or paid days left; 100: a period's price). If turning it off now costs otherwise, nothing is charged or changed: 409 price_changed, whose message says the price now. Absent: whatever it costs now"),
 }).meta({ id: "SetMadeWith" });
 

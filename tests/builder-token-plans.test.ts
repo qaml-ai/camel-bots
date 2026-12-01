@@ -47,34 +47,42 @@ const requestToken = async (args: { bot?: string; app?: string }, key: string) =
   return (await response.json()).result;
 };
 
-test("Free refuses a new app before requesting a token, including for a named bot", async () => {
-  assert.equal((await api("POST", "/api/bots", { name: "dice", description: "Rolls dice" })).status, 201);
-  for (const args of [{}, { bot: "dice" }]) {
-    const result = await requestToken(args, args.bot ?? "connect");
-    assert.equal(result.isError, true);
-    const text = result.content[0].text;
-    assert.match(text, /Custom Discord apps aren't included in your Free plan/);
-    assert.match(text, /See plans at https:\/\/bots\.example\/credits/);
-    assert.match(text, /No token card was sent/);
-  }
-  assert.equal((await db.query("select count(*)::int as n from builder_token_requests where owner = $1", [owner])).rows[0].n, 0);
-  const connect = await api("POST", "/api/apps", { token: apps.add({ owner }).token });
-  assert.equal(connect.status, 402);
-  const { error } = await connect.json();
-  assert.deepEqual([error.code, error.resource], ["tier_limit", "byob"]);
-});
+test("Free token requests before and after connecting the first app", async t => {
+  const app = apps.add({ owner, username: "Pebble" });
+  const ownApps = async () => (await (await api("GET", "/api/me")).json()).ownApps;
+  const requestCount = async () => (await db.query("select count(*)::int as n from builder_token_requests where owner = $1", [owner])).rows[0].n;
 
-test("Free shows its own-app limit and can request a replacement token for an existing app", async () => {
-  const me = async () => (await (await api("GET", "/api/me")).json()).ownApps;
-  assert.deepEqual(await me(), { counted: 0, unused: 0, limit: 0 });
-  const app = apps.add({ owner });
-  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status)
-    values ($1, $2, $1, 'Pebble', $3, 'test', 'ready')`, [app.id, owner, app.keys.publicKeyHex]);
-  assert.deepEqual(await me(), { counted: 1, unused: 1, limit: 0 });
-  const refused = await requestToken({}, "another-app");
-  assert.equal(refused.isError, true);
-  assert.match(refused.content[0].text, /One of their Discord apps runs no bot \(list_apps\)/);
-  const replace = await requestToken({ app: app.id }, "replace-token");
-  assert.equal(replace.resultType, "input_required");
-  assert.equal(replace.inputRequests.input_1.params.message, "Add a new bot token for Pebble");
+  await t.test("the first app can be requested for the account or a named bot", async () => {
+    assert.deepEqual(await ownApps(), { counted: 0, unused: 0, limit: 1 });
+    assert.equal((await api("POST", "/api/bots", { name: "dice", description: "Rolls dice" })).status, 201);
+    for (const args of [{}, { bot: "dice" }]) {
+      const result = await requestToken(args, args.bot ?? "connect");
+      assert.equal(result.resultType, "input_required");
+    }
+    assert.equal((await api("POST", "/api/apps", { token: app.token })).status, 200);
+    assert.deepEqual(await ownApps(), { counted: 1, unused: 1, limit: 1 });
+  });
+
+  await t.test("a second app is refused before a card is sent and the existing token can be replaced", async () => {
+    const before = await requestCount();
+    for (const args of [{}, { bot: "dice" }]) {
+      const result = await requestToken(args, `second-${args.bot ?? "connect"}`);
+      assert.equal(result.isError, true);
+      const text = result.content[0].text;
+      assert.match(text, /You've reached your Free plan limit of 1 custom Discord app/);
+      assert.match(text, /Upgrade to camelBot Plus for up to 5, or camelBot Pro for up to 15/);
+      assert.match(text, /See plans at https:\/\/bots\.example\/credits/);
+      assert.match(text, /No token card was sent/);
+      assert.match(text, /One of their Discord apps runs no bot \(list_apps\)/);
+    }
+    assert.equal(await requestCount(), before);
+    const connect = await api("POST", "/api/apps", { token: apps.add({ owner }).token });
+    assert.equal(connect.status, 402);
+    const { error } = await connect.json();
+    assert.deepEqual([error.code, error.resource, error.limit, error.current], ["tier_limit", "byob", 1, 1]);
+
+    const replace = await requestToken({ app: app.id }, "replace-token");
+    assert.equal(replace.resultType, "input_required");
+    assert.equal(replace.inputRequests.input_1.params.message, "Add a new bot token for Pebble");
+  });
 });

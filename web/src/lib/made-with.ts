@@ -1,5 +1,6 @@
 import type { MadeWith } from "@/api/types";
 import { translate } from "@/i18n";
+import { TIER_LIMITS } from "@shared/tiers";
 
 /** A day as the switch's line says it: "Nov 28", in the viewer's time zone (`timeZone` for tests). */
 export const shortDate = (iso: string, timeZone?: string, locale = "en-US") =>
@@ -20,7 +21,7 @@ export function madeWithNote(madeWith: MadeWith, timeZone?: string, locale = "en
     if (isPro) return "Included in camelBot Pro on all bots.";
     return plan
       ? translate("Included in camelBot Plus ({used} of {total} bots).", { used: number(plan.used), total: number(plan.of!) })
-      : translate("Included in camelBot Plus (up to 3 bots).");
+      : translate("Included in camelBot Plus (up to {bots} bots).", { bots: number(TIER_LIMITS.plus.madeWithFreeBots!) });
   }
   if (madeWith.why === "paid" && madeWith.until) {
     const until = translate("Off until {date}.", { date: shortDate(madeWith.until, timeZone, locale) });
@@ -38,7 +39,7 @@ export function madeWithNote(madeWith: MadeWith, timeZone?: string, locale = "en
   const full = plan && plan.of !== null ? translate("camelBot Plus covers {count} bots, and all {count} are in use. ", { count: number(plan.of) }) : "";
   if (madeWith.why === "short") return `${full}${translate("It's back on. There weren't enough credits to renew it.")}`;
   if (plan && plan.of !== null) return `${full}${translate("This one costs {credits} credits every 30 days.", { credits: number(100) })}`;
-  return translate("Turning it off costs {credits} credits every 30 days for this bot. It's free on up to 3 bots with camelBot Plus.", { credits: number(100) });
+  return translate("Turning it off costs {credits} credits every 30 days for this bot. It's free on up to {bots} bots with camelBot Plus.", { credits: number(100), bots: number(TIER_LIMITS.plus.madeWithFreeBots!) });
 }
 
 /** Whether Discord shows the line at the end of this bot's About me: always without paid credits (no `madeWith`). */

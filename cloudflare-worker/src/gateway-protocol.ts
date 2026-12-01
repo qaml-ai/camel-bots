@@ -32,8 +32,8 @@ export const PRESENCE_ASKS_PER_MINUTE = 60;
 export const DEFAULT_GATEWAY_APP_BUCKETS = 64;
 /** Default Workflow step hold duration (20 min ±10% -> max 22 min, well under Cloudflare's 30-min step timeout). */
 export const DEFAULT_GATEWAY_STEP_HOLD_MS = 20 * 60_000;
-/** Periodic durable checkpoint interval (3 min) to keep DO SQLite writes well within the free tier. */
-export const DEFAULT_GATEWAY_CHECKPOINT_INTERVAL_MS = 3 * 60_000;
+/** Periodic durable checkpoint interval (15 min) to keep DO SQLite writes well within the free tier. */
+export const DEFAULT_GATEWAY_CHECKPOINT_INTERVAL_MS = 15 * 60_000;
 
 export const GatewayOp = {
   DISPATCH: 0,

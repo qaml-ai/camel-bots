@@ -114,7 +114,7 @@ export const TIER_LIMIT_WORDS = {
     pro: "Upgrade to camelBot Pro for up to {pro}.",
     proNoLimit: "Upgrade to camelBot Pro to remove the limit.",
   },
-  /** For a resource without its own words for a plan that includes none (none today: only apps and editors are 0 on Free). */
+  /** For a resource without its own words for a plan that includes none (none today: only editors is 0 on Free). */
   none: {
     notIncluded: "This isn't included in your {plan}.",
     have: "Your {plan} doesn't include this, but you have {current}.",

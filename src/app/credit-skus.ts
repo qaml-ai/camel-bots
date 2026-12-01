@@ -26,10 +26,10 @@ export { CREDIT_MARKUP_BPS };
 export const MADE_WITH_OFF_CREDITS = 100;
 export const MADE_WITH_OFF_DAYS = 30;
 /**
- * How many bots camelBot Plus takes the line off (decided 2026-10-28): 92% of owners with live bots have 3 or fewer,
- * and the cap keeps the line on the biggest bots (docs/paid-credits.md, "Why").
+ * camelBot Plus covers 5 bots, as set by TIER_LIMITS.plus.madeWithFreeBots.
+ * The original 2026-10-28 cap was 3 (docs/paid-credits.md).
  */
-export const MADE_WITH_PLAN_BOTS = 3;
+export const MADE_WITH_PLAN_BOTS = TIER_LIMITS.plus.madeWithFreeBots!;
 
 /** A balance in camelRun's units, as whole credits (rounded down: never shows more than there is). */
 /** A balance as whole credits, owed ones below zero (rounded down, so a debt never shows less than it is). */

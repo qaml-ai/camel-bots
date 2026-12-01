@@ -252,7 +252,7 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   menu: {
     get title() { return translate("Plans & credits"); },
-    line: () => translate("Upgrade for more bots, your own custom Discord bot, and monthly AI credits. Or buy a top-up pack anytime."),
+    line: () => translate("Upgrade for more bots, more custom Discord bots, and monthly AI credits. Or buy a top-up pack anytime."),
   },
   made_with: {
     get title() { return translate("Remove “Made with camelAI”"); },
@@ -264,7 +264,7 @@ export const PAYWALL_WORDS: Record<Exclude<PaywallTrigger, "gift" | "referrals">
   },
   byob_limit: {
     get title() { return translate("Run your own Discord bot"); },
-    line: () => translate("Give your bot its own Discord account, profile, and /commands instead of running through camelBot. Upgrade to Plus for {plus} custom Discord bot, or Pro for up to {pro}.", { plus: TIER_LIMITS.plus.maxByobApps, pro: TIER_LIMITS.pro.maxByobApps }),
+    line: () => translate("Give your bot its own Discord account, profile, and /commands instead of running through camelBot. Upgrade to Plus for up to {plus} custom Discord bots, or Pro for up to {pro}.", { plus: TIER_LIMITS.plus.maxByobApps, pro: TIER_LIMITS.pro.maxByobApps }),
   },
   server_limit: {
     get title() { return translate("You've reached your server limit"); },
@@ -394,9 +394,11 @@ export function PLAN_COMPARISON_ROWS(freePeriod: "day" | "month" = "month", loca
   const number = new Intl.NumberFormat(locale).format;
   const upTo = (count: number | null) => count === null ? translate("Unlimited") : translate("Up to {count}", { count: number(count) });
   const perBot = (count: number) => translate("{count} / bot", { count: number(count) });
+  const plusCap = capacityTimes("plus");
+  const proCap = capacityTimes("pro");
   return [
     { label: translate("Live bots"), free: number(free.maxLiveBots), plus: upTo(plus.maxLiveBots), pro: upTo(pro.maxLiveBots) },
-    { label: translate("Custom Discord bot"), free: translate("Shared"), plus: number(plus.maxByobApps), pro: upTo(pro.maxByobApps) },
+    { label: translate("Custom Discord bot"), free: free.maxByobApps === 0 ? translate("Shared") : number(free.maxByobApps), plus: plus.maxByobApps === 1 ? number(1) : upTo(plus.maxByobApps), pro: upTo(pro.maxByobApps) },
     { label: translate("Servers per bot"), free: upTo(free.maxServersPerBot), plus: upTo(plus.maxServersPerBot), pro: upTo(pro.maxServersPerBot) },
     { label: translate("Monthly AI credits"), free: freePeriod === "day" ? translate("Daily free") : number(free.monthlyCredits), plus: number(CREDIT_OFFERS.plan.credits), pro: number(CREDIT_OFFERS.pro.credits) },
     { label: translate("Remove branding"), free: translate("{credits} cr/mo", { credits: number(100) }), plus: translate("{count} bots", { count: number(plus.madeWithFreeBots!) }), pro: translate("All bots") },
@@ -404,7 +406,8 @@ export function PLAN_COMPARISON_ROWS(freePeriod: "day" | "month" = "month", loca
     { label: translate("Schedules"), free: perBot(free.maxSchedulesPerBot), plus: perBot(plus.maxSchedulesPerBot), pro: perBot(pro.maxSchedulesPerBot) },
     { label: translate("Custom pages"), free: perBot(free.maxPagesPerBot), plus: perBot(plus.maxPagesPerBot), pro: perBot(pro.maxPagesPerBot) },
     { label: translate("Public install links"), free: "—", plus: "—", pro: translate("Included") },
-    { label: translate("Bot data & traffic"), free: translate("Standard"), plus: translate("High ({storage}× storage, {traffic}× traffic)", capacityTimes("plus")), pro: translate("Scale ({storage}× storage, {traffic}× traffic)", capacityTimes("pro")) },
+    { label: translate("Bot storage"), free: translate("Standard"), plus: `${plusCap.storage}×`, pro: `${proCap.storage}×` },
+    { label: translate("Bot traffic"), free: translate("Standard"), plus: `${plusCap.traffic}×`, pro: `${proCap.traffic}×` },
   ];
 }
 
@@ -418,7 +421,7 @@ export function planHighlights(tier: PaidTier, trigger: PaywallTrigger, locale =
   const bots = number(limits.maxLiveBots);
   const apps = number(limits.maxByobApps);
   const liveBots = translate("Up to {bots} live bots", { bots });
-  const customBots = plus ? translate("{apps} custom Discord bot", { apps }) : translate("Up to {apps} custom Discord bots", { apps });
+  const customBots = limits.maxByobApps === 1 ? translate("{apps} custom Discord bot", { apps }) : translate("Up to {apps} custom Discord bots", { apps });
   const { storage, traffic } = capacityTimes(tier);
   switch (trigger) {
     case "bot_limit":
@@ -428,8 +431,8 @@ export function planHighlights(tier: PaidTier, trigger: PaywallTrigger, locale =
     case "server_limit":
       return [translate("Unlimited servers per bot"), plus ? liveBots : translate("Public install links included"), monthly];
     case "public_link_limit":
-      return plus ? [translate("Unlimited servers per bot"), liveBots, monthly]
-        : [translate("Public install links included"), translate("Unlimited servers per bot"), monthly];
+      return plus ? [liveBots, customBots, monthly]
+        : [translate("Public install links included"), liveBots, monthly];
     case "made_with":
       return [plus ? translate("No “Made with camelAI” on {bots} bots", { bots: number(limits.madeWithFreeBots!) }) : translate("No “Made with camelAI” on all bots"), monthly, liveBots];
     case "schedule_limit":
@@ -443,9 +446,9 @@ export function planHighlights(tier: PaidTier, trigger: PaywallTrigger, locale =
     case "capacity_limit":
       return [plus ? translate("High bot capacity ({storage}× storage, {traffic}× traffic)", { storage, traffic }) : translate("Scale bot capacity ({storage}× storage, {traffic}× traffic)", { storage, traffic }), liveBots, monthly];
     default:
-      return plus ? [monthly, translate("Up to {bots} bots · {apps} custom Discord bot", { bots, apps }),
+      return plus ? [monthly, translate("Up to {bots} bots · {apps} custom Discord bots", { bots, apps }),
         translate("High bot capacity · No branding on {count} bots", { count: number(limits.madeWithFreeBots!) })]
-        : [monthly, translate("Up to {bots} bots · Unlimited servers", { bots }), translate("Scale bot capacity · No branding on any bot")];
+        : [monthly, translate("Up to {bots} bots · {apps} custom Discord bots", { bots, apps }), translate("Scale bot capacity · No branding on any bot")];
   }
 }
 

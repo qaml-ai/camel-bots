@@ -31,8 +31,9 @@ export function PlanBadge({ tier, className }: { tier: PaidTier; className?: str
 }
 
 /**
- * What an own app needs when the plan has no room for another (lib/own-app-room.ts): "Comes with camelBot Plus", or,
- * with one already, "Another app comes with camelBot Pro"; with no plan above (Pro, full), that there's no room.
+ * What an own app needs when the plan has no room for another (lib/own-app-room.ts): Free includes 1, Plus 5 and
+ * Pro 15, so at the cap it says "Another app comes with camelBot Plus" or "Another app comes with camelBot Pro"
+ * (or "Comes with {plan}" if a tier includes 0); with no plan above (Pro, full at 15), that there's no room.
  */
 export function useOwnAppPlanLine() {
   const { t } = useI18n();

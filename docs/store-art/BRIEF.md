@@ -10,13 +10,14 @@ Premium Apps store. This folder makes the store's art.
 | 500 credits | $4.99 | a one-off pack |
 | 1,050 credits | $9.99 | a one-off pack |
 | 2,650 credits | $24.99 | a one-off pack |
-| camelBot Plus | $9.99 a month | 1,000 credits every month, up to 3 live bots, and no "Made with camelAI" line on up to 3 of your bots |
-| camelBot Pro | $19.99 a month | 2,200 credits every month, up to 10 live bots, and no "Made with camelAI" line on any of your bots |
+| camelBot Plus | $9.99 a month | 1,000 credits every month, up to 5 live bots, up to 5 custom Discord apps, and no "Made with camelAI" line on up to 5 of your bots |
+| camelBot Pro | $19.99 a month | 2,200 credits every month, up to 15 live bots, up to 15 custom Discord apps, and no "Made with camelAI" line on any of your bots |
 
 Credits pay for AI past the free AI (100 credits a month on Free, shared by camel-builder and the bots). They can also
 take the "Made with camelAI" line off a bot's About me (100 credits a month). Pack credits never expire. Plan credits
-end with the month. The products and prices as of 2026-11-29; [docs/paid-credits.md](../paid-credits.md) has them
-now. The art was made for the first four (October 2026, when the packs were 500, 1,000 and 2,500 and Plus gave 1,250).
+end with the month. The prices date from 2026-11-29. [Paid credits](../paid-credits.md) lists the current plan limits.
+The art was made for the first four products in October 2026, when the packs were 500, 1,000 and 2,500 and Plus gave
+1,250 credits and covered 3 bots.
 
 ## What Discord wants (read from the Developer Portal, 2026-10-29)
 

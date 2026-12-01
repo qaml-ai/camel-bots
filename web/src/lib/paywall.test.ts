@@ -121,10 +121,33 @@ describe("paywallOffers and tier pricing", () => {
       expect(allCopy).not.toMatch(/durable object|sqlite|shard|entitlement|\bbyob\b/i);
     }
     const { plans, packs } = paywallOffers("menu", "free");
-    expect(plans[0]!.points.join(" ")).toContain("High bot capacity");
-    expect(plans[0]!.points.join(" ")).toContain("1,000 AI credits a month (about 100 camel-builder messages)");
-    expect(plans[1]!.points.join(" ")).toContain("Scale bot capacity");
-    expect(plans[1]!.points.join(" ")).toContain("2,200 AI credits a month (about 220 camel-builder messages)");
+    expect(plans[0]!.points).toEqual([
+      "1,000 AI credits a month (about 100 camel-builder messages)",
+      "Up to 5 bots · 5 custom Discord bots",
+      "High bot capacity · No branding on 5 bots",
+    ]);
+    expect(plans[1]!.points).toEqual([
+      "2,200 AI credits a month (about 220 camel-builder messages)",
+      "Up to 15 bots · 15 custom Discord bots",
+      "Scale bot capacity · No branding on any bot",
+    ]);
+    expect(paywallOffers("byob_limit", "free").plans.map(p => p.points[0])).toEqual(["Up to 5 custom Discord bots", "Up to 15 custom Discord bots"]);
+    expect(paywallOffers("public_link_limit", "free").plans.map(p => p.points.slice(0, 2))).toEqual([
+      ["Up to 5 live bots", "Up to 5 custom Discord bots"],
+      ["Public install links included", "Up to 15 live bots"],
+    ]);
+    expect(paywallWords("menu").line).toBe("Upgrade for more bots, more custom Discord bots, and monthly AI credits. Or buy a top-up pack anytime.");
+    expect(paywallWords("byob_limit").line).toBe("Give your bot its own Discord account, profile, and /commands instead of running through camelBot. Upgrade to Plus for up to 5 custom Discord bots, or Pro for up to 15.");
+    const rows = PLAN_COMPARISON_ROWS("month");
+    expect(rows.slice(0, 3)).toEqual([
+      { label: "Live bots", free: "1", plus: "Up to 5", pro: "Up to 15" },
+      { label: "Custom Discord bot", free: "1", plus: "Up to 5", pro: "Up to 15" },
+      { label: "Servers per bot", free: "Unlimited", plus: "Unlimited", pro: "Unlimited" },
+    ]);
+    expect(rows.slice(-2)).toEqual([
+      { label: "Bot storage", free: "Standard", plus: "4×", pro: "16×" },
+      { label: "Bot traffic", free: "Standard", plus: "5×", pro: "20×" },
+    ]);
     expect(packs.map(p => p.messages)).toEqual([50, 105, 265]);
   });
 
@@ -154,12 +177,12 @@ describe("paywallOffers and tier pricing", () => {
 });
 
 describe("tier-limit refusals", () => {
-  const old = { resource: "bot", tier: "free", requiredTier: null, limit: 1, current: 12, message: "Server's limit message." } satisfies TierLimitInfo;
-  const bots = tierLimitCounts("bot", "free", 12, 1)!;
+  const old = { resource: "bot", tier: "free", requiredTier: null, limit: 1, current: 17, message: "Server's limit message." } satisfies TierLimitInfo;
+  const bots = tierLimitCounts("bot", "free", 17, 1)!;
 
   it("builds the line from counts and falls back to the server's words for older or unrecognized details", () => {
     expect(paywallWords("bot_limit", { ...bots, message: old.message }).line).toBe(
-      "You have 12 live bots, over your Free plan limit of 1. Existing bots stay online. Pause 12 bots to make room, or upgrade to camelBot Pro and pause 3.",
+      "You have 17 live bots, over your Free plan limit of 1. Existing bots stay online. Pause 17 bots to make room, or upgrade to camelBot Pro and pause 3.",
     );
     expect(paywallWords("bot_limit", old).line).toBe(old.message);
     expect(paywallWords("capacity_limit", { ...bots, resource: "capacity", message: old.message }).line).toBe(old.message);
@@ -235,7 +258,7 @@ describe("automatic opening", () => {
   it.each(["nested", "flat"])("opens on the matching trigger and keeps the counts from a %s 402 tier_limit", async shape => {
     await import("./paywall");
     const { realApi } = await import("@/api/real");
-    const detail = { ...tierLimitCounts("bot", "free", 12, 1)!, editor: true, message: "Bot limit hit." };
+    const detail = { ...tierLimitCounts("bot", "free", 17, 1)!, editor: true, message: "Bot limit hit." };
     const body = shape === "nested" ? { error: { code: "tier_limit", ...detail } } : { error: "tier_limit", ...detail };
     vi.stubGlobal("fetch", async () => Response.json(body, { status: 402 }));
     await expect(realApi.updateBot("my-bot", { paused: false })).rejects.toMatchObject({ code: "tier_limit", tierLimit: detail });
@@ -243,7 +266,7 @@ describe("automatic opening", () => {
   });
   it("says where it opened on shown and on a buy while it's open, and nothing after it closes", async () => {
     const wall = await import("./paywall");
-    const limit = tierLimitCounts("byob", "free", 0)!;
+    const limit = tierLimitCounts("byob", "free", 1)!;
     wall.openPaywall("byob_limit", null, limit, "create_flow");
     expect(api.paywallEvent).toHaveBeenCalledWith({ action: "shown", trigger: "byob_limit", placement: "create_flow" });
     await wall.startCheckout("plan", "byob_limit", credits);
