@@ -81,7 +81,7 @@ export class BotJourney {
     const response = await (this.config.fetch ?? fetch)(new URL('/api/marketing-attribution/resolve', this.config.salesUrl), {
       method: 'POST', headers: signedHeaders(this.config.salesSecret, body), body, signal: AbortSignal.timeout(1500), redirect: 'error',
     });
-    if (!response.ok) throw new Error('Attribution resolver unavailable');
+    if (!response.ok) throw Object.assign(new Error(`Attribution resolver unavailable (${response.status})`), { status: response.status });
     const value = await response.json() as { attribution_id?: string; status?: string; first_touch?: Touch; latest_touch?: Touch | null; latest_ad_touch?: Touch | null };
     if (value.status === 'erased') {
       await this.config.db.query('delete from bot_journey_visitors where visitor_id = $1', [visitor]);

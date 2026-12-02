@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
-import type { Db } from "../src/db.ts";
+import { PGlite } from "@electric-sql/pglite";
+import { migrate, type Db } from "../src/db.ts";
+import { signedHeaders, signatureValid } from "../src/journey/journey.ts";
+import { makeTouch } from "../src/journey/policy.ts";
+import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
+import { registerBundledTemplates } from "../src/templates/assemble.ts";
 import type { R2BucketLike, R2ObjectBodyLike } from "../src/storage/r2-object-store.ts";
 import type { BotDatabaseLike, BotStoreLike } from "../src/storage/index.ts";
 import type { CodeExecutor, Guest } from "../src/runtime/codemode.ts";
@@ -164,7 +169,12 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(config.name, "camel-bots-worker");
     assert.equal(config.main, "src/worker-entry.ts");
     assert.equal(config.containers, undefined, "wrangler.jsonc must have ZERO containers block");
-    assert.ok((config.assets as { run_worker_first: string[] }).run_worker_first.includes("/__scan/login"));
+    const workerFirst = (config.assets as { run_worker_first: string[] }).run_worker_first;
+    assert.ok(workerFirst.includes("/__scan/login"));
+    assert.ok(workerFirst.includes("/journey/*"));
+    const vars = config.vars as Record<string, string>;
+    assert.equal(vars.BOT_JOURNEY_ENABLED, "true");
+    assert.equal(vars.BOT_JOURNEY_SALES_URL, "https://camelai.com");
     assert.ok(Array.isArray(config.hyperdrive) && config.hyperdrive.length === 1);
     assert.equal((config.hyperdrive[0] as { binding: string }).binding, "HYPERDRIVE");
     assert.equal((config.hyperdrive[0] as { id: string }).id, "c3fe82b3660e4215a1dac1275b8484ab");
@@ -218,6 +228,181 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("GatewayControlDO")));
     assert.ok((config.migrations as Array<{ deleted_classes?: string[] }>).some(m => m.deleted_classes?.includes("SharedGatewayDO") && m.deleted_classes?.includes("AppGatewayPoolDO")));
     assert.ok((config.migrations as Array<{ new_sqlite_classes?: string[] }>).some(m => m.new_sqlite_classes?.includes("SchedulerDO")));
+  });
+
+  describe("BotJourney on Workers", () => {
+    const origin = "https://bots.camelai.com";
+    const salesSecret = `whsec_${Buffer.from("worker-test-sales-secret").toString("base64")}`;
+    const exportSecret = `whsec_${Buffer.from("worker-test-export-secret").toString("base64")}`;
+    const readToken = "test-ops-reader-for-worker-journey-status";
+    const enabledEnv = { PUBLIC_URL: origin, BOT_JOURNEY_ENABLED: "true", BOT_JOURNEY_SALES_SECRET: salesSecret, OPS_READ_TOKEN: readToken };
+    const opsRequest = () => new Request(origin + "/api/ops/journey", { headers: { authorization: `Bearer ${readToken}` } });
+    const outbox = (value: unknown, key = exportSecret) => {
+      const body = JSON.stringify(value);
+      return new Request(origin + "/journey/conversions", { method: "POST", body, headers: signedHeaders(key, body) });
+    };
+
+    it("reports capture configuration and keeps health available with missing or invalid settings", async t => {
+      const db = makeMockDb(() => ({ rows: [] }));
+      const log = t.mock.method(console, "error", () => {});
+      for (const [overrides, enabled] of [
+        [{}, true],
+        [{ BOT_JOURNEY_ENABLED: "false" }, false],
+        [{ BOT_JOURNEY_SALES_SECRET: undefined }, false],
+        [{ BOT_JOURNEY_SALES_SECRET: " " }, false],
+        [{ BOT_JOURNEY_SALES_SECRET: "invalid" }, false],
+        [{ BOT_JOURNEY_SALES_URL: "https://example.com" }, false],
+      ] as const) {
+        const env = { ...enabledEnv, ...overrides };
+        const config = await handleWorkerRequest(new Request(origin + "/journey/config"), env, undefined, { db });
+        assert.equal(config.status, 200);
+        assert.deepEqual(await config.json(), { enabled });
+        const health = await handleWorkerRequest(new Request(origin + "/healthz"), env, undefined, { db });
+        assert.equal(health.status, 200);
+      }
+      const warnings = log.mock.calls.map(call => JSON.parse(call.arguments[0])).filter(line => line.type === "bot_journey_off");
+      assert.deepEqual(warnings.map(line => line.reason), ["missing_sales_secret", "invalid_config", "invalid_config"]);
+    });
+
+    it("keeps capture enabled when the export secret is invalid and reports export off", async t => {
+      const db = makeMockDb(sql => ({ rows: sql.includes("as visitors") ? [{ visitors: 0 }] : [] }));
+      const env = { ...enabledEnv, BOT_JOURNEY_EXPORT_SECRET: "invalid" };
+      const log = t.mock.method(console, "error", () => {});
+      const send = (request: Request) => handleWorkerRequest(request, env, undefined, { db });
+      const config = await send(new Request(origin + "/journey/config"));
+      assert.equal(config.status, 200);
+      assert.deepEqual(await config.json(), { enabled: true });
+      const conversions = await send(outbox({ action: "list" }));
+      assert.equal(conversions.status, 503);
+      assert.deepEqual(await conversions.json(), { error: "export_not_configured" });
+      const status = await send(opsRequest());
+      assert.equal(status.status, 200);
+      const { summary } = await status.json();
+      assert.equal(summary.enabled, true);
+      assert.equal(summary.export_configured, false);
+      const warnings = log.mock.calls.map(call => JSON.parse(call.arguments[0])).filter(line => line.type === "bot_journey_export_off");
+      assert.deepEqual(warnings, [{ type: "bot_journey_export_off", reason: "invalid_export_secret" }]);
+    });
+
+    it("carries visitor attribution through Discord sign-in, publication, ops and signed outbox acknowledgement", async t => {
+      const pg = new PGlite();
+      t.after(() => pg.close());
+      const query = async (sql: string, params?: unknown[]) => {
+        const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;
+        return { rows: result.rows, rowCount: result.affectedRows || result.rows.length };
+      };
+      const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Db;
+      await migrate(db);
+      registerBundledTemplates(null);
+      const bucket = makeMockR2().bucket;
+      const reads = t.mock.method(bucket, "get");
+      const env = {
+        ...enabledEnv, BLOBS: bucket, BOT_JOURNEY_EXPORT_SECRET: exportSecret,
+        BOT_JOURNEY_INTERNAL_USERS: `staff, ${OPS_MCP_USERS[0]}, staff`,
+        DISCORD_APPLICATION_ID: "123456789012345678", DISCORD_CLIENT_SECRET: "worker-test-client",
+      };
+      const page = origin + "/new?gclid=test-click";
+      const resolved: string[] = [];
+      const salesFetch: typeof fetch = async (url, init) => {
+        assert.equal(String(url), "https://camelai.com/api/marketing-attribution/resolve");
+        assert.equal(init?.method, "POST");
+        const raw = String(init?.body);
+        assert.ok(signatureValid(salesSecret, raw, new Headers(init?.headers)));
+        const { attribution_id, touch } = JSON.parse(raw);
+        if (!resolved.length) assert.deepEqual(touch.campaign, { gclid: "test-click" });
+        resolved.push(attribution_id);
+        const landing = new URL(touch.page_path, `https://${touch.page_host}`);
+        landing.search = new URLSearchParams(touch.campaign).toString();
+        const entry = makeTouch(landing, null, Date.parse(touch.occurred_at));
+        return Response.json({ attribution_id, first_touch: entry, latest_touch: entry, latest_ad_touch: entry.campaign.gclid ? entry : null });
+      };
+      const options = { db, fetch: salesFetch };
+      const send = (request: Request) => handleWorkerRequest(request, env, undefined, options);
+
+      const arrival = crypto.randomUUID();
+      const capture = await send(new Request(origin + "/journey/capture", {
+        method: "POST", headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ page_url: page, arrival_id: arrival }),
+      }));
+      assert.equal(capture.status, 200);
+      assert.deepEqual(await capture.json(), { captured: true });
+      const [cookie] = capture.headers.getSetCookie();
+      const visitor = /^camel_attribution_id=([\w-]+);/.exec(cookie)?.[1];
+      assert.ok(visitor);
+      for (const attribute of ["Domain=camelai.com", "HttpOnly", "Secure"]) assert.ok(cookie.split("; ").includes(attribute));
+      assert.deepEqual(resolved, [visitor]);
+      assert.deepEqual((await db.query("select visitor_id, capture_quality from bot_journey_visitors")).rows,
+        [{ visitor_id: visitor, capture_quality: "complete" }]);
+      assert.deepEqual((await db.query("select event_id, visitor_id, name from bot_journey_events")).rows,
+        [{ event_id: arrival, visitor_id: visitor, name: "bot_builder_arrived" }]);
+      assert.equal((await send(outbox({ action: "list" }, salesSecret))).status, 401);
+      assert.equal((await send(new Request(origin + "/journey/config"))).status, 200);
+      assert.ok(reads.mock.calls.every(call => call.arguments[0] !== "platform/templates-bundle.json.gz"));
+
+      // A visitor who starts directly at OAuth also gets an attribution cookie before leaving for Discord.
+      const signin = origin + "/auth/discord";
+      const fresh = await send(new Request(signin));
+      assert.equal(fresh.status, 302);
+      assert.ok(fresh.headers.getSetCookie().some(value => value.startsWith(`camel_attribution_id=${resolved[1]};`)));
+      const start = await send(new Request(signin, { headers: { cookie: cookie.split(";")[0] } }));
+      assert.equal(start.status, 302);
+      const state = new URL(start.headers.get("location")!).searchParams.get("state");
+      assert.deepEqual((await db.query("select journey_visitor_id from oauth_states where state = $1", [state])).rows, [{ journey_visitor_id: visitor }]);
+      const started = start.headers.getSetCookie().find(value => value.startsWith("__Host-camel_signin_"));
+      assert.ok(started);
+      const owner = "123456789123456789";
+      t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "test-token", expires_in: 3600 });
+        if (url.endsWith("/users/@me")) return Response.json({ id: owner, username: "test-user" });
+        if (url.endsWith("/users/@me/guilds")) return Response.json([]);
+        throw new Error("Unexpected Discord test request");
+      });
+      const callback = await send(new Request(`${signin}/callback?code=test-code&state=${state}`, { headers: { cookie: started.split(";")[0] } }));
+      assert.equal(callback.status, 302);
+      assert.deepEqual((await db.query("select user_id, visitor_id from bot_journey_accounts")).rows, [{ user_id: owner, visitor_id: visitor }]);
+
+      const node = createWorkerNode(env, options);
+      assert.ok(node.journey && node.bots && node.directory);
+      assert.deepEqual(node.journey.config.internalUsers, [...OPS_MCP_USERS, "staff"]);
+      await node.directory.createBot({ id: "test-bot", name: "testbot" });
+      await db.query("insert into app_bots (bot, owner) values ('test-bot', $1)", [owner]);
+      await db.query("insert into bot_versions (bot, version, script, manifest) values ('test-bot', 1, 'export {}', '{}')");
+      await node.bots.release("test-bot", 1);
+      await node.close();
+
+      const access = `cbo_${crypto.randomUUID()}`;
+      await db.query("insert into users (id, name) values ($1, 'Operator')", [OPS_MCP_USERS[0]]);
+      await db.query("insert into mcp_grants (id, owner, client_id, client_name, resource) values ('test-grant', $1, 'test', 'test', 'ops')", [OPS_MCP_USERS[0]]);
+      await db.query("insert into mcp_tokens (sha256, kind, grant_id, expires_at) values ($1, 'access', 'test-grant', now() + interval '1 hour')",
+        [createHash("sha256").update(access).digest("hex")]);
+      const mcp = await send(new Request(origin + "/ops/mcp", {
+        method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "journey", arguments: {} } }),
+      }));
+      assert.equal(mcp.status, 200);
+      const status = await send(opsRequest());
+      assert.equal(status.status, 200);
+      const { summary } = await status.json();
+      assert.equal(summary.enabled, true);
+      assert.equal(summary.export_configured, true);
+      assert.deepEqual((await mcp.json()).result.structuredContent.summary, summary);
+
+      const listed = await send(outbox({ action: "list" }));
+      assert.equal(listed.status, 200);
+      const { events, schema_version } = await listed.json();
+      assert.equal(schema_version, 2);
+      assert.deepEqual(events.map((e: { name: string }) => e.name), ["bot_account_created", "bot_created"]);
+      for (const { payload } of events) {
+        assert.equal(payload.schema_version, 2);
+        assert.equal(payload.latest_ad_touch.campaign.gclid, "test-click");
+      }
+      const ids = events.map((e: { event_id: string }) => e.event_id);
+      const ack = await send(outbox({ action: "ack", event_ids: ids }));
+      assert.equal(ack.status, 200);
+      assert.deepEqual(await ack.json(), { acknowledged: ids });
+      assert.deepEqual((await (await send(outbox({ action: "list" }))).json()).events, []);
+    });
   });
 
   it("public health routes expose only status and latency while still checking the database", async () => {

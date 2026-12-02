@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { Db } from "../src/db.ts";
+import { makeTouch } from "../src/journey/policy.ts";
+import { signatureValid } from "../src/journey/journey.ts";
 import type { QueueProducerLike, QueueSendBatchItem, RoundName, WorkerQueueJob } from "../cloudflare-worker/src/request-scope.ts";
 import { createWorkerNode, handleWorkerQueue, handleWorkerRequest, runWorkerScheduled, type WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
 import { roundJobs } from "../cloudflare-worker/src/worker-rounds.ts";
 
 const minute = (m: number) => new Date(Date.UTC(2026, 10, 28, 18, m));
+const journeyEnv = { BOT_JOURNEY_ENABLED: "true", BOT_JOURNEY_SALES_SECRET: `whsec_${Buffer.from("test-journey-round-secret").toString("base64")}` };
 
 function makeMockDb(handler: (sql: string, params: unknown[]) => unknown[] = () => []): Db {
   const query = async (sql: string, params: unknown[] = []) => {
@@ -32,7 +35,7 @@ function mockQueue() {
 // Every Node startup or interval needs a Worker counterpart or a reason below. Each has one owner, so nothing runs twice.
 const roundCoverage: Record<string, RoundName[]> = {
   serverProfiles: ["server_profiles", "server_profiles_backfill"], serverCommandWorker: ["server_commands"],
-  twitch: ["twitch"], joined: ["guild_commands"],
+  twitch: ["twitch"], joined: ["guild_commands"], journeyTimer: ["journey_retry"],
 };
 const queueCoverage: Record<string, WorkerQueueJob["kind"]> = {
   feeds: "feeds_tick", scheduler: "schedule_claim", turns: "turns_sweep", builderDm: "builder_dm_tick",
@@ -61,7 +64,6 @@ const NOT_ON_WORKERS_YET: Record<string, string> = {
   categories: "Category graph updates are outside this change",
   pictureCleanup: "Page picture cleanup is outside this change",
   presenceWatch: "Refreshing the shared gateway's watched guilds is outside this change",
-  journeyTimer: "Retrying journey events is outside this change",
   smokeTimer: "The one-shot post-start smoke check is outside this change",
 };
 
@@ -75,7 +77,7 @@ test("every Node background startup and interval is accounted for on Workers", (
 
   const scheduled = new Set<RoundName>();
   for (let m = 0; m < 60; m++) {
-    for (const { body } of roundJobs(minute(m), { twitch: true })) {
+    for (const { body } of roundJobs(minute(m), { twitch: true, journey: true })) {
       assert.ok(body.kind === "round");
       scheduled.add(body.round);
     }
@@ -92,17 +94,18 @@ test("every Node background startup and interval is accounted for on Workers", (
 
 test("all 60 cron minutes have the expected rounds, delays and Twitch audit flag", () => {
   for (let m = 0; m < 60; m++) {
-    for (const twitch of [true, false]) {
+    for (const [twitch, journey] of [[false, false], [false, true], [true, false], [true, true]]) {
       const expected: Record<string, number[]> = { server_profiles: [0, 30], server_commands: [0, 30] };
       if (m === 7) expected.server_profiles_backfill = [0];
       if (twitch) expected.twitch = [0];
+      if (journey) expected.journey_retry = [0];
       const actual: Record<string, number[]> = {};
-      for (const { body, delaySeconds } of roundJobs(minute(m), { twitch })) {
+      for (const { body, delaySeconds } of roundJobs(minute(m), { twitch, journey })) {
         assert.ok(body.kind === "round");
         assert.equal(body.audit, body.round === "twitch" ? m === 0 : undefined);
         (actual[body.round] ??= []).push(delaySeconds ?? 0);
       }
-      assert.deepEqual(actual, expected, `minute ${m}, twitch ${twitch}`);
+      assert.deepEqual(actual, expected, `minute ${m}, twitch ${twitch}, journey ${journey}`);
     }
   }
 });
@@ -124,6 +127,64 @@ test("the cron sends the rounds to the slow queue, beside its own money tick, pr
     assert.equal(count("preview_alarms"), 4);
   }
   assert.equal(fast.items.some(item => item.body.kind === "round"), false);
+});
+
+test("the cron sends journey_retry to the slow queue only with a configured resolver", async () => {
+  const now = minute(1).getTime();
+  const retry = { body: { kind: "round", round: "journey_retry" } };
+  for (const [env, enabled] of [
+    [journeyEnv, true],
+    [{ ...journeyEnv, BOT_JOURNEY_ENABLED: "false" }, false],
+    [{ BOT_JOURNEY_ENABLED: "true" }, false],
+  ] as const) {
+    const fast = mockQueue(), slow = mockQueue();
+    const summary = await runWorkerScheduled({ cron: "* * * * *", scheduledTime: now },
+      { ...env, JOBS_QUEUE: fast.queue, SLOW_QUEUE: slow.queue }, undefined, { db: makeMockDb(), now: () => now });
+    assert.deepEqual(summary.errors, []);
+    const retries = ({ body }: QueueSendBatchItem<WorkerQueueJob>) => body.kind === "round" && body.round === "journey_retry";
+    assert.deepEqual(slow.items.filter(retries), enabled ? [retry] : []);
+    assert.deepEqual(fast.items.filter(retries), []);
+  }
+});
+
+test("a dispatch queue node retries a pending journey touch while holding its 60-second lease", async () => {
+  const visitor = crypto.randomUUID();
+  const touch = makeTouch(new URL("https://bots.camelai.com/new?gclid=test-click"), null);
+  const lease = "round_lease:journey_retry";
+  const steps: string[] = [];
+  let token: unknown;
+  const db = makeMockDb((sql, params) => {
+    if (sql.includes("insert into ops_state") && params[0] === lease) {
+      assert.equal(params[2], 60);
+      token = params[1];
+      steps.push("acquire");
+      return [{ key: lease }];
+    }
+    if (sql.includes("select visitor_id, pending_touch")) {
+      steps.push("pending");
+      return [{ visitor_id: visitor, pending_touch: touch }];
+    }
+    if (sql.includes("delete from ops_state") && params[0] === lease) {
+      assert.equal(params[1], token);
+      steps.push("release");
+    }
+    return [];
+  });
+  const summary = await handleWorkerQueue({
+    queue: "slow", messages: [{
+      id: "journey", timestamp: minute(1), attempts: 1, body: { kind: "round", round: "journey_retry" },
+      ack() { steps.push("ack"); }, retry() { assert.fail("round retried"); },
+    }], ackAll() {}, retryAll() {},
+  }, journeyEnv, undefined, { db, fetch: async (url, init) => {
+    assert.equal(String(url), "https://camelai.com/api/marketing-attribution/resolve");
+    const body = String(init?.body);
+    assert.ok(signatureValid(journeyEnv.BOT_JOURNEY_SALES_SECRET, body, new Headers(init?.headers)));
+    assert.equal(JSON.parse(body).attribution_id, visitor);
+    steps.push("resolve");
+    return Response.json({ attribution_id: visitor, first_touch: touch });
+  } });
+  assert.equal(summary.acked, 1);
+  assert.deepEqual(steps, ["acquire", "pending", "resolve", "release", "ack"]);
 });
 
 test("queue rounds take and release their lease, and ack a busy or failed round", async () => {

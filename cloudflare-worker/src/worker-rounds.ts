@@ -1,8 +1,8 @@
 /**
  * The background rounds src/app/node.ts ran on timers that no other Worker job runs, as Worker queue jobs
  * (`{ kind: "round" }`): Camel's app server profiles, server command syncs, the command sync when camelBot has just
- * joined a server, and Twitch's reconcile. The 1-minute cron enqueues them on node.ts's cadence (roundJobs);
- * handleWorkerQueue runs each through runRound, one run at a time per round (an expiring `ops_state` row,
+ * joined a server, Twitch's reconcile and journey attribution retries. The 1-minute cron enqueues them on node.ts's
+ * cadence (roundJobs). handleWorkerQueue runs each through runRound, one run at a time per round (an expiring `ops_state` row,
  * `round_lease:<name>`, so no connection is held for a run). A failed round is logged and acked: the next tick is its
  * retry, as with node.ts's timers.
  *
@@ -29,7 +29,7 @@ export interface WorkerRounds {
 
 type RoundJob = Extract<WorkerQueueJob, { kind: "round" }>;
 
-export function roundJobs(now: Date, options: { twitch: boolean }): QueueSendBatchItem<WorkerQueueJob>[] {
+export function roundJobs(now: Date, options: { twitch: boolean; journey?: boolean }): QueueSendBatchItem<WorkerQueueJob>[] {
   const jobs: QueueSendBatchItem<RoundJob>[] = [];
   const add = (round: RoundName, ...delays: number[]) => {
     jobs.push({ body: { kind: "round", round } });
@@ -40,6 +40,7 @@ export function roundJobs(now: Date, options: { twitch: boolean }): QueueSendBat
   if (m === 7) add("server_profiles_backfill");
   add("server_commands", 30);
   if (options.twitch) jobs.push({ body: { kind: "round", round: "twitch", audit: m === 0 } });
+  if (options.journey) add("journey_retry");
   return jobs;
 }
 
@@ -145,6 +146,12 @@ export async function runRound(job: RoundJob, node: WorkerNode): Promise<void> {
       }
       case "twitch":
         await run(node.twitch, 300, twitch => twitch.reconcile({ audit: job.audit === true }));
+        break;
+      case "journey_retry":
+        await run(node.journey, 60, async (journey) => {
+          await journey.retryPending();
+          return null;
+        });
         break;
     }
   } catch (error) {

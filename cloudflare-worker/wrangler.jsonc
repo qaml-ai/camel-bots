@@ -186,6 +186,7 @@
     "run_worker_first": [
       "/api/*",
       "/auth/*",
+      "/journey/*",
       "/__scan/login",
       "/interactions*",
       "/hooks/*",
@@ -254,6 +255,8 @@
   "vars": {
     "PUBLIC_URL": "https://bots.camelai.com",
     "PUBLIC_ALIASES": "https://bots-next.camelai.com",
+    "BOT_JOURNEY_ENABLED": "true",
+    "BOT_JOURNEY_SALES_URL": "https://camelai.com",
     "CAMELRUN_URL": "https://run.camelai.com",
     "CF_WORKERD_URL": "https://camel-bots-workerd.miguel-85b.workers.dev",
     "CF_WORKERD_SHARDS": "*",

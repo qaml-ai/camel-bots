@@ -141,7 +141,7 @@ export interface ScheduleDispatchItem {
 }
 
 /** node.ts's background rounds that no other Worker job runs (cloudflare-worker/src/worker-rounds.ts). */
-export type RoundName = "server_profiles" | "server_profiles_backfill" | "server_commands" | "guild_commands" | "twitch";
+export type RoundName = "server_profiles" | "server_profiles_backfill" | "server_commands" | "guild_commands" | "twitch" | "journey_retry";
 
 /** An `event_inbox` row to try again, and its tries so far: a wake-up for a row tried since is late, and does nothing. */
 export interface InboxWake {

@@ -276,6 +276,7 @@ import { signinClientFromEnv, webSigninClient } from "../../src/api/discord-sign
 import { OPS_ADMIN_MCP_PATH } from "../../src/ops/admin-mcp.ts";
 import { opsHandler } from "../../src/ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp, productionOpsAccess } from "../../src/ops/mcp.ts";
+import { BotJourney, signedHeaders } from "../../src/journey/journey.ts";
 import { captureCreditDays } from "../../src/ops/money.ts";
 import { OpsReadTokens } from "../../src/ops/read-tokens.ts";
 import { OwnerNotices, ownerNoticeDm, ownerNoticesFromEnv } from "../../src/ops/owner-notices.ts";
@@ -546,6 +547,9 @@ export interface WorkerEnv {
   // Non-secret config vars
   PUBLIC_URL?: string;
   PUBLIC_ALIASES?: string;
+  BOT_JOURNEY_ENABLED?: string;
+  BOT_JOURNEY_SALES_URL?: string;
+  BOT_JOURNEY_INTERNAL_USERS?: string;
   CAMELRUN_URL?: string;
   CAMELRUN_MONTHLY_CAP_USD?: string;
   CF_WORKERD_URL?: string;
@@ -643,6 +647,8 @@ export interface WorkerEnv {
   OPS_TOKEN?: string;
   OPS_ADMIN_TOKEN?: string;
   SCAN_LOGIN_SECRET?: string;
+  BOT_JOURNEY_SALES_SECRET?: string;
+  BOT_JOURNEY_EXPORT_SECRET?: string;
   DISCORD_TOKEN?: string;
   DISCORD_APPLICATION_ID?: string;
   DISCORD_PUBLIC_KEY?: string;
@@ -1455,6 +1461,7 @@ export interface WorkerNode {
   readonly turns?: Turns;
   readonly erlcFeed?: ErlcFeed;
   readonly auth?: Auth;
+  readonly journey?: BotJourney;
   readonly scanLogin?: ReturnType<typeof createScanLogin>;
   readonly oauth?: OAuth;
   readonly bots?: Bots;
@@ -1616,6 +1623,8 @@ const isolateApiState: ApiState = createApiState();
 // Worker nodes are constructed per request. Keep the scan rate-limit window across requests in this isolate.
 let scanLoginLimit: ClientLimit | undefined;
 let lastScanLoginOff: string | undefined;
+let lastJourneyOff: string | undefined;
+let lastJourneyExportOff = false;
 const SHARED_ACTIVITY_MAX_AGE_MS = 10 * 60_000;
 /** How long GET /api/me and camel-builder's tools wait for that read in a new isolate. */
 const SHARED_ACTIVITY_WARM_MS = 1_500;
@@ -2073,6 +2082,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
   let turns: Turns | undefined;
   let erlcFeed: ErlcFeed | undefined;
   let auth: Auth | undefined;
+  let journey: BotJourney | undefined;
   let scanLogin: WorkerNode["scanLogin"];
   let oauth: OAuth | undefined;
   let bots: Bots | undefined;
@@ -3009,6 +3019,50 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       return result;
     };
 
+    // Both the HTTP routes and the dispatch-mode retry round need the resolver.
+    if (env.BOT_JOURNEY_ENABLED === "true") {
+      const salesSecret = env.BOT_JOURNEY_SALES_SECRET?.trim();
+      let off: { reason: string; error?: string } | undefined;
+      if (!salesSecret) {
+        off = { reason: "missing_sales_secret" };
+      } else {
+        const salesUrl = env.BOT_JOURNEY_SALES_URL?.trim() || "https://camelai.com";
+        const rawExportSecret = env.BOT_JOURNEY_EXPORT_SECRET?.trim();
+        let exportSecret: string | undefined;
+        if (rawExportSecret) {
+          try {
+            signedHeaders(rawExportSecret, "{}");
+            exportSecret = rawExportSecret;
+          } catch {
+            if (!lastJourneyExportOff) {
+              lastJourneyExportOff = true;
+              console.error(JSON.stringify({ type: "bot_journey_export_off", reason: "invalid_export_secret" }));
+            }
+          }
+        }
+        const internalUsers = [...new Set([
+          ...team,
+          ...(env.BOT_JOURNEY_INTERNAL_USERS ?? "").split(",").map((value) => value.trim()).filter(Boolean),
+        ])];
+        try {
+          journey = new BotJourney({
+            db, publicUrl, salesUrl, salesSecret, internalUsers,
+            ...(exportSecret ? { exportSecret } : {}),
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+          });
+        } catch (error) {
+          off = { reason: "invalid_config", error: error instanceof Error ? error.message : String(error) };
+        }
+      }
+      if (off) {
+        const line = JSON.stringify({ type: "bot_journey_off", ...off });
+        if (line !== lastJourneyOff) {
+          lastJourneyOff = line;
+          console.error(line);
+        }
+      }
+    }
+
     if (options.mode !== "dispatch") {
     const creditLedger = new CreditLedger({ db, credits });
     const draftsV2 = {
@@ -3052,6 +3106,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     auth = new Auth({
       db,
+      ...(journey ? { journey } : {}),
       background: options.background,
       referrals,
       creators,
@@ -3111,6 +3166,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     let builderRef: Builder | undefined;
     bots = new Bots({
+      ...(journey ? { journey } : {}),
       tierGates,
       copies,
       imageAssets,
@@ -3386,6 +3442,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     opsMcp = (request: Request) => {
       opsMcpImpl ??= createOpsMcp({
         db,
+        journey: { enabled: Boolean(journey), exportConfigured: Boolean(journey?.config.exportSecret) },
         gptCostMultiplier,
         oauth: oauth!,
         team,
@@ -3465,6 +3522,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     }
 
     api = createApi({
+      ...(journey ? { journey } : {}),
       stripePurchases,
       tierGates,
       ...(options.now ? { now: options.now } : {}),
@@ -3776,6 +3834,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     env,
     db,
     rounds,
+    journey,
     blobsStore,
     picturesStore,
     workerd,
@@ -5165,6 +5224,7 @@ export async function handleWorkerRequest(
     !pathname.endsWith("/live") &&
     !pathname.startsWith("/api/billing") &&
     !pathname.startsWith("/api/credits") &&
+    !pathname.startsWith("/journey/") &&
     pathname !== "/api/me" &&
     pathname !== "/healthz" &&
     pathname !== "/healthz/ready";
@@ -6017,7 +6077,7 @@ export async function runWorkerScheduled(
             // The money jobs (src/app/money-tick.ts): every 5 minutes, two past; MONEY_JOBS=off enqueues none.
             ...(moneyJobsMode(env.MONEY_JOBS) !== "off" && moneyTickDue(now) ? [{ body: { kind: "money_tick" as const, at: now.getTime() } }] : []),
             // node.ts's other background rounds (cloudflare-worker/src/worker-rounds.ts).
-            ...roundJobs(now, { twitch: Boolean(node.twitch) }),
+            ...roundJobs(now, { twitch: Boolean(node.twitch), journey: Boolean(node.journey) }),
           ]),
           // When `SCHEDULER` (SchedulerDO) is bound, dynamic DO Alarms replace the 11×5s `schedule_claim` polling jobs!
           ...(env.SCHEDULER

@@ -179,6 +179,19 @@ test('capture and milestones work with no permission cookies or legacy declined 
   }
 });
 
+test('resolver HTTP failures retain their status in bot_journey_failed logs', async t => {
+  const unavailable = new BotJourney({ ...journey.config, fetch: async () => new Response(null, { status: 530 }) });
+  const visitor = randomUUID(), touch = makeTouch(new URL(journey.config.publicUrl), null);
+  const resolve = () => unavailable.resolve(visitor, touch);
+  await assert.rejects(resolve, { name: 'Error', status: 530 });
+  const log = t.mock.method(console, 'error', () => {});
+  await unavailable.safely(resolve);
+  assert.equal(log.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(log.mock.calls[0]!.arguments[0]), {
+    type: 'bot_journey_failed', error: 'Attribution resolver unavailable (530)', status: 530,
+  });
+});
+
 test('foreign origins and fabricated identity cannot create a visitor', async () => {
   const foreign = request(null); foreign.headers.set('origin', 'https://evil.example');
   assert.equal((await journey.capture(foreign, null)).status, 403);

@@ -1,19 +1,18 @@
 # camelBot conversion tracking: handoff to the Google-connected project
 
-Updated 19 October 2026 for automatic bot measurement (export schema 2). This records the Node implementation
-and the proposed connection to Google Ads. Production moved to Workers in November 2026. The Worker has no
-sales resolver or signed conversion outbox wired up, so connecting Google Ads requires a Worker implementation
-and an end-to-end check first. The ops MCP's journey tools can read recorded milestones.
+`camel-bots-worker` routes `/journey/*` to `BotJourney` for visitor capture and signed conversion export
+(schema 2). Discord sign-in, bot publication and server placement record account milestones in Postgres.
+The Google Ads connection still needs an end-to-end production check before bidding is enabled.
 
 ## Task for the Google-connected project
 
-Once export is available on Workers, connect the confirmed camelBot milestones below to Google Ads. Read this document and the implementation in `qaml-ai/camel-bots` together with the sales-site changes in `qaml-ai/camelai-salessite`. Preserve the first-party attribution model and stable event IDs. Use the authenticated outbox as the source of confirmed milestones.
+Connect the confirmed camelBot milestones below to Google Ads. Read this document and the implementation in `qaml-ai/camel-bots` together with the sales-site changes in `qaml-ai/camelai-salessite`. Preserve the first-party attribution model and stable event IDs. Use the authenticated outbox as the source of confirmed milestones.
 
 The preferred connection is a server-side import into Google Ads through the Data Manager API. This keeps a persisted backend milestone as the source and uses captured Google click identifiers directly. GA4 can separately receive a reporting copy, but do not make that copy a second biddable conversion for the same milestone.
 
 Do not assume an existing Google sign-in includes Google Ads or Data Manager permissions. Inspect the actual advertiser account, conversion owner, enabled APIs and authorized scopes first. Keep Google credentials in this connected project, not in browser code or these repositories.
 
-## What the Node implementation recorded
+## Recorded events
 
 | Event | Meaning | Storage / Ads role |
 | --- | --- | --- |
@@ -39,32 +38,30 @@ For an account acquired while tracking was enabled, `first_touch` and `signup_to
 
 No prompts, bot code, bot/server names, Discord user IDs, emails, IP addresses or authentication codes are included in conversion exports. Paths containing resource identifiers become templates. Google client/session IDs are optional observed values, not generated substitutes.
 
-## Legacy first-party configuration
+## Worker configuration
 
 The sales change extended the signed `/api/marketing-attribution/resolve` route to normalized bot routes and supplied
 the latest Google ad touch independently from referrals. The journey tables are `bot_journey_visitors`,
 `bot_journey_accounts` and `bot_journey_events`. The migration also extended OAuth state and added a reporting view,
-`bot_journey_funnel`. The former Node deployment used these settings.
+`bot_journey_funnel`. The Worker sets `BOT_JOURNEY_ENABLED=true` and `BOT_JOURNEY_SALES_URL=https://camelai.com` in `cloudflare-worker/wrangler.jsonc`.
 
 | Variable | Value / purpose |
 | --- | --- |
 | `BOT_JOURNEY_ENABLED` | `true` to enable; absent/false leaves tracking off |
 | `BOT_JOURNEY_SALES_URL` | `https://camelai.com` by default |
-| `BOT_JOURNEY_SALES_SECRET` | The new sales `JOURNEY_BOT_WEBHOOK_SECRET` |
+| `BOT_JOURNEY_SALES_SECRET` | Matches the sales site's `JOURNEY_BOT_WEBHOOK_SECRET`. A missing or invalid value disables tracking. |
 | `BOT_JOURNEY_EXPORT_SECRET` | A different `whsec_` secret, shared only with the Google-connected consumer |
 | `BOT_JOURNEY_INTERNAL_USERS` | Additional comma-separated internal Discord user IDs; the existing ops team is excluded automatically |
 | `VITE_GA4_MEASUREMENT_ID` | Optional build setting for reading IDs from an existing Google tag; it does not install a tag |
 
 For a staging builder, configure its hostname explicitly in sales `JOURNEY_BOT_HOSTS` (comma-separated; production default `bots.camelai.com`). The sales URL must use HTTPS on a camelAI subdomain, or localhost for development. Keep staging credentials and conversion destinations separate.
 
-The former ECS configuration used the Terraform setting `bot_journey_enabled` and the AWS Secrets Manager entries
-`camel-bots/BOT_JOURNEY_SALES_SECRET` and `camel-bots/BOT_JOURNEY_EXPORT_SECRET`. The entries remain on the Worker
-secret sync allowlist. Confirm the status of sales and export consumers before retiring those copies.
+The Worker secret sync supplies both signing keys. Check `GET /journey/config` for capture status.
+`GET /api/ops/journey` and the ops MCP `journey` tool report `enabled` and `export_configured`.
+While capture is enabled, the cron enqueues `journey_retry` on the slow queue every minute to resolve pending touches.
 
-If the integration returns to production, ship it through the [Worker Deploy workflow](../.github/workflows/deploy.yml)
-and configure its [Worker secret bindings](operations/manual-secrets.md). Verify the complete sales → builder →
-Discord sign-in → publish → server placement journey before enabling campaign optimization. Attribution
-verification requires a real Google click ID from that journey.
+After deploy, verify a real Google click ID through sales → builder → Discord sign-in → publish → server placement
+and the signed outbox in production before enabling Google Ads bidding.
 
 ## Automatic collection and export
 
@@ -86,8 +83,8 @@ The public privacy policy checked on 19 October says Google Analytics requires a
 
 ## Read and acknowledge the outbox
 
-The Node endpoint was `POST /journey/conversions`. The example below documents its signing and acknowledgement
-contract for a deployment that provides the outbox.
+Send signed list and acknowledgement requests to `POST https://bots.camelai.com/journey/conversions`.
+With tracking enabled, a missing or invalid export secret returns HTTP 503 while visitor capture continues.
 
 Use Standard Webhooks HMAC-SHA256 headers over the exact UTF-8 request body. The request ID is a new random UUID; timestamp is Unix seconds within five minutes. The key is the decoded base64 suffix after `whsec_`.
 
@@ -160,7 +157,7 @@ Query `select * from bot_journey_funnel` for one row per non-internal account: f
 
 The implementation has tests using every actual bots migration in an isolated PostgreSQL runtime, actual Discord OAuth state with fake Discord responses, and the real sales D1 handlers in a cross-repository integration test. They cover original attribution, paid/organic returns, pending lookup recovery, automatic collection without permission cookies, legacy values, staff, shared browsers, signed requests and duplicate milestones.
 
-This automatic-collection change has not been deployed, connected to Google, or verified against a real Discord authorization and server placement in production. Existing native-Discord/CLI flows with no attributable browser remain unattributed. Browser blockers, cookie deletion and different devices can break anonymous continuity. Local recording failures log `bot_journey_failed` without changing the product action; this is not a claim of lossless telemetry. Monitor that signal and pending resolver rows. Apply normal data retention and access controls to these first-party tables.
+Existing native-Discord/CLI flows with no attributable browser remain unattributed. Browser blockers, cookie deletion and different devices can break anonymous continuity. Local recording failures log `bot_journey_failed` without changing the product action. Resolver HTTP failures include the response status. Monitor that signal and pending resolver rows. Apply normal data retention and access controls to these first-party tables.
 
 ## Official references checked on 19 October 2026
 
