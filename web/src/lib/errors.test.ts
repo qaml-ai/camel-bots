@@ -37,5 +37,7 @@ it("turns every server code into words people can act on", () => {
   for (const code of ["signin_expired", "discord_refused", "invalid_callback", "signin_failed"]) expect(signinErrorText(code)).toMatch(/didn't finish/);
   // A banned account's sign-in, and everything a banned bot is refused.
   expect(signinErrorText("account_banned")).toBe("This account can't use camelBots.");
+  // Discord's 5xx on the code exchange (asked twice): its trouble, not a refusal.
+  expect(signinErrorText("discord_unavailable")).toMatch(/Discord is having trouble/);
   expect(errorText(new ApiError(403, "bot_banned", "This bot is banned by the camelBots team, so it stays off."))).toBe("This bot is banned by the camelBots team, so it stays off.");
 });

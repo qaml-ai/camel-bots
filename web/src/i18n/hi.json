@@ -1536,6 +1536,7 @@
   "Something went wrong. Try again.": "कुछ गलत हुआ। फिर कोशिश करें।",
   "You cancelled on Discord. Sign in whenever you're ready.": "आपने Discord पर रद्द कर दिया। तैयार हों तो साइन इन करें।",
   "Signing in with Discord didn't finish. Try again.": "Discord से साइन इन पूरा नहीं हुआ। फिर कोशिश करें।",
+  "Discord is having trouble right now. Try signing in again in a moment.": "Discord में अभी दिक्कत आ रही है। थोड़ी देर में फिर से साइन इन करने की कोशिश करें।",
   "+{count} each": "+{count} हर एक को",
   "+{count} a person": "+{count} प्रति व्यक्ति",
   "+{count} a server": "+{count} प्रति server",

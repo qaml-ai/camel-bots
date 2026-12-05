@@ -85,6 +85,19 @@ const HOLD_MS = 10 * 60_000;
 export const HOLD_COOKIE = "__Host-camel_hold";
 /** When to ask again after Discord failed a call as the user (a 5xx, or no answer). */
 const DISCORD_RETRY_AFTER_S = 2;
+/**
+ * POST /oauth2/token answered 502, 503 or 504, or not at all: asked once more (2026-12-05: Discord's edge answered
+ * Worker egress 503s with no JSON while its status page was green). A 5xx means Discord didn't consume the code, so
+ * the one retry is safe; if it did, the retry's invalid_grant is reported as it is. Never on a 429 or a page that says
+ * the address is blocked (Cloudflare's 1015, "You are being blocked"): asking again then only deepens it.
+ */
+const TOKEN_RETRY_STATUSES = new Set([502, 503, 504]);
+/** The retry waits this long, jittered (or Discord's Retry-After, when it fits in the 10 s budget). */
+export const TOKEN_RETRY_MS = { min: 250, max: 750 };
+/** The longest Retry-After honoured: more than this and the person is told to try again instead. */
+const TOKEN_RETRY_AFTER_MAX_MS = 3_000;
+/** A page saying the address is blocked or rate limited (Cloudflare's 1015, 1006, 1020): never asked again. */
+const BLOCK_PAGE = /\b10(15|06|07|08|20)\b|you are being (blocked|rate limited)|access denied|rate.?limited/i;
 
 const base64url = (bytes: Buffer) => bytes.toString("base64url");
 
@@ -250,6 +263,34 @@ export function migrateSessionCookie(request: Request, response: Response, auth:
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+/**
+ * A 5xx from POST /oauth2/token, logged (`discord_token_unavailable`) with what says whose answer it was: its
+ * `server`, `cf-ray`, `via`, content type, Retry-After and a Cloudflare error code from its page, never its text.
+ * `blocked`: the page says the address is blocked or rate limited, so it isn't asked again.
+ */
+async function unavailable(response: Response, who: GuardedClass, attempt: number): Promise<{ blocked: boolean; retryAfter: string | null; cfError: string | null }> {
+  const text = await response.text().catch(() => "");
+  const blocked = BLOCK_PAGE.test(text);
+  const cfError = /error(?:\s*code)?[:\s#]*(\d{3,4})\b/i.exec(text)?.[1] ?? null;
+  const header = (name: string) => clip(response.headers.get(name) ?? "", 80) || null;
+  const retryAfter = response.headers.get("retry-after");
+  console.warn(JSON.stringify({
+    type: "discord_token_unavailable", who, attempt, status: response.status, server: header("server"), cfRay: header("cf-ray"), via: header("via"),
+    contentType: header("content-type"), retryAfter: header("retry-after"), cfError, blocked, bytes: text.length, retry: attempt === 1 && !blocked && retryAfterFits(response.headers.get("retry-after")),
+  }));
+  return { blocked, retryAfter, cfError };
+}
+
+/** How long to wait before the one retry: Retry-After when it fits in what's left of the budget, else jittered; null for none. */
+function retryWaitMs(retryAfter: string | null, leftMs: number): number | null {
+  const seconds = retryAfter === null ? NaN : Number(retryAfter);
+  const wait = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : TOKEN_RETRY_MS.min + Math.random() * (TOKEN_RETRY_MS.max - TOKEN_RETRY_MS.min);
+  return wait > TOKEN_RETRY_AFTER_MAX_MS || wait > leftMs - 1_000 ? null : wait;
+}
+
+const retryAfterFits = (retryAfter: string | null) => retryAfter === null || Number(retryAfter) * 1000 <= TOKEN_RETRY_AFTER_MAX_MS;
+const tokenRetryWait = (ms: number | null) => new Promise(resolve => setTimeout(resolve, ms ?? TOKEN_RETRY_MS.min + Math.random() * (TOKEN_RETRY_MS.max - TOKEN_RETRY_MS.min)));
+
 export class Auth {
   private readonly config: AuthConfig;
   private readonly key: Buffer;
@@ -362,12 +403,38 @@ export class Auth {
    * so its /users/@me read can't be refused on purpose by trimming the scopes on Discord's screen).
    */
   private async token(params: Record<string, string>, client: DiscordSigninClient, guard: { who: "web-signin" | "web-refresh"; actor: string }, needs?: string): Promise<Tokens> {
-    const response = await guardedFetch({ ...guard, route: "POST /oauth2/token" }, `${this.apiBase}/oauth2/token`, {
+    // One 10 s budget for both tries: the person is waiting on the callback.
+    const signal = AbortSignal.timeout(10_000), started = Date.now();
+    const send = () => guardedFetch({ ...guard, route: "POST /oauth2/token" }, `${this.apiBase}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...params }),
-      signal: AbortSignal.timeout(10_000),
+      signal,
     });
+    let response: Response, retried = false;
+    try {
+      response = await send();
+    } catch (error) {
+      // Held by the guard, or out of time: as it was. A network failure is asked once more.
+      if (error instanceof DiscordHeldError || signal.aborted) throw error;
+      console.warn(JSON.stringify({ type: "discord_token_unavailable", who: guard.who, attempt: 1, status: null, error: (error as Error).name, retry: true }));
+      await tokenRetryWait(null);
+      retried = true;
+      response = await send();
+    }
+    if (TOKEN_RETRY_STATUSES.has(response.status)) {
+      const first = await unavailable(response, guard.who, retried ? 2 : 1);
+      const wait = first.blocked || retried ? null : retryWaitMs(first.retryAfter, 10_000 - (Date.now() - started));
+      if (wait !== null) {
+        await tokenRetryWait(wait);
+        response = await send();
+      }
+      if (TOKEN_RETRY_STATUSES.has(response.status)) {
+        const last = wait === null ? first : await unavailable(response, guard.who, 2);
+        throw new DiscordAnswerError(503, "discord_unavailable", "Discord is having trouble right now; try again",
+          { status: response.status, error: last.cfError ? `cf_${last.cfError}` : last.blocked ? "blocked" : null }, DISCORD_RETRY_AFTER_S);
+      }
+    }
     if (!response.ok) {
       // Its OAuth `error` tells a wrong client secret (invalid_client) from a used or wrong code (invalid_grant). None
       // when the answer isn't JSON (a proxy's error page, say).

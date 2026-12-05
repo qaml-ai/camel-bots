@@ -1536,6 +1536,7 @@
   "Something went wrong. Try again.": "Une erreur est survenue. Réessayez.",
   "You cancelled on Discord. Sign in whenever you're ready.": "Vous avez annulé sur Discord. Connectez-vous quand vous le souhaitez.",
   "Signing in with Discord didn't finish. Try again.": "La connexion avec Discord n’a pas abouti. Réessayez.",
+  "Discord is having trouble right now. Try signing in again in a moment.": "Discord rencontre des difficultés en ce moment. Réessayez de vous connecter dans un instant.",
   "+{count} each": "+{count} chacun",
   "+{count} a person": "+{count} par personne",
   "+{count} a server": "+{count} par serveur",

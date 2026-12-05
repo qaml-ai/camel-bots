@@ -67,5 +67,6 @@ export function picksHere(error: unknown): boolean {
 export function signinErrorText(code: string): string {
   if (code === "signin_cancelled") return translate("You cancelled on Discord. Sign in whenever you're ready.");
   if (code === "account_banned") return translate("This account can't use camelBots.");
+  if (code === "discord_unavailable") return translate("Discord is having trouble right now. Try signing in again in a moment.");
   return translate("Signing in with Discord didn't finish. Try again.");
 }
