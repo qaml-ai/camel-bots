@@ -1536,6 +1536,7 @@
   "Something went wrong. Try again.": "問題が発生しました。もう一度お試しください。",
   "You cancelled on Discord. Sign in whenever you're ready.": "Discordでキャンセルしました。準備ができたらログインしてください。",
   "Signing in with Discord didn't finish. Try again.": "Discordでのログインが完了しませんでした。もう一度お試しください。",
+  "Discord is having trouble right now. Try signing in again in a moment.": "Discordで現在問題が発生しています。少し待ってからもう一度ログインしてください。",
   "+{count} each": "それぞれ+{count}",
   "+{count} a person": "1人あたり+{count}",
   "+{count} a server": "1サーバーあたり+{count}",

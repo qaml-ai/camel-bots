@@ -1536,6 +1536,7 @@
   "Something went wrong. Try again.": "Algo salió mal. Inténtalo de nuevo.",
   "You cancelled on Discord. Sign in whenever you're ready.": "Cancelaste el inicio de sesión en Discord. Inicia sesión cuando quieras.",
   "Signing in with Discord didn't finish. Try again.": "No se completó el inicio de sesión con Discord. Inténtalo de nuevo.",
+  "Discord is having trouble right now. Try signing in again in a moment.": "Discord está teniendo problemas en este momento. Intenta iniciar sesión de nuevo en un momento.",
   "+{count} each": "+{count} cada uno",
   "+{count} a person": "+{count} por persona",
   "+{count} a server": "+{count} por servidor",

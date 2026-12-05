@@ -501,3 +501,70 @@ test("the Roblox link: held, Discord's step fails as Discord not answering does,
   assert.equal((await guardedFetch({ who: "web-signin", route: "POST /oauth2/token" }, "http://discord.test/", {}, answer(200))).status, 200);
   botsGoOn();
 });
+
+// 2026-12-05: Discord's edge answered the Worker's code exchanges 503 with no JSON (its status page green). A 5xx means
+// the code wasn't consumed: asked once more, and the person told Discord is having trouble, not that it refused.
+const edge503 = (page = "<html><body>upstream connect error</body></html>", headers: Record<string, string> = {}) =>
+  ({ status: 503, body: page, headers: { "content-type": "text/html", server: "cloudflare", "cf-ray": "8f00000000000000-SJC", ...headers } });
+const tokenCalls = () => fake.find("POST", "/oauth2/token").length;
+
+test("token exchange: one 503 is asked once more; the retry's token is used, and no 5xx counts as invalid", async t => {
+  const warn = t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  fake.handler = r => r.path === "/oauth2/token" ? (++calls === 1 ? edge503() : { body: { access_token: "fresh", refresh_token: "next", expires_in: 3600 } }) : undefined;
+  const { auth, session } = signinAuth(fake.url);
+  const before = tokenCalls();
+  assert.equal(await auth.accessToken(session("ana", "good")), "fresh");
+  assert.equal(tokenCalls() - before, 2);
+  const counted = takeDiscordResponses();
+  assert.deepEqual([counted.responses, counted.invalid], [2, 0]);
+  const logged = JSON.parse(warn.mock.calls[0]!.arguments[0] as string);
+  assert.deepEqual([logged.type, logged.status, logged.server, logged.cfRay, logged.blocked, logged.retry], ["discord_token_unavailable", 503, "cloudflare", "8f00000000000000-SJC", false, true]);
+});
+
+test("token exchange: 503 twice fails the sign-in as discord_unavailable (503) at token, not refused", async t => {
+  t.mock.method(console, "warn", () => {});
+  fake.handler = r => r.path === "/oauth2/token" ? edge503() : undefined;
+  const before = tokenCalls();
+  const error = await signinAuth(fake.url).finish("code");
+  assert.ok(error instanceof SigninError);
+  assert.deepEqual([error.status, error.code, error.stage, error.discordStatus], [503, "discord_unavailable", "token", 503]);
+  assert.match(error.message, /Discord is having trouble/);
+  assert.equal(tokenCalls() - before, 2, "one retry, no more");
+  assert.equal(takeDiscordResponses().invalid, 0);
+});
+
+test("token exchange: a retry Discord answers invalid_grant is reported as it is", async t => {
+  t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  fake.handler = r => r.path === "/oauth2/token" ? (++calls === 1 ? edge503() : { status: 400, body: { error: "invalid_grant" } }) : undefined;
+  const error = await signinAuth(fake.url).finish("code");
+  assert.deepEqual([error.code, error.discordStatus, error.discordError], ["discord_refused", 400, "invalid_grant"]);
+  assert.equal(calls, 2);
+});
+
+test("token exchange: a block page, a 429 or a long Retry-After is never asked again", async t => {
+  t.mock.method(console, "warn", () => {});
+  const once = async (answer: () => ReturnType<typeof edge503> | { status: number; body: unknown; headers?: Record<string, string> }) => {
+    fake.handler = r => r.path === "/oauth2/token" ? answer() : undefined;
+    const before = tokenCalls();
+    const error = await signinAuth(fake.url).finish("code");
+    assert.equal(tokenCalls() - before, 1);
+    return error;
+  };
+  const blocked = await once(() => edge503("<html><title>Access denied | discord.com used Cloudflare to restrict access</title>Error code 1015 You are being rate limited</html>"));
+  assert.deepEqual([blocked.code, blocked.discordError], ["discord_unavailable", "cf_1015"]);
+  const limited = await once(() => ({ status: 429, body: { retry_after: 5, global: true }, headers: { "x-ratelimit-scope": "global" } }));
+  assert.equal(limited.code, "discord_refused");
+  const later = await once(() => edge503(undefined, { "retry-after": "30" }));
+  assert.equal(later.code, "discord_unavailable");
+});
+
+test("token exchange: held by the guard, the retry isn't sent either", async t => {
+  t.mock.method(console, "warn", () => {});
+  let calls = 0;
+  fake.handler = r => { if (r.path !== "/oauth2/token") return undefined; calls++; flood("web-refresh"); return edge503(); };
+  const { auth, session } = signinAuth(fake.url);
+  await assert.rejects(auth.accessToken(session("ana", "good")), DiscordHeldError);
+  assert.equal(calls, 1);
+});

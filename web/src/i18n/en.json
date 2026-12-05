@@ -1619,6 +1619,7 @@
   "Something went wrong. Try again.": "Something went wrong. Try again.",
   "You cancelled on Discord. Sign in whenever you're ready.": "You cancelled on Discord. Sign in whenever you're ready.",
   "Signing in with Discord didn't finish. Try again.": "Signing in with Discord didn't finish. Try again.",
+  "Discord is having trouble right now. Try signing in again in a moment.": "Discord is having trouble right now. Try signing in again in a moment.",
   "+{count} each": "+{count} each",
   "+{count} a person": "+{count} a person",
   "+{count} a server": "+{count} a server",
