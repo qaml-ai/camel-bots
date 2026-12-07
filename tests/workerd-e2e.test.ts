@@ -798,7 +798,7 @@ const mainWorker :Workerd.Worker = (
       [
         { sql: "SELECT id, body FROM items ORDER BY id", kind: "query" },
         { sql: "SELECT id FROM _camel_deliveries ORDER BY id", kind: "query" },
-        { sql: "EXPLAIN QUERY PLAN SELECT rowid FROM _camel_deliveries WHERE at < ? LIMIT 250", params: [0], kind: "query" },
+        { sql: "EXPLAIN QUERY PLAN SELECT id FROM _camel_deliveries WHERE at < ? LIMIT 250", params: [0], kind: "query" },
       ],
       true,
     );

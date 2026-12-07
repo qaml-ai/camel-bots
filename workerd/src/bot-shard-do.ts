@@ -33,6 +33,12 @@ export interface BotShardEnv {
   SHARD_ARCHIVE_R2?: R2Bucket;
   /** When "1", execute bare writes directly (1x) instead of O(N^2) runDry replays; explicit ctx.sql.transaction() still stages & rolls back. */
   WORKERD_DIRECT_WRITES?: string;
+  /**
+   * When "1", delivery receipts live in a WITHOUT ROWID `_camel_deliveries` with no `at` index (1 row written per
+   * receipt instead of 3); a shard's rowid table is converted the first time it records one. Turn it on only after
+   * the control plane runs the shape-agnostic prune (`id in (...)`), since an older one prunes by `rowid`.
+   */
+  WORKERD_COMPACT_DELIVERIES?: string;
   /** Optional hard per-shard daily SQLite rowsWritten cap (0 or unset = unlimited). */
   WORKERD_DAILY_MAX_ROWS_WRITTEN?: string;
   /** Optional hard per-shard daily SQLite rowsRead cap (0 or unset = unlimited). */
@@ -1192,8 +1198,15 @@ const DELIVERIES_INDEX_SQL =
 const DELIVERIES_KEPT_MS = 48 * 3600_000;
 const DELIVERIES_PRUNE_INTERVAL_MS = 15 * 60_000;
 const DELIVERIES_PRUNE_EVERY_WRITES = 250;
+// Works on both table shapes (the rowid table with `_camel_deliveries_at`, and the compact WITHOUT ROWID one).
 const DELIVERIES_PRUNE_SQL =
-  "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 250)";
+  "delete from _camel_deliveries where id in (select id from _camel_deliveries where at < ? limit 250)";
+// Compact receipts (WORKERD_COMPACT_DELIVERIES=1): a WITHOUT ROWID table keyed by id and no `at` index, so a receipt
+// costs 1 row written instead of 3 (table row + primary key index + `at` index), and pruning it 1. Pruning scans the
+// table instead of the index: rows read cost a thousandth of rows written, and the table holds 48 hours of receipts.
+const DELIVERIES_COMPACT_TABLE_SQL =
+  "create table if not exists _camel_deliveries (id text primary key not null, at integer not null) without rowid";
+const DELIVERIES_COMPACT_STAGING = "_camel_deliveries_compact";
 
 interface StagedOp {
   sql: string;
@@ -1207,6 +1220,7 @@ export class NativeSqlSession {
   private readonly trusted: boolean;
   private readonly maxStorageBytes: number;
   private readonly directWrites: boolean;
+  private readonly compactDeliveries: boolean;
   private readonly quota: ShardQuotaTracker | undefined;
   private readonly quotaLimits?: QuotaCheckOptions;
   private readonly pendingOps: StagedOp[] = [];
@@ -1227,6 +1241,8 @@ export class NativeSqlSession {
       trusted?: boolean;
       maxStorageBytes?: number;
       directWrites?: boolean;
+      /** Store delivery receipts in the compact WITHOUT ROWID table (DELIVERIES_COMPACT_TABLE_SQL). */
+      compactDeliveries?: boolean;
       quota?: ShardQuotaTracker;
       quotaLimits?: QuotaCheckOptions;
     } = {},
@@ -1236,6 +1252,7 @@ export class NativeSqlSession {
     this.trusted = opts.trusted === true;
     this.maxStorageBytes = Math.min(opts.maxStorageBytes ?? DEFAULT_MAX_STORAGE_BYTES, DEFAULT_MAX_STORAGE_BYTES);
     this.directWrites = opts.directWrites === true;
+    this.compactDeliveries = opts.compactDeliveries === true;
     this.quota = opts.quota;
     this.quotaLimits = opts.quotaLimits;
   }
@@ -1728,6 +1745,46 @@ export class NativeSqlSession {
     return null;
   }
 
+  private execDelivery(sql: string, ...params: SqlParamValue[]): Record<string, unknown>[] {
+    const cursor = this.storage.sql.exec(sql, ...params);
+    try {
+      return cursor.toArray();
+    } finally {
+      this.recordCursor(cursor, "delivery");
+    }
+  }
+
+  /**
+   * Makes `_camel_deliveries` the compact WITHOUT ROWID table (see DELIVERIES_COMPACT_TABLE_SQL), inside the caller's
+   * transaction. A shard that still has the rowid table gets its unexpired receipts copied into a new table, which
+   * then takes the old one's name; dropping the old table drops its `at` index. Receipts are kept as they were, so
+   * deduplication is the same before and after.
+   */
+  private ensureCompactDeliveries(now: number): void {
+    const existing = this.execDelivery(
+      "select sql from sqlite_schema where type = 'table' and name = '_camel_deliveries'",
+    )[0] as { sql?: unknown } | undefined;
+    if (!existing) {
+      this.execDelivery(DELIVERIES_COMPACT_TABLE_SQL);
+      return;
+    }
+    if (/\bwithout\s+rowid\b/i.test(String(existing.sql ?? ""))) {
+      // A control-plane writer from before compact receipts may have added the index back.
+      this.execDelivery("drop index if exists _camel_deliveries_at");
+      return;
+    }
+    this.execDelivery(`drop table if exists ${DELIVERIES_COMPACT_STAGING}`);
+    this.execDelivery(
+      `create table ${DELIVERIES_COMPACT_STAGING} (id text primary key not null, at integer not null) without rowid`,
+    );
+    this.execDelivery(
+      `insert into ${DELIVERIES_COMPACT_STAGING} (id, at) select id, at from _camel_deliveries where at >= ?`,
+      now - DELIVERIES_KEPT_MS,
+    );
+    this.execDelivery("drop table _camel_deliveries");
+    this.execDelivery(`alter table ${DELIVERIES_COMPACT_STAGING} rename to _camel_deliveries`);
+  }
+
   private persistDeliveryInTx(
     delivery: string,
     options?: {
@@ -1739,37 +1796,17 @@ export class NativeSqlSession {
     let initializedDeliveries = false;
     let prunedDeliveriesAt: number | null = null;
     if (!options?.deliveriesReady) {
-      const cCreate = this.storage.sql.exec(DELIVERIES_TABLE_SQL);
-      try {
-        cCreate.toArray();
-      } finally {
-        this.recordCursor(cCreate, "delivery");
-      }
-      const cIdx = this.storage.sql.exec(DELIVERIES_INDEX_SQL);
-      try {
-        cIdx.toArray();
-      } finally {
-        this.recordCursor(cIdx, "delivery");
+      if (this.compactDeliveries) {
+        this.ensureCompactDeliveries(now);
+      } else {
+        this.execDelivery(DELIVERIES_TABLE_SQL);
+        this.execDelivery(DELIVERIES_INDEX_SQL);
       }
       initializedDeliveries = true;
     }
-    const cInsert = this.storage.sql.exec(
-      "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
-      delivery,
-      now,
-    );
-    try {
-      cInsert.toArray();
-    } finally {
-      this.recordCursor(cInsert, "delivery");
-    }
+    this.execDelivery("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", delivery, now);
     if (options?.pruneDeliveries !== false) {
-      const cDelete = this.storage.sql.exec(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
-      try {
-        cDelete.toArray();
-      } finally {
-        this.recordCursor(cDelete, "delivery");
-      }
+      this.execDelivery(DELIVERIES_PRUNE_SQL, now - DELIVERIES_KEPT_MS);
       prunedDeliveriesAt = now;
     }
     return { initializedDeliveries, prunedDeliveriesAt };
@@ -2080,7 +2117,6 @@ function computeShardStats(sql: SqlStorage, preloadedSchema?: ShardSchemaDump): 
   const tablesStats: Record<string, { rowCount: number; sha256: string }> = {};
   let totalRows = 0;
 
-  const CHUNK_SIZE = 500;
   for (const tbl of schema.tables) {
     const meta = getTableMeta(sql, tbl.name, wrMap);
     const hasher = new Sha256();
@@ -2091,20 +2127,14 @@ function computeShardStats(sql: SqlStorage, preloadedSchema?: ShardSchemaDump): 
       const orderCols = (meta.pkColumns.length > 0 ? meta.pkColumns : meta.columns)
         .map((c) => `${quoteIdent(c)} ASC`)
         .join(", ");
-      const baseQuery = `SELECT ${proj} FROM ${quoteIdent(meta.name)} ORDER BY ${orderCols} LIMIT ? OFFSET ?`;
-
-      let offset = 0;
-      for (;;) {
-        const batch = sql.exec(baseQuery, CHUNK_SIZE, offset).toArray();
-        if (batch.length === 0) break;
-        for (const rawRow of batch) {
-          const encoded = decodeExactRow(rawRow, meta.columns.length);
-          hasher.update(JSON.stringify(encoded));
-          hasher.update("\n");
-          rowCount++;
-        }
-        offset += batch.length;
-        if (batch.length < CHUNK_SIZE) break;
+      // One ordered pass, consumed row by row: LIMIT/OFFSET pages re-read every skipped row, so a table of N rows
+      // cost about N²/1000 rows read (a billion for a million-row table) for the same rows in the same order.
+      const cursor = sql.exec(`SELECT ${proj} FROM ${quoteIdent(meta.name)} ORDER BY ${orderCols}`);
+      for (const rawRow of cursor) {
+        const encoded = decodeExactRow(rawRow, meta.columns.length);
+        hasher.update(JSON.stringify(encoded));
+        hasher.update("\n");
+        rowCount++;
       }
     }
 
@@ -2422,6 +2452,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           readOnly,
           maxStorageBytes,
           directWrites,
+          compactDeliveries: this.env.WORKERD_COMPACT_DELIVERIES === "1",
           quota: this.quota.enabledFor(quotaLimits) ? this.quota : undefined,
           quotaLimits,
         })
