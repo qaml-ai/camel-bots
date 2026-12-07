@@ -1,6 +1,6 @@
 import { lockOwnerNotice } from "../app/transfer-schema.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
-import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, tierRank, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import { FOUNDER_IDS, isFounder } from "../app/founders.ts";
 import { LOCAL_CREDIT_TENANT, FOUNDERS_AI_USD, utcMonthStart } from "../app/local-end-user-credits.ts";
 import { OPS_MCP_USERS } from "./mcp.ts";
@@ -441,17 +441,36 @@ type CapacityKind = typeof BOT_CAPACITY_WARNING | typeof BOT_CAPACITY_LIMIT;
 type CapacityCap = "daily_write" | "daily_read" | "event_read" | "storage_bytes";
 const CAPACITY_DAY = "coalesce(e.detail->>'day', to_char(e.at at time zone 'utc', 'YYYY-MM-DD'))";
 
+const count = (n: number) => Math.round(n).toLocaleString("en-US");
+const megabytes = (bytes: number) => `${count(bytes / (1024 * 1024))} MB`;
+
+/** What the bot used against the cap, in words, when the observation recorded it. */
+export function capacityUsage(cap: CapacityCap, tier: PlanTier, value?: number, limit?: number): string {
+  if (!value || !limit) return "";
+  const plan = TIER_LIMITS[tier].name;
+  switch (cap) {
+    case "daily_write": return `Today it saved ${count(value)} changes to its database; ${plan} allows ${count(limit)} a day.`;
+    case "daily_read": return `Today it looked through ${count(value)} database records; ${plan} allows ${count(limit)} a day.`;
+    case "event_read": return `One action looked through ${count(value)} database records; ${plan} allows ${count(limit)} in one action.`;
+    case "storage_bytes": return `Its database holds ${megabytes(value)}; ${plan} allows ${megabytes(limit)}.`;
+  }
+}
+
 export function botCapacityNotice(input: {
   bot: string; botName: string; cap: CapacityCap; level: "warning" | "limit"; tier: PlanTier; enforced?: boolean;
+  /** The usage the observation recorded, and the cap. */
+  value?: number; limit?: number;
 }, publicUrl: string): Notice {
   const storage = input.cap === "storage_bytes";
   const perEvent = input.cap === "event_read";
   const warning = input.level === "warning";
+  const plans = creditsPageUrl(publicUrl);
   const upgrade = {
     free: storage ? "Upgrade to camelBot Plus for 4× storage capacity." : "Upgrade to camelBot Plus for 5× capacity.",
     plus: storage ? "Upgrade to camelBot Pro for 4× storage capacity." : "Upgrade to camelBot Pro for up to 5× more capacity.",
     pro: "Ask camel-builder to optimize how your bot stores and reads data.",
   }[input.tier];
+  const usage = capacityUsage(input.cap, input.tier, input.value, input.limit);
   const activity = storage ? "database storage capacity" : perEvent ? "per-event activity capacity" : "daily activity capacity";
   const capacity = storage ? activity : activity.replace("activity", "database activity");
   const bot = `@${input.botName}`;
@@ -459,15 +478,18 @@ export function botCapacityNotice(input: {
     ? `${bot} ${warning ? "is nearing" : "hit"} its ${activity}`
     : `${bot} reached ${warning ? "80% of " : ""}its ${activity}`;
   const reached = `Your bot ${bot} reached ${warning ? 80 : 100}% of its ${capacity} (${TIER_LIMITS[input.tier].capacityLabel})`;
-  let words = input.enforced ? `${reached}. ${upgrade}` : `${reached}.`;
+  const used = usage ? ` ${usage}` : "";
+  let words = input.enforced ? `${reached}.${used} ${upgrade}` : `${reached}.${used}`;
   if (!warning && input.enforced) {
     const consequence = storage ? "new saves are paused until space is freed or capacity increases"
       : perEvent ? "a heavy action could not finish" : "new database actions are paused until midnight UTC";
-    words = `${reached}, so ${consequence}. ${upgrade}`;
+    const kept = input.cap === "daily_write" ? " Everything it saved is kept, and it can still read it." : input.cap === "daily_read" ? " Everything it saved is kept." : "";
+    words = `${reached}, so ${consequence}.${used}${kept} ${upgrade}`;
   } else if (!storage && !perEvent) {
     words += " It resets at midnight UTC.";
   }
-  return problemNotice(subject, words, input.botName, new URL(`/bots/${input.bot}`, publicUrl).toString(), "Open bot", publicUrl);
+  return problemNotice(subject, words, input.botName, new URL(`/bots/${input.bot}`, publicUrl).toString(), "Open bot", publicUrl,
+    input.enforced && input.tier !== "pro" ? { url: plans, action: "See plans" } : undefined);
 }
 
 /** One free-AI notice per owner and allowance period, claimed under the owner's lock. */
@@ -525,9 +547,10 @@ export function templateUpdateNotice(update: {
 }
 
 /** Names and error text are plain words, not Discord links or HTML. */
-function problemNotice(subject: string, words: string, botName: string, url: string, action: string, publicUrl: string): Notice {
-  return { subject, text: `${escapeMarkdown(words)}\n\n${action}: ${url}\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
-    html: userEmail({ title: subject, preheader: words, publicUrl, body: [heading(subject), paragraph(words), button(url, action)], footer: noticeFooter(botName, publicUrl) }) };
+function problemNotice(subject: string, words: string, botName: string, url: string, action: string, publicUrl: string, also?: { url: string; action: string }): Notice {
+  const more = also ? `\n${also.action}: ${also.url}` : "";
+  return { subject, text: `${escapeMarkdown(words)}\n\n${action}: ${url}${more}\n\nTo stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
+    html: userEmail({ title: subject, preheader: words, publicUrl, body: [heading(subject), paragraph(words), button(url, action), ...(also ? [button(also.url, also.action)] : [])], footer: noticeFooter(botName, publicUrl) }) };
 }
 
 /** Whether a problem is due a notice: enough refusals, and the first long enough ago. */
@@ -1273,16 +1296,20 @@ export class OwnerNotices {
     if (!tierCapacity || tierCapacity.mode === "off") return [];
     const { rows } = await db.query<{
       bot: string; owner: string; bot_name: string; cap: CapacityCap; day: string; kind: CapacityKind; enforced: boolean; first_at: Date;
+      value: number | null; cap_limit: number | null; capacity: string | null;
     }>(`
       with incidents as (
         select e.subject as bot, e.detail->>'cap' as cap, ${CAPACITY_DAY} as day, min(e.at) as first_at,
           case when bool_or(coalesce(e.detail->>'level', 'limit') = 'limit') then $1::text else $2::text end as kind,
-          bool_or((e.detail->>'enforced')::boolean) as enforced
+          bool_or((e.detail->>'enforced')::boolean) as enforced,
+          max((e.detail->>'value')::float8) as value, max((e.detail->>'limit')::float8) as cap_limit
         from ops_events e where e.kind = 'sqlite_cap_observed' and e.at > now() - interval '24 hours'
           and e.detail->>'cap' in ('daily_write', 'daily_read', 'event_read', 'storage_bytes')
         group by 1, 2, 3
       )
-      select i.*, b.owner, d.name as bot_name from incidents i
+      select i.*, b.owner, d.name as bot_name,
+        (select o.capacity from bot_capacity_overrides o where o.bot = i.bot and (o.expires_at is null or o.expires_at > now())) as capacity
+      from incidents i
       join app_bots b on b.bot = i.bot and not b.paused join discord_bots d on d.bot = i.bot
       where not exists (select 1 from permission_notices n where n.bot = i.bot
         and n.incident = i.day || ':' || i.cap and n.kind in (i.kind, $1))
@@ -1291,12 +1318,16 @@ export class OwnerNotices {
     for (const row of rows) {
       // As the caps themselves (src/app/dispatcher.ts): only where they're enforced, never a founder's bot.
       if (isFounder(row.owner) || !tierCapacityEnforced(tierCapacity.mode, row.owner, tierCapacity.team)) continue;
-      const tier = resolvePlanTier ? await resolvePlanTier(row.owner) : await activeOwnerTier(db, row.owner);
+      const owned = resolvePlanTier ? await resolvePlanTier(row.owner) : await activeOwnerTier(db, row.owner);
+      // A bot the team raised (bot_capacity_overrides) is told its raised plan's capacity.
+      const raised = row.capacity === "plus" || row.capacity === "pro" ? row.capacity : null;
+      const tier = raised && tierRank(raised) > tierRank(owned) ? raised : owned;
       due.push({
         bot: row.bot, botName: row.bot_name, owner: row.owner, ...(await this.ownerOf(row.owner)),
         firstAt: row.first_at, channels: [], permission: null, kind: row.kind, incident: `${row.day}:${row.cap}`,
         notice: botCapacityNotice({ bot: row.bot, botName: row.bot_name, cap: row.cap, tier,
-          level: row.kind === BOT_CAPACITY_LIMIT ? "limit" : "warning", enforced: row.kind === BOT_CAPACITY_WARNING || row.enforced }, publicUrl),
+          level: row.kind === BOT_CAPACITY_LIMIT ? "limit" : "warning", enforced: row.kind === BOT_CAPACITY_WARNING || row.enforced,
+          ...(row.value ? { value: Number(row.value) } : {}), ...(row.cap_limit ? { limit: Number(row.cap_limit) } : {}) }, publicUrl),
       });
     }
     return due;

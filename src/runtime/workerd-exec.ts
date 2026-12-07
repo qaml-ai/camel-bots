@@ -25,6 +25,8 @@ export interface WorkerdScopeOptions {
   maxEventRowsRead?: number;
   maxStorageBytes?: number;
   enforceCaps?: boolean;
+  /** Whether the storage cap blocks, when it differs from enforceCaps. */
+  enforceStorage?: boolean;
   capacityLabel?: string;
   /** Host-only reporting context. A server-specific shard reports against its owning bot. */
   capReport?: CapReportContext;

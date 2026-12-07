@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { workerdAvailable, workerdBinary, workerdDistDir } from "../src/runtime/workerd-local.ts";
 import { PGlite } from "@electric-sql/pglite";
-import { Dispatcher, type DispatcherOptions } from "../src/app/dispatcher.ts";
+import { Dispatcher, botCapacity, type BotCapacityOverride, type DispatcherOptions } from "../src/app/dispatcher.ts";
 import { productOptionsFromEnv } from "../src/app/product-env.ts";
 import { migrate, type Db } from "../src/db.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
@@ -17,7 +17,8 @@ import { CfWorkerdExec } from "../src/runtime/cf-workerd-client.ts";
 import { execWebSocketUrl, type WorkerdScopeOptions } from "../src/runtime/workerd-exec.ts";
 import { PLAN_TIERS, TIER_LIMITS, type PlanTier, type TierRolloutMode } from "../src/shared/tiers.ts";
 import { recordCapObserved, reportCapsObserved, setCapObservedSink, setCapWarningSink } from "../src/storage/cap-observed.ts";
-import { checkStorageCeiling, DEFAULT_MAX_STORAGE_BYTES, ShardQuotaTracker, type QuotaCheckOptions, type QuotaStorage, type SqliteCapName } from "../workerd/src/shard-quota.ts";
+import { CAPACITY_REFUSAL } from "../src/runtime/run.ts";
+import { capacityErrorMessage, checkStorageCeiling, DEFAULT_MAX_STORAGE_BYTES, ShardQuotaTracker, type QuotaCheckOptions, type QuotaStorage, type SqliteCapName } from "../workerd/src/shard-quota.ts";
 
 const jargon = /durable object|\bDO\b|sqlite|rows written|rows read|shard|full-table scan/i;
 const caps = ["daily_write", "daily_read", "event_read", "storage_bytes"] as const;
@@ -31,6 +32,11 @@ function quotaScope(tier: PlanTier, enforceCaps?: boolean) {
     capacityLabel: limits.capacityLabel, enforceCaps };
 }
 
+/** What dispatch scopes: as quotaScope, with the storage cap observed only where the others are enforced (ENFORCE_STORAGE_CAP). */
+function dispatchedScope(tier: PlanTier, enforceCaps: boolean) {
+  return { ...quotaScope(tier, enforceCaps), ...(enforceCaps ? { enforceStorage: false } : {}) };
+}
+
 for (const tier of PLAN_TIERS) {
   test(`${tier} overrides all four capacities and blocks only when explicitly enabled`, () => {
     for (const enforce of [undefined, false, true]) {
@@ -38,8 +44,8 @@ for (const tier of PLAN_TIERS) {
       const checks: Array<[SqliteCapName, number, (tracker: ShardQuotaTracker) => void]> = [
         ["daily_write", scope.maxDailyRowsWritten, t => t.checkBeforeWrite(scope.maxDailyRowsWritten, scope)],
         ["daily_read", scope.maxDailyRowsRead, t => {
-          t.recordEvent(0, scope.maxDailyRowsRead - 1, scope);
-          t.checkAfterRead(2, scope);
+          t.recordEvent(0, scope.maxDailyRowsRead, scope);
+          t.checkAfterRead(1, scope);
         }],
         ["event_read", scope.maxEventRowsRead, t => t.checkAfterRead(scope.maxEventRowsRead + 1, scope)],
         ["storage_bytes", scope.maxStorageBytes, t => t.checkStorageBytes(scope.maxStorageBytes, scope.maxStorageBytes, scope)],
@@ -91,6 +97,40 @@ test("warnings and limits have independent daily queues, including post-event cr
   tracker.resetCache();
   tracker.checkStorageBytes(82, 100);
   assert.deepEqual(tracker.drainWarnings().map(o => o.value), [82]);
+});
+
+test("an enforced daily cap lets an event that started under it finish, and refuses the next one before it writes", () => {
+  const tracker = new ShardQuotaTracker(emptyStorage, noLimits);
+  const limits = { ...noLimits, maxDailyRowsWritten: 100, maxDailyRowsRead: 1_000, enforceCaps: true };
+  tracker.recordEvent(90, 900, limits);
+  // The event crosses both daily caps part way: it is observed, not cut off, so none of its writes are left half done.
+  assert.doesNotThrow(() => tracker.checkBeforeWrite(20, limits));
+  assert.doesNotThrow(() => tracker.checkAfterRead(150, limits));
+  assert.deepEqual(tracker.drainObservations().map(o => [o.cap, o.value, o.enforced]), [["daily_write", 110, true], ["daily_read", 1050, true]]);
+  tracker.recordEvent(20, 150, limits);
+  // The next event's first write and first read are refused: it saves nothing.
+  assert.throws(() => tracker.checkBeforeWrite(0, limits), /daily database activity capacity/);
+  assert.throws(() => tracker.checkAfterRead(1, limits), /daily database activity capacity/);
+  // One event alone past the whole allowance is stopped.
+  const fresh = new ShardQuotaTracker(emptyStorage, noLimits);
+  assert.throws(() => fresh.checkBeforeWrite(100, limits), /daily database activity capacity/);
+  assert.throws(() => fresh.checkAfterRead(1_001, limits), /daily database activity capacity/);
+  // Unenforced, nothing is refused.
+  assert.doesNotThrow(() => tracker.checkBeforeWrite(0, { ...limits, enforceCaps: false }));
+});
+
+test("enforceStorage false keeps the storage cap observed while the daily caps block", () => {
+  const tracker = new ShardQuotaTracker(emptyStorage, noLimits);
+  const scope = { ...quotaScope("free", true), enforceStorage: false };
+  assert.doesNotThrow(() => tracker.checkStorageBytes(scope.maxStorageBytes, scope.maxStorageBytes, scope));
+  assert.throws(() => tracker.checkBeforeWrite(scope.maxDailyRowsWritten, scope), /daily database activity capacity/);
+  assert.deepEqual(tracker.drainObservations().map(o => [o.cap, o.enforced]), [["storage_bytes", undefined], ["daily_write", true]]);
+  assert.throws(() => new ShardQuotaTracker(emptyStorage, noLimits).checkStorageBytes(10, 10, { ...scope, enforceStorage: true }), /storage capacity/);
+});
+
+test("every capacity refusal is recognised as the bot's own failure, never a retried host failure", () => {
+  for (const cap of caps) for (const label of [undefined, "Standard", "Scale"]) assert.match(capacityErrorMessage(cap, label), CAPACITY_REFUSAL);
+  assert.doesNotMatch("connection reset by peer", CAPACITY_REFUSAL);
 });
 
 test("daily overrides load persisted usage even with disabled defaults; zero overrides retain configured limits", () => {
@@ -188,10 +228,11 @@ test("both transports serialize tier fields and keep reporting context private; 
   assert.deepEqual(seen, ["bot:limit:daily_read", "bot:warning:event_read", "failed:limit:daily_read", "failed:warning:event_read"]);
 });
 
-function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, resolvePlanTier: DispatcherOptions["resolvePlanTier"], team?: string[], serverStorage = false) {
+function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, resolvePlanTier: DispatcherOptions["resolvePlanTier"], team?: string[], serverStorage = false,
+  overrides: { capacity?: BotCapacityOverride | null; all_bots?: BotCapacityOverride | null } = {}) {
   const scopes: WorkerdScopeOptions[] = [];
   const executor = new CfWorkerdExec({ fetcher: binding({ result: success }) });
-  const db = { query: async (sql: string) => ({ rows: sql.startsWith("select owner from app_bots") ? [{ owner }] : [] }) };
+  const db = { query: async (sql: string) => ({ rows: sql.includes("bot_capacity_overrides") ? [{ owner, capacity: null, all_bots: null, ...overrides }] : [] }) };
   const store = { open: async (bot: string) => ({ bot, backlog: 0, queued: 0, waitingIn: () => 0, sql: {},
     migrate: async () => {}, beginEvent: async () => {}, commitEvent: async () => ({ wrote: false }), abortEvent() {} }) };
   const manifest = serverStorage ? { storage: "server" } : {};
@@ -219,9 +260,32 @@ test("live dispatch resolves the tier and rollout for the execution pool", async
   ];
   for (const [tier, mode, owner, enforce, team] of cases) {
     const { dispatch, db, executor } = dispatcherFixture(owner, mode, async id => { assert.equal(id, owner); return tier; }, team);
-    assert.deepEqual(await dispatch(), { shard: "bot", nativeSql: true, ...quotaScope(tier, enforce), capReport: { db, owner, node: "test-node" } });
+    assert.deepEqual(await dispatch(), { shard: "bot", nativeSql: true, ...dispatchedScope(tier, enforce), capReport: { db, owner, node: "test-node" } });
     executor.close();
   }
+});
+
+test("the team's overrides raise one bot's caps, lift its enforcement, or turn enforcement off for every bot", async () => {
+  const cases: Array<[PlanTier, { capacity?: BotCapacityOverride | null; all_bots?: BotCapacityOverride | null }, PlanTier, boolean]> = [
+    ["free", {}, "free", true],
+    ["free", { capacity: "plus" }, "plus", true],
+    ["free", { capacity: "pro" }, "pro", true],
+    // An override never lowers a bot below its owner's plan.
+    ["pro", { capacity: "plus" }, "pro", true],
+    ["plus", { capacity: "observe" }, "plus", false],
+    // The '*' row is the rollback switch: everyone observed, raised caps kept.
+    ["free", { all_bots: "observe" }, "free", false],
+    ["free", { capacity: "pro", all_bots: "observe" }, "pro", false],
+  ];
+  for (const [tier, overrides, expectedTier, enforce] of cases) {
+    const { dispatch, db, executor } = dispatcherFixture("ordinary", "on", async () => tier, undefined, false, overrides);
+    assert.deepEqual(await dispatch(), { shard: "bot", nativeSql: true, ...dispatchedScope(expectedTier, enforce), capReport: { db, owner: "ordinary", node: "test-node" } },
+      JSON.stringify({ tier, overrides }));
+    executor.close();
+  }
+  // Overrides never make a founder's bot enforced, and do nothing while the rollout is off.
+  assert.deepEqual(botCapacity({ owner: FOUNDER_IDS[0], tier: "free", capacity: "plus" }, "on", []), { tier: "plus", enforceCaps: false });
+  assert.deepEqual(botCapacity({ owner: "ordinary", tier: "free", capacity: "pro" }, "off", []), { tier: "pro", enforceCaps: false });
 });
 
 test("with TIER_GATES on, server dispatch observes Free caps until TIER_CAPACITY covers the owner", async t => {
@@ -234,9 +298,9 @@ test("with TIER_GATES on, server dispatch observes Free caps until TIER_CAPACITY
   const { dispatch, db, executor } = dispatcherFixture("pw_owner", undefined, async () => "free", undefined, true);
   t.after(() => executor.close());
   const expected = { shard: "bot--g123", nativeSql: true, capReport: { bot: "bot", owner: "pw_owner", db, node: "test-node" } };
-  assert.deepEqual(await dispatch(), { ...expected, ...quotaScope("free", false) });
+  assert.deepEqual(await dispatch(), { ...expected, ...dispatchedScope("free", false) });
   process.env.TIER_CAPACITY = "team";
-  assert.deepEqual(await dispatch(), { ...expected, ...quotaScope("free", true) });
+  assert.deepEqual(await dispatch(), { ...expected, ...dispatchedScope("free", true) });
 });
 
 test("tier lookup failure allows dispatch and retries; a cached tier refreshes after 60 seconds", async t => {
@@ -269,6 +333,13 @@ test("each tier and cap has plain owner copy and accurate upgrade or cleanup gui
       if (enforced) assert.match(notice.text, tier === "pro" ? /optimize/ : cap === "storage_bytes" ? /4× storage/ : /5×/);
       else assert.doesNotMatch(notice.text, /upgrade|optimize/i);
       assert.equal(/are paused|could not finish/.test(notice.text), level === "limit" && enforced);
+      // How to upgrade: the plans page, wherever an upgrade is offered.
+      assert.equal(notice.text.includes("https://bots.example/credits"), enforced && tier !== "pro");
+      // The usage, in words, when the observation recorded it.
+      const measured = botCapacityNotice({ bot: "a", botName: "Maple", cap, level, tier, enforced, value: 12_345_678, limit: 10_000_000 }, "https://bots.example");
+      assert.doesNotMatch([measured.subject, measured.html, measured.text].join(" "), jargon);
+      assert.match(measured.text, cap === "storage_bytes" ? /12 MB.*10 MB/ : /12,345,678.*10,000,000/);
+      assert.ok(measured.text.includes(TIER_LIMITS[tier].name));
     }
   }
 });

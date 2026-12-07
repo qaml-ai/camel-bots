@@ -183,9 +183,9 @@ function httpEndpointUrl(baseUrl: string, path: string): string {
 /** Keep connection options and credentials out of execution scopes. */
 export function defaultExecScope(options: WorkerdScopeOptions): WorkerdScopeOptions {
   const { shard, nativeSql, readOnly, delivery, maxDailyRowsWritten, maxDailyRowsRead, maxEventRowsRead,
-    maxStorageBytes, enforceCaps, capacityLabel, capReport } = options;
+    maxStorageBytes, enforceCaps, enforceStorage, capacityLabel, capReport } = options;
   return { shard, nativeSql, readOnly, delivery, maxDailyRowsWritten, maxDailyRowsRead, maxEventRowsRead,
-    maxStorageBytes, enforceCaps, capacityLabel, capReport };
+    maxStorageBytes, enforceCaps, ...(enforceStorage !== undefined ? { enforceStorage } : {}), capacityLabel, capReport };
 }
 
 /** Both transports send the same request parameters. capReport stays with the client. */
@@ -198,6 +198,7 @@ export function applyExecScope(url: URL, scope?: WorkerdScopeOptions): void {
     if (scope?.[key] !== undefined) url.searchParams.set(key, String(scope[key]));
   }
   if (scope?.enforceCaps !== undefined) url.searchParams.set("enforceCaps", scope.enforceCaps ? "1" : "0");
+  if (scope?.enforceStorage !== undefined) url.searchParams.set("enforceStorage", scope.enforceStorage ? "1" : "0");
   if (scope?.capacityLabel) url.searchParams.set("capacityLabel", scope.capacityLabel);
 }
 

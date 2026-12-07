@@ -35,6 +35,9 @@ const argsOf = (index: number) => [
   ["dm_pause", { app: "600000000000000101", reason: "isolated test" }],
   ["dm_resume", { app: "600000000000000101" }],
   ["reward_code_new", { code: `EQUAL_OPS_${index}`, credits: 1, uses: 1, days: 1, reason: "isolated test" }],
+  ["bot_capacity", { action: "set", bot: "*", capacity: "observe", days: 1, reason: "isolated test" }],
+  ["bot_capacity", { action: "list" }],
+  ["bot_capacity", { action: "clear", bot: "*", reason: "isolated test" }],
 ] as const;
 
 test("production access is exactly the three operators and ignores retired environment splits", () => {
@@ -57,7 +60,7 @@ test("all three operators can invoke the same reads and every existing write, wi
       assert.ok(!result.body.result.isError, `${operator} ${name}: ${JSON.stringify(result.body)}`);
     }
     const { rows } = await db.query("select kind from ops_events where detail->>'by'=$1", [operator]);
-    for (const kind of ["support_purchases_read", "support_ledger_read", "team_reply", "support_purchase_reconcile_ok", "reward_code_created", "app_dms_stopped", "app_dms_resumed"]) assert.ok(rows.some(row => row.kind === kind), `${operator} ${kind}`);
+    for (const kind of ["support_purchases_read", "support_ledger_read", "team_reply", "support_purchase_reconcile_ok", "reward_code_created", "app_dms_stopped", "app_dms_resumed", "ops_bot_capacity"]) assert.ok(rows.some(row => row.kind === kind), `${operator} ${kind}`);
   }
   assert.equal(calls,3);
 });
@@ -72,4 +75,24 @@ test("outsiders including previously issued ops tokens cannot read or write; oth
   assert.equal(calls,before);
   assert.equal((await db.query("select count(*)::int as n from reward_codes where code='EQUAL_OPS_99'")).rows[0].n,0);
   assert.equal((await db.query("select count(*)::int as n from support_reply_requests where key='equal-operator-99'")).rows[0].n,0);
+});
+
+test("bot_capacity sets, lists and clears the every-bot rollback switch, and refuses a raise for every bot", async () => {
+  who = operators[1]!;
+  const set = await rpc("bot_capacity", { action: "set", bot: "*", capacity: "observe", reason: "rollback drill" });
+  assert.equal(set.body.result.structuredContent.capacity, "observe");
+  const listed = (await rpc("bot_capacity", { action: "list" })).body.result.structuredContent.overrides;
+  assert.deepEqual(listed.map((row: { bot: string; capacity: string; set_by: string }) => [row.bot, row.capacity, row.set_by]), [["*", "observe", operators[1]]]);
+  assert.equal((await rpc("bot_capacity", { action: "clear", bot: "*", reason: "drill over" })).body.result.structuredContent.cleared, true);
+  assert.deepEqual((await rpc("bot_capacity", { action: "list" })).body.result.structuredContent.overrides, []);
+  const refused = async (args: object) => {
+    const { body } = await rpc("bot_capacity", args);
+    return Boolean(body.error || body.result?.isError);
+  };
+  assert.ok(await refused({ action: "set", bot: "*", capacity: "pro", reason: "no" }));
+  assert.ok(await refused({ action: "set", bot: "no-such-bot", capacity: "plus", reason: "no" }));
+  who = outsider;
+  await rpc("bot_capacity", { action: "set", bot: "*", capacity: "observe", reason: "outsider" });
+  who = operators[0]!;
+  assert.equal((await db.query("select count(*)::int as n from bot_capacity_overrides")).rows[0].n, 0);
 });
