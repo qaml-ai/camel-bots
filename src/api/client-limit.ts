@@ -57,8 +57,8 @@ export class ClientLimit {
 }
 
 /**
- * The client's address: Cloudflare's CF-Connecting-IP (the load balancer takes connections from Cloudflare's ranges
- * only, infra/terraform/alb.tf), else the address the load balancer appended last to X-Forwarded-For, else "local".
+ * The client's address: Cloudflare's CF-Connecting-IP (production is behind Cloudflare), else the address a load
+ * balancer appended last to X-Forwarded-For (a self-hosted node behind one), else "local".
  * Its country, as Cloudflare says it, is countryOf's (src/api/signup-context.ts).
  */
 export function clientIp(request: Request): string {

@@ -5,8 +5,8 @@ plane. `camel-bots-workerd` runs bot code and SQLite in Durable Objects. `camel-
 per-guild containers. The control plane uses PlanetScale Postgres through Hyperdrive and stores blobs in R2.
 [Production Worker settings](../../cloudflare-worker/wrangler.jsonc)
 
-Use the team ops MCP for application diagnostics and Cloudflare for Worker deployments and logs. Operators use the
-[Terraform guard](../../infra/terraform/README.md#plan-and-apply) to manage retained AWS infrastructure.
+Use the team ops MCP for application diagnostics and Cloudflare for Worker deployments and logs. AWS (ECS, RDS,
+S3, SES, CloudWatch) was retired in December 2026; its Terraform was removed from the repo.
 
 ## Runbooks
 
@@ -34,7 +34,6 @@ Use the team ops MCP for application diagnostics and Cloudflare for Worker deplo
 | [builder-eval.md](builder-eval.md) | Before shipping a change to camel-builder's model, thinking level, prompt or tools |
 | [The About me line test](#the-about-me-line-test) | Reading the "Try /camel create" test, or turning it off (`BIO_TEST=off`) |
 | [../ci.md](../ci.md) | CI or Deploy failed; a flaky test |
-| [infra/terraform/README.md](../../infra/terraform/README.md) | Retained AWS infrastructure, its guards, and the former ECS architecture |
 
 ## Who can see what
 
@@ -64,8 +63,8 @@ See the [observability runbook](observability.md) for thresholds and first steps
 
 The ECS-era ALB, task and RDS alarms notified via the `camel-bots-alerts` SNS topic. Until 2026-11-01, the three
 ALB alarms followed the load balancer that the mTLS cutover had already emptied. They missed 1,770 5xx on the
-serving load balancer on 2026-10-24. Worker triage uses the watcher's findings. CloudWatch polling lives in the
-Node runner. [Retained Terraform alarms](../../infra/terraform/README.md#alarms)
+serving load balancer on 2026-10-24. The alarms were retired with AWS in December 2026. Triage uses the watcher's
+findings and no longer polls CloudWatch; earlier `alarm:` occurrences are still listed.
 
 ## Deploys
 
@@ -89,8 +88,7 @@ Node runner. [Retained Terraform alarms](../../infra/terraform/README.md#alarms)
 ## Changing production settings
 
 Change non-secret variables in the relevant Wrangler configuration and ship them through Deploy. Use
-[staged rollouts](staged-rollouts.md) where a feature supports a team-only setting. `infra/apply.sh` plans and
-guards changes to retained infrastructure. [Terraform runbook](../../infra/terraform/README.md#plan-and-apply)
+[staged rollouts](staged-rollouts.md) where a feature supports a team-only setting.
 
 The control plane's `MONEY_JOBS` setting controls scheduled credit operations. `on` runs bounded batches each
 tick, `dry` records the work it would do in the ops MCP `money` tool (`jobs.dry`), and `off` stops enqueueing
@@ -98,9 +96,9 @@ the jobs. [Worker settings](../../cloudflare-worker/wrangler.jsonc)
 
 ## Secrets
 
-Production Worker credentials are secret bindings. The existing sync copies selected Secrets Manager values
-into the control plane's bindings. The regular Deploy workflow does not invoke the sync. See
-[manual secrets](manual-secrets.md) for Worker secret rotation and retained AWS sources.
+Production Worker credentials are secret bindings. AWS Secrets Manager is the store of record:
+`cloudflare-worker/scripts/sync-secrets.sh` copies selected values into the control plane's bindings. The regular
+Deploy workflow does not invoke the sync. See [manual secrets](manual-secrets.md) for Worker secret rotation and their Secrets Manager sources.
 
 The running control plane uses `HYPERDRIVE` for PlanetScale. The GitHub migration job has a separate direct
 `DATABASE_URL` in the GitHub `production` environment. Use the ops MCP for database-backed operations where
@@ -108,9 +106,9 @@ a tool is available.
 
 ## Reviewer accounts
 
-Existing password-based reviewer accounts can sign in. Provisioning and password resets are unavailable at
-zero ECS tasks. The deprecated [reviewer wrapper](../../infra/reviewer.sh) requires ECS Exec. For the
-provisioning gap see `docs/operations/workers-migration-cleanup.md` on `chore/workers-migration-cleanup`.
+Existing password-based reviewer accounts can sign in. Provisioning and password resets are unavailable: they
+ran through ECS Exec, retired with AWS in December 2026. For the provisioning gap see
+`docs/operations/workers-migration-cleanup.md` on `chore/workers-migration-cleanup`.
 
 ## Model settings
 
@@ -143,7 +141,7 @@ applications and weekly videos. The Creators tab shows the same checks beside ea
 | camelRun tenant's definitions | 5,000 (`CAMELRUN_DEFINITIONS_LIMIT`; camelRun's per-tenant limit, 200 until qaml-ai/run#187) | The watcher warns at 80% and alerts at 95% (`camelrun_definitions`), and on any refusal (`agent_definitions`). At the limit releases with new agents fail; `scripts/ops.ts definitions --apply` frees unused ones | 2026-10-30. Why: camelRun's limit. Hits: refusals since #311, none in 7 days. Past it: `scripts/ops.ts definitions --apply` |
 | camelRun tenant's busy agents | None on camelRun's internal tier; else its `maxAgents` for the tenant, or the usage tier's: agents running at once | The watcher warns at 80% and alerts at 95% of the day's peak (`camelrun_busy`), and on its refusals (`camelrun_busy_refused`); turns are refused as busy | 2026-10-30. No limit: our tenant is on camelRun's internal tier since qaml-ai/run#499 (inferred from `busyAgents.limit` null; 2026-10-28), so `camelrun_busy` has nothing to warn of and `busy` is still kept. Refusals, none in 7 days |
 | triage agent | $100 a UTC day, $0.75 a run | triage-agent.md, "Spend" | 2026-10-30. Why: bounds our own agent. Hits: not counted |
-| A node's Postgres connections | 10, `DATABASE_POOL_SIZE` | Per process. All nodes together must stay under the RDS instance's `max_connections` (about 190 on db.t4g.small); through RDS Proxy the proxy may use 90% of it | 2026-10-30. Why: RDS's `max_connections`. Hits: not counted |
+| A node's Postgres connections | 10, `DATABASE_POOL_SIZE` | Per process. All nodes together must stay under the database's `max_connections` (about 190 on the RDS db.t4g.small, retired with AWS in Dec 2026) | 2026-10-30. Why: the database's `max_connections`. Hits: not counted |
 | Inbound webhooks | 10/bot, 100/owner; 256 KB body; 30/hook, 60/bot, 120/owner per minute, and 120 a minute per sender address per node (before the URL is looked up); 2,000/bot and 5,000/owner per UTC day; 20/bot and 100/owner pending | src/app/webhooks.ts. Shared Postgres counters across nodes. 202 after durable acceptance; 429 with Retry-After when full. Normal runtime and AI budgets apply; no outgoing webhook fetches or extra provider charges | 2026-10-30. Why: anyone with a URL can send. Hits: not logged before today. Set ahead of real use; review by 2026-11-29 |
 | `ctx.games.status` | Per node: 60 calls/bot/min, 300/owner/min, 1000 total/min (cache hits included; a refused call counts nowhere); 300 uncached queries/min; 32 in flight; 3 s deadline; 45 s cache, 1024 entries | src/games/status.ts. Public IPs and ports 1024+ only, checked after DNS/SRV and pinned on each connect. TCP/UDP response 64 KiB; FiveM two HTTP bodies of 64 KiB each. Raw output 8 KiB. No AI charge; at the uncached cap at most about 37.5 MiB/min of response bodies through NAT, about $0.002/min at $0.045/GB, plus request/protocol overhead. Limits are node-local and reset on restart. | 2026-10-30. Why: a bridge to anywhere, on our NAT. Hits: not logged before today. Set ahead of real use; review by 2026-11-29 |
 | Feeds (`ctx.feeds`, manifest `feeds`) | 20 per bot, 100 per owner (other people's servers and DMs share 10 per bot, 50 per owner). The 5,000-URL platform cap counts all unwatched URLs and watches with fewer than three consecutive failed polls. Recovering watches count again. At or above the cap, the least recently touched unwatched URL gives way. Reads 30 a minute per owner, 1 MiB a fetch, 50 items kept, 10 events a poll per bot | src/app/feeds.ts. `limit_hit` `feeds`, `feeds_others_bot`, `feeds_others`, `feeds_platform`, `feed_reads`. Each URL polled once for all its bots every 5-15 min (failures back off to 6 h), four at a time per node; `feeds.polls`, `failed_polls`, `last_status` count them, `feed_poll_failed` logs a hash of the URL. Polling has no AI charge; bytes cross the NAT ($0.045/GB): a 1 MiB feed every 10 minutes is about 20 cents a month, less with 304s | 2026-10-30. Why: polling is ours to pay. Hits: not logged before today. Set ahead of real use; review by 2026-11-29. Why: 2026-11-24, other people's servers and DMs could fill a public bot's or its owner's whole limit |
@@ -355,7 +353,7 @@ historical ECS log group was `/ecs/camel-bots` with streams `nodes/…` and `gat
 | `app_commands_restored`, `app_commands_reshaped` | an own app's 5-minute check found its global commands unlike its bot's released ones and overwrote them: `missing`, `extra`, `changed` name the commands (a release's new ones missing; `extra` ones not the bot's: often the owner's own code registering its old commands with the same token). `reshaped`: Discord kept them in another shape than sent (`sent`, `kept`: the first command that differs). The same app restored at every check is a loop: each overwrite makes Discord's apps call its commands outdated |
 | `interaction_unknown_webhook` | a reply, edit or `finalize` through an interaction's webhook that Discord still didn't know after DiscordRest's tries (404, 10015): `ageMs` is the interaction's age when the call started, `attempts` when each try was answered (ms after the call was made). A few hundred ms old: Discord never took the ack (look for the same `interaction` in `interaction_late`); past 15 min: an expired token |
 | `draining`, `drained` | a Node drain (including historical ECS deploys) |
-| `triage_on`, `triage_off`, `triage_write`, `triage_breaker`, `triage_alarm_poll_failed`, `triage_spend_reset` | the triage agent (triage-agent.md, "Reading its record") |
+| `triage_on`, `triage_off`, `triage_write`, `triage_breaker`, `triage_spend_reset` | the triage agent (triage-agent.md, "Reading its record") |
 | `ops_read_token` | a use of the read-only ops token (its id, route, status) |
 | `mcp_session` | the ChatGPT app (or another MCP client) opened a conversation: `method` `initialize` (with the client's own `clientName`, `clientVersion` and `protocol`) or `tools/list`; `owner`, `client` (the OAuth client's registered name, `ChatGPT` say). A connected account with none never opened the app |
 | `mcp_call` | one MCP tools/call: `tool`, `owner`, `client`, `ms`, `outcome` (`ok`; `refused`, answered with what it couldn't do, with its `code`: add_to_channel's private channel, or `credits` for a camel-builder turn its end user's credit stopped, with `status` `refused`, `partial` if it wrote something first, though the client reads `done`; `tool_error` with its `code`: `rate`, `credits`, `token_in_message`, `no_bot`, `no_request`, `not_your_server`, `busy`, `unreachable`, `service_limit`, `invalid_args`, `no_tool`, or an API error's code such as `draft_invalid`; `failed`, ours, with `mcp_tool_failed` beside it). A camel-builder turn's `status` and `request`, `reason` for a failed one (camelRun's code, or `compaction`, `runtime`, `provider_refusal`, `unknown`: never the error's words), `stopped` `turn_limit` for one out of time, and get_builder_reply's `poll` (its number for that request) |

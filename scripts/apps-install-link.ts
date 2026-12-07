@@ -9,8 +9,8 @@
 // the change (PATCH /applications/@me integration_types_config). Scopes and permissions an owner added stay, a Custom
 // URL install link is left alone, and an app already set changes nothing, so it is safe to run twice.
 //
-// Run in a nodes task with ECS Exec (infra/terraform/README.md, "Maintenance scripts"): it needs DATABASE_URL and the
-// token vault's settings (TOKEN_KMS_KEY_ID), which the task has. No token is printed.
+// Run where DATABASE_URL and the token vault's settings (TOKEN_ENCRYPTION_KEY, and TOKEN_KMS_KEY_ID for legacy `kms:`
+// tokens) are set. No token is printed.
 //
 //   node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/apps-install-link.ts [--apply]
 import { createPool } from "../src/db.ts";

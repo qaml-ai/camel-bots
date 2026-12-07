@@ -10,7 +10,7 @@ that connection rejoins. This is the check to run by hand before turning voice o
 
 - camelRun with `AGENT_VOICE=true`, `AGENT_VOICE_REALTIME` naming a provider, a tenant key with that provider's key and an OpenAI key to transcribe with, and a webhook
   endpoint for `voice.*` pointing at the node's `/webhooks/camelrun` (its secret in `CAMELRUN_WEBHOOK_SECRET`).
-- The node with `VOICE=on`, `PUBLIC_URL` and own apps (`TOKEN_KMS_KEY_ID` or the local vault).
+- The node with `VOICE=on`, `PUBLIC_URL` and own apps (`TOKEN_ENCRYPTION_KEY`, the local vault).
 - The voice spike's two test apps (spikes/voice/README.md, "Running it"): **voice-spike-listener** becomes the own app
   under test, **voice-spike-speaker** plays known sentences into the call. Both are already in the **Camel Bots Test**
   server with Connect, Speak and View Channel. Never use the shared camel app or an own app camel already runs for

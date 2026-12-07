@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
  *     node --experimental-strip-types plugins/chatgpt/e2e.ts [https://bots.camelai.com]
  *
  * With --demo it instead makes sure the account has the demo bot the review cases name (greeter), built and
- * published, and keeps it. The password is read from CAMELBOTS_PASSWORD_FILE (as infra/reviewer.sh writes it) or
+ * published, and keeps it. The password is read from CAMELBOTS_PASSWORD_FILE (a 0600 file) or
  * CAMELBOTS_PASSWORD, and never printed; nor is any token.
  */
 const args = process.argv.slice(2);

@@ -16,7 +16,7 @@
  *     relying on ClickHouse ReplacingMergeTree deduplication for any overlap with live dual-write.
  *
  * Environment:
- *   DATABASE_URL, DATABASE_HOST (optional, RDS Proxy)
+ *   DATABASE_URL, DATABASE_HOST (optional)
  *   CLICKHOUSE_URL, CLICKHOUSE_DATABASE (default camel_bots), CLICKHOUSE_USER (default camel_bots), CLICKHOUSE_PASSWORD
  */
 import { pathToFileURL } from "node:url";
@@ -415,7 +415,7 @@ export async function verifyTable(db: Db, ch: ClickHouseClient, table: Analytics
   const tsCol = table === "voice_turns" ? "asked_at" : "at";
   const clampedDays = Math.max(1, Math.trunc(daysBack));
   // Query Postgres one UTC day at a time using indexed [day_start, day_end) bounds and a generous
-  // per-transaction statement_timeout so large tables (20+ GB bot_events) never hit RDS Proxy's 30s timeout.
+  // per-transaction statement_timeout so large tables (20+ GB bot_events) never hit the pool's 30s statement timeout.
   const { rows: spans } = await db.query<{ day: string; day_start: Date; day_end: Date }>(
     `select to_char((now() at time zone 'UTC')::date - n, 'YYYY-MM-DD') as day,
             ((now() at time zone 'UTC')::date - n)::timestamp at time zone 'UTC' as day_start,

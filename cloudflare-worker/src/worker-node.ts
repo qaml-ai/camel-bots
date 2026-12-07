@@ -683,7 +683,7 @@ export interface WorkerEnv {
   [key: string]: unknown;
 }
 
-/** Pure-Workers outgoing email shape (mirrors `src/api/mail.ts` without importing `@aws-sdk/client-sesv2`). */
+/** Pure-Workers outgoing email shape (mirrors `src/api/mail.ts`). */
 export interface WorkerOutgoingMail {
   to: string[];
   from: string;
@@ -754,7 +754,7 @@ function parseEmailAddress(raw: string): string | { address: string; name: strin
   return name ? { address, name } : address;
 }
 
-/** Pure-Workers Cloudflare Email Sending REST mailer (zero `@aws-sdk/client-sesv2`). */
+/** Pure-Workers Cloudflare Email Sending REST mailer. */
 export function createWorkerMailer(
   env: WorkerEnv,
   fetchFn: typeof globalThis.fetch = globalThis.fetch,

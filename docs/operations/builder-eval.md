@@ -69,7 +69,7 @@ With no variant set, the eval node runs what production runs:
   no infrastructure names. A secret counts as set when sync-secrets.sh pushes it. `wrangler secret list` (it needs a
   Cloudflare token) says what the Worker really has, and the eval doesn't read it.
 
-  Until 2026-11-28 the profile read the ECS task definition. ECS has run no tasks since the 2026-11-26 move, and its
+  Until 2026-11-28 the profile read the ECS task definition. ECS ran no tasks after the 2026-11-26 move (AWS retired Dec 2026), and its
   last task definition (camel-bots:807) is stale: evals from 11-26 to 11-28 ran the `full` prompt where the Worker runs
   `lean`, and a GPT credit multiplier of 0.2 where the Worker has 1 (since 2026-11-28).
 - **Every setting accounted for.** `ENV_NAMES` in scripts/builder-eval-profile.ts classifies every environment name

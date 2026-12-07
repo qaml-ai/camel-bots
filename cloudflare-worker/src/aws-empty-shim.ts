@@ -47,15 +47,6 @@ export class KMSClient extends UnsupportedStub {}
 export class EncryptCommand extends UnsupportedStub {}
 export class DecryptCommand extends UnsupportedStub {}
 
-// @aws-sdk/client-sesv2
-export class SESv2Client extends UnsupportedStub {}
-export class SendEmailCommand extends UnsupportedStub {}
-
-// @aws-sdk/client-cloudwatch
-export class CloudWatchClient extends UnsupportedStub {}
-export class DescribeAlarmsCommand extends UnsupportedStub {}
-export class DescribeAlarmHistoryCommand extends UnsupportedStub {}
-
 // esbuild
 export function context(): never {
   unavailable("esbuild.context (use WorkerBuilds)");

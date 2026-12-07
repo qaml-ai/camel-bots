@@ -16,7 +16,7 @@ defaults, see [Settings](#settings) and [The kill switch](#the-kill-switch). For
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called, and, with a token of its own for Pull requests read, its merged pull requests (to link issues to their fixes). |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
-| AWS alarms (Node only) | src/ops/triage-alarms.ts | The ECS deployment read CloudWatch alarms by prefix and kept them as occurrences. See [AWS alarms](#aws-alarms). |
+| AWS alarms (retired) | Removed with AWS in December 2026 | The ECS deployment read CloudWatch alarms by prefix and kept them as occurrences. Recorded `alarm:` occurrences are still read and listed. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. On in production since 2026-10-13. See [Reading the code](#reading-the-code). |
 | The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state`, `triage_report_drafts` (migrations/067 to 071, 075, 076, 078 and 085: triage, problems, alarms, status, alarm history, status checks, live, people, report drafts) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make; draft replies to people's reports; the pull request that last named each issue. |
 
@@ -243,9 +243,10 @@ or start again:
 
 ## AWS alarms
 
-Historical ECS design. The Node implementation turns CloudWatch alarms into triage occurrences and preserves the
-separate immediate SNS email. The Worker uses the watcher's findings and has no CloudWatch poller. See
-[production alerts](README.md#alerts-who-hears-what) for current signals.
+Historical ECS design (AWS retired Dec 2026). The alarm poller and its SNS email were removed with AWS; triage no
+longer polls CloudWatch. `alarm:` occurrences recorded before then are still read and listed. See
+[production alerts](README.md#alerts-who-hears-what) for current signals. The rest of this section describes how the
+poller worked.
 
 **How.** On each tick, with no model, the tool server reads CloudWatch (`DescribeAlarms`, with the task's own role)
 for the alarms whose names start with one of `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and `camelai-agent-runtime-`:

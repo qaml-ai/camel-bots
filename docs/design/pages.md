@@ -1584,15 +1584,15 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
 
 - **No public address.** A picture the bot posts goes to Discord as a file (`attachment://`), so Discord keeps its own
   copy and scans it as any attachment. On a dashboard it shows through a 10-minute presigned link on the bucket's own
-  Amazon host, made for a viewer only where that viewer may read the fetch that names it: the owner, editors and that
+  host, made for a viewer only where that viewer may read the fetch that names it: the owner, editors and that
   server's managers, and members on a member page that shows it (they see it in the server anyway). `pictureHost` is in
   the page view, and the renderer loads links from that host only. Our copies are private.
   Picture paths are cached with that view and deduplicated by data name, path and Image/Message use. Each page keeps
   at most 256 paths and spends at most 4,096 node visits finding them; repeated Window openers are walked once per
   binding and depth. Past either budget, pictures stay unsigned ("Image unavailable"). Use fewer distinct picture
   positions or split the page to show the rest. Hits log `page_picture_paths` or `page_picture_nodes` through `limitHit`.
-- **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
-  `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
+- **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`; in production the R2 bucket
+  `camel-bots-pictures`), so a removed picture is gone at once. Rows in `page_pictures`
   (bot, server, uploader, size, sha256, the moderation answer).
 - **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB and 2048 by
   2048 pixels, sniffs PNG, JPEG, WebP or GIF, and redraws it with sharp in the image's `parse` sandbox (its own user, no

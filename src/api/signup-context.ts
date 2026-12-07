@@ -42,8 +42,8 @@ export async function recordSignupContext(db: Db, team: string[], user: string, 
 }
 
 /**
- * The country `request` came from, as Cloudflare says it (CF-IPCountry; production is behind Cloudflare, and the load
- * balancer takes connections from Cloudflare alone, infra/terraform/alb.tf): an ISO 3166-1 alpha-2 code, uppercase
+ * The country `request` came from, as Cloudflare says it (CF-IPCountry; production is behind Cloudflare): an ISO
+ * 3166-1 alpha-2 code, uppercase
  * (users.country, migrations/124_user_country_locale.sql). Null without one, for XX (Cloudflare doesn't know) and for
  * anything else that isn't two letters (T1, Tor). Only the code is kept, never the address.
  */

@@ -68,11 +68,9 @@ f61d483 and a63f3bb, on main and deployed:
 
 ## If it happens again
 
-```sh
-aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots \
-  --filter-pattern '?"app_gateway_sessions" ?"app_gateway_identifying" ?"app_gateway_closed" ?"app_gateway_fatal" ?"app_needs_token" ?"builder_token_refused"' \
-  --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
-```
+Search the last day of `camel-bots-worker` logs in Cloudflare Workers Observability for `app_gateway_sessions`,
+`app_gateway_identifying`, `app_gateway_closed`, `app_gateway_fatal`, `app_needs_token` and `builder_token_refused`.
+(The CloudWatch log group `/ecs/camel-bots` used in 2026-10 was retired with AWS in December 2026.)
 
 A `remaining` falling fast in `app_gateway_sessions`, or `app_gateway_identify_budget`, points at us. A 4003 on a quiet,
 READY session with one identify points at the token being reset outside camel. `builder_token_refused` shows someone

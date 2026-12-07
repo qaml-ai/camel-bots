@@ -26,11 +26,6 @@ import { Healer } from "../src/ops/healer.ts";
 import { BotProfiler } from "../src/ops/profiler.ts";
 import { voice as opsVoice } from "../src/ops/queries.ts";
 import { MemoryObjectStore, Ownership, type ObjectStore } from "../src/storage/index.ts";
-import {
-  dryRunVersionBlobs,
-  parseBackfillVersionBlobsArgs,
-  runVersionBlobBackfill,
-} from "../scripts/backfill-version-blobs.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
@@ -425,85 +420,6 @@ test("secondary SQL readers hydrate S3-offloaded bot_versions (pages, ops voice,
   } finally {
     registerVersionBlobStore(db, null);
   }
-});
-
-test("backfill-version-blobs: arg parsing, dry-run, upload-only, verify, clear-inline, and corruption guard", async () => {
-  assert.deepEqual(parseBackfillVersionBlobsArgs(["--dry-run"]), { mode: "dry-run", batchSize: 100, concurrency: 16 });
-  assert.deepEqual(parseBackfillVersionBlobsArgs(["--upload-only", "--batch-size=50", "--concurrency=4", "--limit=10"]), {
-    mode: "upload-only", batchSize: 50, concurrency: 4, limit: 10,
-  });
-  assert.throws(() => parseBackfillVersionBlobsArgs([]), /Specify one mode/);
-  assert.throws(() => parseBackfillVersionBlobsArgs(["--dry-run", "--verify"]), /Conflicting modes/);
-
-  const { pool } = await testDatabase();
-  const db = pool();
-  const inlineVersions = new Versions(db);
-  const map = JSON.stringify({ version: 3, sources: ["bot.ts"], names: [], mappings: "AAAA" });
-
-  await inlineVersions.create("bf-a", "script-a1", {}, { sourceMap: map, pages: memberPageTree });
-  await inlineVersions.create("bf-a", "script-a2", {});
-  await inlineVersions.create("bf-b", "script-b1", {}, { pages: memberPageTree });
-
-  // 1. Dry-run
-  const dry = await dryRunVersionBlobs(db);
-  assert.equal(dry.totalRows, 3);
-  assert.equal(dry.inlineRows, 3);
-  assert.equal(dry.inlineWithoutBlobKey, 3);
-  assert.equal(dry.offloadedRows, 0);
-  assert.ok(dry.inlineBytes > 0);
-
-  // 2. Upload-only with small batch size (tests keyset pagination across batches)
-  const objects = new CountingObjectStore();
-  const uploaded = await runVersionBlobBackfill(db, objects, { mode: "upload-only", batchSize: 2, concurrency: 2 });
-  assert.equal(uploaded.scanned, 3);
-  assert.equal(uploaded.uploaded, 3);
-  assert.equal(uploaded.cleared, 0);
-  assert.equal(uploaded.failures.length, 0);
-  assert.equal(uploaded.batches, 2);
-
-  // Inline columns must still be present after --upload-only
-  const afterUpload = await dryRunVersionBlobs(db);
-  assert.equal(afterUpload.inlineWithBlobKey, 3);
-  assert.equal(afterUpload.inlineWithoutBlobKey, 0);
-  assert.equal(afterUpload.offloadedRows, 0);
-
-  // 3. Verify passes on all 3 blobs
-  const verified1 = await runVersionBlobBackfill(db, objects, { mode: "verify", batchSize: 2, concurrency: 2 });
-  assert.equal(verified1.verified, 3);
-  assert.equal(verified1.failures.length, 0);
-
-  // 4. Corruption guard: tamper with bf-b v1 in S3; --clear-inline must NOT clear bf-b v1!
-  await objects.put("bot-versions/bf-b/1.json.gz", encodeVersionBlob({ script: "WRONG-SCRIPT" }));
-  const cleared = await runVersionBlobBackfill(db, objects, { mode: "clear-inline", batchSize: 2, concurrency: 2 });
-  assert.equal(cleared.cleared, 2, "only the 2 matching rows should be cleared");
-  assert.equal(cleared.failures.length, 1);
-  assert.equal(cleared.failures[0]!.bot, "bf-b");
-  assert.match(cleared.failures[0]!.reason, /script mismatch/);
-
-  // Confirm bf-a rows are cleared while bf-b still retains inline script safely!
-  const rows = (await db.query("select bot, version, blob_key, script, source_map, pages from bot_versions order by bot, version")).rows;
-  assert.equal(rows[0].script, null);
-  assert.equal(rows[0].source_map, null);
-  assert.equal(rows[0].pages, null);
-  assert.equal(rows[1].script, null);
-  assert.equal(rows[2].script, "script-b1", "corrupted blob must NEVER have its PG inline script cleared");
-
-  // Fix bf-b blob and re-run clear-inline
-  await objects.put("bot-versions/bf-b/1.json.gz", encodeVersionBlob({ script: "script-b1", pages: memberPageTree }));
-  const cleared2 = await runVersionBlobBackfill(db, objects, { mode: "clear-inline", batchSize: 2, concurrency: 2 });
-  assert.equal(cleared2.cleared, 1);
-  assert.equal(cleared2.failures.length, 0);
-
-  // Final verify + read back via Versions
-  const finalVerify = await runVersionBlobBackfill(db, objects, { mode: "verify", batchSize: 2, concurrency: 2 });
-  assert.equal(finalVerify.verified, 3);
-  assert.equal(finalVerify.failures.length, 0);
-
-  const reader = new Versions(db, { objects });
-  const a1 = await reader.get("bf-a", 1);
-  assert.equal(a1?.script, "script-a1");
-  assert.equal(a1?.sourceMap, map);
-  assert.deepEqual(a1?.pages, memberPageTree);
 });
 
 test("Schedules.nextDueMs() handles empty, paused-only, mixed paused/unpaused, alarm, and past-due schedules", async () => {

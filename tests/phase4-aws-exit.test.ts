@@ -89,7 +89,6 @@ test("cloudflareEmailMailer posts to Cloudflare Email Sending API and MAIL=log s
       CF_ANALYTICS_ACCOUNT_ID: "acct_123",
       CF_ANALYTICS_API_TOKEN: "cf_tok_123",
     },
-    undefined,
     fakeFetch,
   )!;
   assert.equal(picked.from, "camel-bots@mail.camelai.com");
@@ -107,7 +106,6 @@ test("cloudflareEmailMailer posts to Cloudflare Email Sending API and MAIL=log s
   // MAIL=log must still win even when CF_EMAIL_SENDING=true
   const logPicked = mailFromEnv(
     { MAIL: "log", ISSUE_REPORT_FROM: "camel-bots@mail.camelai.com", CF_EMAIL_SENDING: "true", CF_ANALYTICS_ACCOUNT_ID: "acct_123", CF_ANALYTICS_API_TOKEN: "cf_tok_123" },
-    undefined,
     fakeFetch,
   )!;
   const origLog = console.log;

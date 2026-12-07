@@ -65,11 +65,11 @@ and pictures. Workers Analytics Engine (and optionally ClickHouse) holds analyti
 ### Self-hosted / Linux: the Node process
 
 The same control plane also runs as a Node process ([src/app/main.ts](src/app/main.ts), [Dockerfile](Dockerfile)).
-This is how it runs locally and in the tests, and how production ran on AWS ECS until 2026-11; the Terraform for that
-deploy is still in [infra/terraform/](infra/terraform/). In this mode:
+This is how it runs locally, self-hosted and in the tests (production ran this way on AWS until November 2026; AWS
+was retired in December 2026). In this mode:
 
 - Bot code runs in a separate workerd service ([workerd/Dockerfile](workerd/Dockerfile)): the same `BotShardDO` and
-  QuickJS-NG engine on the open-source `workerd` binary, with per-bot SQLite on local disk (or an S3-backed cluster),
+  QuickJS-NG engine on the open-source `workerd` binary, with per-bot SQLite on local disk (or a cluster on S3-compatible storage),
   reached at `WORKERD_URL` with a bearer token (`WORKERD_AUTH_TOKEN`). The tests start a local `workerd` from
   `node_modules` instead ([src/runtime/workerd-local.ts](src/runtime/workerd-local.ts)).
 - The Node image's entrypoint is a small launcher ([sandbox/launcher.c](sandbox/launcher.c)) that runs untrusted
@@ -100,7 +100,6 @@ deploy is still in [infra/terraform/](infra/terraform/). In this mode:
 | [scripts/](scripts/) | Release, migrations, the ops CLI, evals, test runner |
 | [tests/](tests/) | The test suite (`node:test`) |
 | [docs/](docs/) | Design notes, camel-builder's instructions, and the [operations runbooks](docs/operations/README.md) |
-| [infra/](infra/) | The retired AWS deploy's Terraform and scripts |
 | [sandbox/](sandbox/) | The Node image's process launcher |
 
 ## Quickstart
@@ -189,7 +188,7 @@ that matter first:
 | `WORKERD_URL`, `WORKERD_AUTH_TOKEN` | Where bot code runs (Node process) and the token workerd requires. |
 | `PUBLIC_URL`, `DISCORD_CLIENT_SECRET`, `SESSION_SECRET` | Turn on the web app, API, builder tools and sign-in. |
 | `TOKEN_ENCRYPTION_KEY` or `TOKEN_KMS_KEY_ID` | Encrypt bring-your-own apps' bot tokens; needed for own apps. |
-| `OBJECT_STORE_*` | S3-compatible storage (R2 or S3) for bot bundles and snapshots. |
+| `OBJECT_STORE_*` | S3-compatible storage (Cloudflare R2, MinIO, ...) for the Node process's bot bundles and snapshots. |
 | `MAIL` | `log` sends no email, for local runs. |
 
 Product switches (voice, tiers, paid credits, Stripe, referrals, Twitch, Roblox, triage and so on) are off or have
@@ -206,8 +205,9 @@ written expand-only because they ship before the code that uses them ([docs/migr
 To run your own deployment, change the account-specific values in the three `wrangler.jsonc` files (routes,
 Hyperdrive id, bucket names, service names, `vars`), create the resources they bind, and set the Worker secrets
 (`cloudflare-worker/scripts/sync-secrets.sh` lists them). Deploys, rollbacks, settings and secrets are covered in
-[docs/operations/](docs/operations/README.md); [docs/ci.md](docs/ci.md) covers CI. Some of those runbooks still
-describe the AWS deploy.
+[docs/operations/](docs/operations/README.md); [docs/ci.md](docs/ci.md) covers CI. The team keeps secret values in
+AWS Secrets Manager and copies them to the Worker with `sync-secrets.sh`; that is a secret store, not a runtime
+dependency, and any store works for your own deployment.
 
 ## camelRun
 

@@ -29,8 +29,6 @@
   "alias": {
     "@aws-sdk/client-s3": "./src/aws-empty-shim.ts",
     "@aws-sdk/client-kms": "./src/aws-empty-shim.ts",
-    "@aws-sdk/client-sesv2": "./src/aws-empty-shim.ts",
-    "@aws-sdk/client-cloudwatch": "./src/aws-empty-shim.ts",
     "sharp": "./src/aws-empty-shim.ts",
     "esbuild": "./src/aws-empty-shim.ts",
     "ws": "./src/aws-empty-shim.ts",

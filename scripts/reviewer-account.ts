@@ -6,8 +6,8 @@
 //   DATABASE_URL=… node --experimental-strip-types scripts/reviewer-account.ts remove <email>
 //   DATABASE_URL=… node --experimental-strip-types scripts/reviewer-account.ts list
 //
-// `hash` runs where the password is (infra/reviewer.sh keeps it in a 0600 file); `set` runs next to the database (in a
-// nodes task, through ECS Exec), and gets only the hash. The account is a user of its own (`pw_` and 16 hex digits of
+// `hash` runs where the password is (keep it in a 0600 file); `set` runs where DATABASE_URL reaches the database, and
+// gets only the hash. The account is a user of its own (`pw_` and 16 hex digits of
 // its email's sha256), named `name` (default "camelBots reviewer"). Setting a new password signs its password sessions
 // out; removing it deletes the user, with its bots' rows and grants (bots made by it should be deleted first, in the app).
 import { createHash } from "node:crypto";

@@ -42,32 +42,13 @@ function shards(value = "all") {
   return { shardIds: match[1].split(",").map(Number), totalShards: Number(match[2]) };
 }
 
-/** On ECS (Fargate), this container's metadata: its networks, and its image. */
-const ecsMetadata = env.ECS_CONTAINER_METADATA_URI_V4
-  ? await (await fetch(env.ECS_CONTAINER_METADATA_URI_V4)).json() as { Image?: string; ImageID?: string; Networks?: { IPv4Addresses?: string[] }[]; Labels?: Record<string, string> }
-  : undefined;
-
-/** On ECS (Fargate), this task's AZ, for the counts of Discord's invalid requests: without it they go under no AZ. */
-const ecsAz = env.ECS_CONTAINER_METADATA_URI_V4
-  ? await fetch(`${env.ECS_CONTAINER_METADATA_URI_V4}/task`).then(response => response.json() as Promise<{ AvailabilityZone?: string }>).then(task => task.AvailabilityZone, () => undefined)
-  : undefined;
-
-/** On ECS (Fargate), how peers reach this task: its private IPv4, from the task metadata endpoint. */
-function ecsInternalUrl(port: number) {
-  if (!ecsMetadata) return undefined;
-  const { Networks } = ecsMetadata;
-  const address = Networks?.find(network => network.IPv4Addresses?.length)?.IPv4Addresses![0];
-  if (!address) throw new Error("ECS container metadata has no private IPv4 address; set INTERNAL_URL");
-  return `http://${address}:${port}`;
-}
-
 const dir = resolve(env.DATA_DIR ?? "data");
 const port = Number(env.PORT ?? 8080);
-const internalUrl = env.INTERNAL_URL || ecsInternalUrl(port);
-// What this node runs: GIT_SHA, an ECS image tag or revision label, else its short digest (infra/ecs-deploy.sh).
+const internalUrl = env.INTERNAL_URL || undefined;
+// What this node runs: GIT_SHA.
 const release = {
   version: (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }).version,
-  sha: releaseSha(env.GIT_SHA, ecsMetadata),
+  sha: releaseSha(env.GIT_SHA),
 };
 // What published bots do, for the team's dashboard (src/ops/profiler.ts): on production (PUBLIC_URL on bots.camelai.com)
 // or with PROFILER=on; PROFILER=off always turns it off, as does a PROFILER_MONTHLY_USD that isn't a number of dollars
@@ -90,8 +71,8 @@ const whole = (value: string | undefined) => value && /^[1-9]\d{0,5}$/.test(valu
 const triageLimits = {
   ...(whole(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: whole(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
   ...(whole(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: whole(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
-  // TRIAGE_ALARM_BLIP_TIMES (3) and TRIAGE_ALARM_BLIP_MINUTES (10): an alarm that cleared by itself gets an issue once
-  // it fired that many times in a day, or stayed in ALARM that long.
+  // TRIAGE_ALARM_BLIP_TIMES (3) and TRIAGE_ALARM_BLIP_MINUTES (10): an alarm (recorded before AWS was retired) that
+  // cleared by itself gets an issue once it fired that many times in a day, or stayed in ALARM that long.
   ...(whole(env.TRIAGE_ALARM_BLIP_TIMES) ? { alarmBlipTimes: whole(env.TRIAGE_ALARM_BLIP_TIMES)! } : {}),
   ...(whole(env.TRIAGE_ALARM_BLIP_MINUTES) ? { alarmBlipMinutes: whole(env.TRIAGE_ALARM_BLIP_MINUTES)! } : {}),
   // TRIAGE_SIGNAL_PEOPLE (3), TRIAGE_SIGNAL_HOURS (3) and TRIAGE_SIGNAL_QUIET_HOURS (24): a product signal gets an issue
@@ -103,16 +84,7 @@ const triageLimits = {
   // closes once it is below.
   ...(whole(env.TRIAGE_FUNNEL_DROP_PERCENT) && whole(env.TRIAGE_FUNNEL_DROP_PERCENT)! <= 100 ? { funnelDropPercent: whole(env.TRIAGE_FUNNEL_DROP_PERCENT)! } : {}),
 };
-// TRIAGE_ALARM_PREFIXES: the name prefixes (comma separated, 3 characters or more each) of the CloudWatch alarms the
-// triage tools read on each tick, in AWS_REGION, with the task's role (cloudwatch:DescribeAlarms). Unset: none is read.
-const alarmPrefixes = (env.TRIAGE_ALARM_PREFIXES ?? "").split(",").map(prefix => prefix.trim()).filter(prefix => /^[A-Za-z0-9_.-]{3,100}$/.test(prefix));
-const triageAlarms = alarmPrefixes.length && env.AWS_REGION ? { prefixes: alarmPrefixes, region: env.AWS_REGION } : undefined;
 if (env.TRIAGE === "on" && !(triageGitHub && env.PUBLIC_URL)) console.log(JSON.stringify({ type: "triage_off", reason: triageGitHub ? "PUBLIC_URL is not set" : "the GitHub App's credentials are not set" }));
-/** The smoke's release: `<tag>-<family>-r<revision>` on ECS, else the tag. */
-function smokeRelease(sha: string, labels: Record<string, string> | undefined) {
-  const family = labels?.["com.amazonaws.ecs.task-definition-family"], revision = labels?.["com.amazonaws.ecs.task-definition-version"];
-  return family && revision ? `${sha}-${family}-r${revision}` : sha;
-}
 const opsAccess = productionOpsAccess();
 const opsTeam = opsAccess.mcpUsers;
 const { twitchOff, ...product } = productOptionsFromEnv(env);
@@ -162,9 +134,12 @@ console.log(JSON.stringify({
   max: workerdConfig.max,
 }));
 
+// Bot bundles and snapshots: any S3-compatible store (Cloudflare R2, MinIO, ...) at OBJECT_STORE_ENDPOINT, else local
+// files under DATA_DIR.
 function objectStoreFromEnv() {
   const r2Endpoint = env.OBJECT_STORE_ENDPOINT?.trim();
-  const bucket = env.OBJECT_STORE_BUCKET?.trim() || env.S3_BUCKET?.trim();
+  const bucket = env.OBJECT_STORE_BUCKET?.trim();
+  if (bucket && !r2Endpoint) throw new Error("OBJECT_STORE_BUCKET needs OBJECT_STORE_ENDPOINT (an S3-compatible endpoint)");
   if (r2Endpoint && bucket) {
     const client = new S3Client({
       region: env.OBJECT_STORE_REGION?.trim() || "auto",
@@ -175,18 +150,14 @@ function objectStoreFromEnv() {
         secretAccessKey: required("OBJECT_STORE_SECRET_ACCESS_KEY"),
       },
     });
-    console.log(JSON.stringify({ type: "object_store_configured", provider: "r2", bucket, endpoint: r2Endpoint }));
-    return new S3ObjectStore(client, { bucket, prefix: env.OBJECT_STORE_PREFIX ?? env.S3_PREFIX ?? "snapshots/" });
-  }
-  if (env.S3_BUCKET) {
-    return new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" });
+    console.log(JSON.stringify({ type: "object_store_configured", provider: "s3-compatible", bucket, endpoint: r2Endpoint }));
+    return new S3ObjectStore(client, { bucket, prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/" });
   }
   return new FsObjectStore(join(dir, "objects"));
 }
 
 const node = await createNode({
   node: env.NODE_NAME ?? hostname(),
-  ...(ecsAz ? { az: ecsAz } : {}),
   database: databaseUrl(required("DATABASE_URL"), env.DATABASE_HOST),
   objects: objectStoreFromEnv(),
   port,
@@ -213,9 +184,8 @@ const node = await createNode({
   } } : {}),
   ...(vault ? { apps: { vault } } : {}),
   // camel-builder's bug reports are stored and listed in the watcher's daily digest, not emailed one by one (no `to`).
-  // ISSUE_REPORT_FROM and SES send the watcher's, the owner notices', Get help's and email codes' email, each in the SES
-  // configuration set SES_CONFIGURATION_SET when that is set (its bounces and complaints reach support:
-  // infra/terraform/mail.tf). MAIL=log sends none and logs each one's addresses and subject instead (mail_logged), from
+  // ISSUE_REPORT_FROM and Cloudflare Email Sending (CF_EMAIL_*) send the watcher's, the owner notices', Get help's and
+  // email codes' email. MAIL=log sends none and logs each one's addresses and subject instead (mail_logged), from
   // camel-bots@mail.camelai.com by default (src/api/mail.ts, mailFromEnv).
   issueReports: { release, ...mailFromEnv(env) },
   // Get help's requests go to HELP_TO (comma separated; support@camelai.com by default).
@@ -234,11 +204,9 @@ const node = await createNode({
   },
   ...("settings" in profiler ? { profiler: profiler.settings } : {}),
   ...("settings" in categories ? { promptCategories: categories.settings } : {}),
-  // SMOKE_BOT: a team bot (with an agent) whose real agent turn and ctx.ai call each release runs once after it starts,
-  // which infra/ecs-deploy.sh waits for (src/ops/smoke.ts). Unset: no smoke.
-  // Its key is the image's tag and the task definition's family and revision (an app_env change is a new revision of the
-  // same image, and needs its own smoke): what infra/ecs-deploy.sh asks /healthz/smoke for.
-  ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: smokeRelease(release.sha, ecsMetadata?.Labels) } : {}) } } : {}),
+  // SMOKE_BOT: a team bot (with an agent) whose real agent turn and ctx.ai call each release runs once after it starts
+  // (src/ops/smoke.ts), keyed by the release's commit. Unset: no smoke.
+  ...(env.SMOKE_BOT ? { smoke: { bot: env.SMOKE_BOT.trim(), ...(release.sha ? { release: release.sha } : {}) } } : {}),
   // Tell owners when their own app's bot goes offline (src/ops/owner-notices.ts); OWNER_NOTICES=off turns it off.
   // OWNER_TIPS=off turns off only the first-real-users tips (src/ops/first-user-notices.ts).
   ownerNotices: ownerNoticesFromEnv(env),
@@ -246,7 +214,7 @@ const node = await createNode({
     get enabled() { return autoUpdatesFromEnv(env); },
     get batch() { return autoUpdatesBatchFromEnv(env); },
   },
-  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits, ...(triageAlarms ? { alarms: triageAlarms } : {}) } } : {}),
+  ...(env.TRIAGE === "on" && triageGitHub ? { triage: { github: triageGitHub, writes: env.TRIAGE_WRITES === "on" ? "on" as const : env.TRIAGE_WRITES === "off" ? "off" as const : "dry-run" as const, digest: env.TRIAGE_DIGEST === "email", limits: triageLimits } } : {}),
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   pool: workerdPool,

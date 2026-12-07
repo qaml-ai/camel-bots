@@ -30,10 +30,13 @@ numeric. Keep the complete PEM, including its begin and end lines. The app is in
 with Issues read/write access. After deploying the bindings, check triage status and Workers Logs for
 `triage_off` or GitHub authentication errors. See the [triage runbook](triage-agent.md).
 
-## AWS-backed sources
+## The secret store of record
 
-`infra/secrets.sh` manages the AWS copies for retained consumers. For bindings that still use AWS as their
-source, keep the AWS copy in sync with the Worker. The
-[bulk sync script](../../cloudflare-worker/scripts/sync-secrets.sh) copies the values it can read from its AWS
-allowlist into the Worker. Check the full allowlist before using it, since it can update several bindings.
-Writing an AWS value alone leaves the current Worker binding in place.
+AWS Secrets Manager (`camel-bots/<NAME>`, us-west-2) is where the team keeps the values of record. It is a secret
+store only: nothing in production reads it at runtime, and no workflow has AWS credentials. To set or rotate a value
+there, use the AWS console or `aws secretsmanager put-secret-value --secret-id camel-bots/<NAME> --secret-string
+file://<private file>` (never on the command line), then copy it to the Worker with `wrangler secret put` as above, or
+with the [bulk sync script](../../cloudflare-worker/scripts/sync-secrets.sh), which copies every value it can read
+from its allowlist into the Worker. Check the full allowlist before using it, since it can update several bindings.
+Writing a Secrets Manager value alone leaves the current Worker binding in place. (Until December 2026,
+`infra/secrets.sh` wrapped these writes; it was removed with the rest of the AWS infrastructure.)

@@ -2,7 +2,8 @@
  * Counts Discord's answers that count as invalid requests, and keeps this process under Discord's limit on them. Every
  * DiscordRest client in this process adds to it, the shared app's and own apps'; a node writes each minute's counts with
  * its AZ (flushDiscordRequests in src/ops/events.ts), and the watcher's discord_invalid_requests adds them up per AZ.
- * Each AZ has one NAT gateway, so one address (infra/terraform/network.tf), which two to five nodes share.
+ * On the retired ECS deploy each AZ had one NAT gateway, so one address shared by two to five nodes; nodes without an
+ * AZ count together, as one address.
  *
  * Discord's rule (https://docs.discord.com/developers/topics/rate-limits, read 2026-10-31): IP addresses that make too
  * many invalid HTTP requests are temporarily restricted; an invalid request is one answered 401, 403 or 429, the limit

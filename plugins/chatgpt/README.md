@@ -32,7 +32,7 @@ password or a token.
 - **Sign-in.** bots.camelai.com is an OAuth 2.1 server for `/mcp`: protected-resource and authorization-server
   metadata, dynamic client registration (stateless, signed client ids), PKCE S256, rotating refresh tokens,
   revocation, `iss` on the redirect. Its keys derive from `SESSION_SECRET`. The page offers **Sign in with Discord**
-  (everyone) and an email and password form, which only accounts made by `infra/reviewer.sh` can use. There is no
+  (everyone) and an email and password form, which only existing reviewer accounts (made with `scripts/reviewer-account.ts`) can use. There is no
   sign-up and no reset by email. Failed sign-ins are limited per client address (30 in 15 minutes, by Cloudflare's
   CF-Connecting-IP), per address and email (10 in 15 minutes) and, as a backstop, per email (100 in an hour), so no
   one can lock the reviewers out from one address. An unknown email and a wrong password get the same answer. At most
@@ -76,7 +76,7 @@ password or a token.
 ## If SESSION_SECRET changes
 
 The OAuth server's keys derive from `SESSION_SECRET`: client ids are signed with it, and client secrets are made from
-it. Rotating it (`infra/terraform`, a new `random_password`) ends every connection:
+it. Rotating it (a new Worker secret value) ends every connection:
 
 - every web session cookie stops verifying, so everyone signs in again (Discord, or the reviewers' password, which is
   unchanged);
@@ -107,7 +107,7 @@ The package is ready except for the demo video, the domain token and the reviewe
 2. **Identity.** Use the same OpenAI platform org as camelRun (camelQA, "Default project", already verified for app
    submission).
 3. **Reviewer account.** Use an existing password account and verify it can sign in at
-   `https://bots.camelai.com/auth/password`. The legacy [reviewer wrapper](../../infra/reviewer.sh) required a
+   `https://bots.camelai.com/auth/password`. The legacy reviewer wrapper (`infra/reviewer.sh`, removed with AWS in December 2026) required a
    running ECS task. Provisioning and resets need an operator decision, and the team ops MCP currently has no
    reviewer-account tool.
    Keep the password in the password manager. Then create the demo bot the review cases use (greeter, built and
@@ -150,9 +150,9 @@ The package is ready except for the demo video, the domain token and the reviewe
    `plugin.json` and upload the ZIP again.
 9. **Submit** for review with the attestations. Once approved, select Publish.
 
-Keep the reviewer account, its password and greeter for later reviews. **Password rotation does not work yet:**
-`infra/reviewer.sh` needs a running ECS task to reach the database and every `camel-bots` service is idle since the move
-to Workers, so the wrapper exits without doing anything. Do not plan a rotation around it. Reviewer provisioning and
+Keep the reviewer account, its password and greeter for later reviews. **Password rotation has no tooling yet:**
+the old wrapper (`infra/reviewer.sh`) needed an ECS task and was removed with AWS in December 2026. `scripts/reviewer-account.ts`
+can still hash a password and set it where `DATABASE_URL` reaches the database. Reviewer provisioning and
 rotation are a follow-up (see [the migration audit](../../docs/operations/workers-migration-cleanup.md)); the account
 tooling added for scanners covers a different account type. After publication OpenAI rescans the server daily; tool
 changes go live after its checks, with no new ZIP.

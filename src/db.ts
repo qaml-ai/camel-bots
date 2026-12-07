@@ -14,8 +14,8 @@ export type Sql = pg.PoolClient;
 export const MIGRATIONS = fileURLToPath(new URL("../migrations", import.meta.url));
 
 /**
- * DATABASE_URL with DATABASE_HOST, when set, as its host: production's RDS Proxy (infra/terraform/rds-proxy.tf), with
- * the URL's login, database and TLS settings.
+ * DATABASE_URL with DATABASE_HOST, when set, as its host (a pooler or proxy in front of the database), with the URL's
+ * login, database and TLS settings.
  */
 export function databaseUrl(url: string, host?: string): string {
   if (!host) return url;
@@ -24,26 +24,21 @@ export function databaseUrl(url: string, host?: string): string {
   return parsed.toString();
 }
 
-/** An RDS Proxy endpoint (`<name>.proxy-<id>.<region>.rds.amazonaws.com`). */
-const RDS_PROXY = /\.proxy-[a-z0-9]+\.[a-z0-9-]+\.rds\.amazonaws\.com$/i;
-
 /**
  * A pool of DATABASE_POOL_SIZE connections (10 by default) per process, unless `options.max` says, built to abandon a
  * dead database in seconds (a Multi-AZ failover, a reboot) rather than wait on it:
  * - a connection that isn't ready in 5 s fails (the kernel's own connect timeout is about 2 minutes);
  * - TCP keepalive notices a peer that went away while a connection sat idle;
- * - the server stops a statement at 30 s (a startup parameter, except through RDS Proxy, which does not recognize it
- *   there and whose init query sets it instead: infra/terraform/rds-proxy.tf), and the client stops waiting at 35 s,
- *   for when the server can't answer;
+ * - the server stops a statement at 30 s (a startup parameter), and the client stops waiting at 35 s, for when the
+ *   server can't answer;
  * - a client whose connection failed is dropped, not handed out again (`withClient`), and its error is logged
  *   rather than crashing the process.
  */
 export function createPool(connectionString: string, options: Omit<pg.PoolConfig, "connectionString"> = {}): Db {
   const size = Number(process.env.DATABASE_POOL_SIZE || 10);
   if (!Number.isInteger(size) || size < 1) throw new Error(`DATABASE_POOL_SIZE is a whole number of connections, not ${JSON.stringify(process.env.DATABASE_POOL_SIZE)}`);
-  const proxied = RDS_PROXY.test(new URL(connectionString).hostname);
   const pool = new pg.Pool({
-    connectionString, max: size, ...(proxied ? {} : { statement_timeout: 30_000 }), query_timeout: 35_000,
+    connectionString, max: size, statement_timeout: 30_000, query_timeout: 35_000,
     connectionTimeoutMillis: 5_000, keepAlive: true, keepAliveInitialDelayMillis: 10_000, ...options,
   });
   // An idle client whose connection drops emits 'error' on the pool; unheard, that would crash the process.

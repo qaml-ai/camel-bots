@@ -1,13 +1,12 @@
-import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
-
 /**
  * Email out of camel-bots: issue reports, the watcher's alerts and digest, owner notices, help requests and email
- * codes. Through Amazon SES in production, or logged (`logMailer`, MAIL=log) where nothing may be sent. SES takes no
- * idempotency key, so a caller that tries again delivers at least once.
+ * codes. Through Cloudflare Email Sending (`cloudflareEmailMailer`), or logged (`logMailer`, MAIL=log) where nothing
+ * may be sent. (Amazon SES was used until AWS was retired in December 2026.) The send takes no idempotency key, so a
+ * caller that tries again delivers at least once.
  */
 export interface OutgoingMail {
   to: string[];
-  /** `name <address>` or a bare address: one SES's identity verifies. */
+  /** `name <address>` or a bare address, on a domain the sending service verifies. */
   from: string;
   subject: string;
   text: string;
@@ -15,39 +14,12 @@ export interface OutgoingMail {
   html?: string;
   cc?: string[];
   replyTo?: string[];
-  /** SES message tags, to match its feedback (bounces, complaints) to what was sent. */
+  /** Message tags, to match feedback (bounces, complaints) to what was sent, where the sender supports them. */
   tags?: Record<string, string>;
   /** More headers, by name (List-Unsubscribe, say). */
   headers?: Record<string, string>;
 }
 export interface Mailer { send(mail: OutgoingMail, signal: AbortSignal): Promise<void> }
-
-/**
- * Amazon SES (v2), with the task's AWS credentials and AWS_REGION: `from` must be an address its identity verifies.
- * `configurationSet` (SES_CONFIGURATION_SET): every message is sent in it, so its event destinations get the bounces
- * and complaints (camel-bots-mail sends them to support: infra/terraform/mail.tf); without it SES forwards them to the
- * sender only. The task's role must allow sending in it, and it must exist, or every send fails.
- */
-export function sesMailer(client = new SESv2Client({}), { configurationSet }: { configurationSet?: string } = {}): Mailer {
-  return {
-    async send(mail, signal) {
-      await client.send(new SendEmailCommand({
-        FromEmailAddress: mail.from,
-        ...(configurationSet ? { ConfigurationSetName: configurationSet } : {}),
-        Destination: { ToAddresses: mail.to, ...(mail.cc?.length ? { CcAddresses: mail.cc } : {}) },
-        ...(mail.replyTo?.length ? { ReplyToAddresses: mail.replyTo } : {}),
-        ...(mail.tags ? { EmailTags: Object.entries(mail.tags).map(([Name, Value]) => ({ Name, Value })) } : {}),
-        Content: {
-          Simple: {
-            Subject: { Data: mail.subject, Charset: "UTF-8" },
-            Body: { Text: { Data: mail.text, Charset: "UTF-8" }, ...(mail.html ? { Html: { Data: mail.html, Charset: "UTF-8" } } : {}) },
-            ...(mail.headers ? { Headers: Object.entries(mail.headers).map(([Name, Value]) => ({ Name, Value })) } : {}),
-          },
-        },
-      }), { abortSignal: signal });
-    },
-  };
-}
 
 function parseEmailAddress(raw: string): string | { address: string; name: string } {
   const trimmed = raw.trim();
@@ -117,28 +89,23 @@ export function logMailer(): Mailer {
 }
 
 /**
- * The node's mailer and sender from its environment (src/app/main.ts; README, "Run locally"). MAIL=log: logged, from
- * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise Cloudflare Email Sending when CF_EMAIL_SENDING=true (or
- * CF_EMAIL_API_TOKEN is set), else SES from ISSUE_REPORT_FROM in SES_CONFIGURATION_SET when that is set. Neither: no
- * email (what would be sent is stored only).
+ * The node's mailer and sender from its environment (src/app/main.ts; README, "Run it locally"). MAIL=log: logged, from
+ * ISSUE_REPORT_FROM or camel-bots@mail.camelai.com. Otherwise Cloudflare Email Sending from ISSUE_REPORT_FROM when
+ * CF_EMAIL_SENDING=true (or CF_EMAIL_API_TOKEN is set) and an account id and API token are set. Neither: no email
+ * (what would be sent is stored only).
  */
 export function mailFromEnv(
   env: Record<string, string | undefined>,
-  client?: SESv2Client,
   fetchFn?: typeof globalThis.fetch,
 ): { from: string; mailer: Mailer } | undefined {
   if (env.MAIL === "log") return { from: env.ISSUE_REPORT_FROM || "camel-bots@mail.camelai.com", mailer: logMailer() };
   if (!env.ISSUE_REPORT_FROM) return undefined;
   const cfEmailEnabled = env.CF_EMAIL_SENDING === "true" || Boolean(env.CF_EMAIL_API_TOKEN?.trim());
-  if (cfEmailEnabled) {
-    const accountId = env.CF_EMAIL_ACCOUNT_ID?.trim() || env.CF_ANALYTICS_ACCOUNT_ID?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim();
-    const apiToken = env.CF_EMAIL_API_TOKEN?.trim() || env.CF_ANALYTICS_API_TOKEN?.trim();
-    if (accountId && apiToken) {
-      return { from: env.ISSUE_REPORT_FROM, mailer: cloudflareEmailMailer({ accountId, apiToken, fetchFn }) };
-    }
-  }
-  const configurationSet = env.SES_CONFIGURATION_SET?.trim();
-  return { from: env.ISSUE_REPORT_FROM, mailer: sesMailer(client, configurationSet ? { configurationSet } : {}) };
+  if (!cfEmailEnabled) return undefined;
+  const accountId = env.CF_EMAIL_ACCOUNT_ID?.trim() || env.CF_ANALYTICS_ACCOUNT_ID?.trim() || env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = env.CF_EMAIL_API_TOKEN?.trim() || env.CF_ANALYTICS_API_TOKEN?.trim();
+  if (!accountId || !apiToken) return undefined;
+  return { from: env.ISSUE_REPORT_FROM, mailer: cloudflareEmailMailer({ accountId, apiToken, fetchFn }) };
 }
 
 /** The sender as people see it: `camel bots <address>` (an address that has a name already keeps it). */

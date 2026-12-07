@@ -4,7 +4,7 @@ This is the October 2026 ECS audit. For production Worker releases and rollback,
 
 For operators and contributors. This lists every path where a deploy, a node replacement or a gateway restart can lose
 a Discord event or a bot's work, or apply it twice, and what guards each one. The audit was written on 2026-10-09 from
-the code at 86eaeba, `infra/terraform` and CloudWatch (`/ecs/camel-bots`) for that day's 20 deploys.
+the code at 86eaeba, `infra/terraform` (since removed) and CloudWatch (`/ecs/camel-bots`) for that day's 20 deploys.
 
 ## How a deploy runs
 

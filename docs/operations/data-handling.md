@@ -38,7 +38,7 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `camel_create_runs` (src/discord/bio-test.ts, the About me line test) | No: who ran /camel create (their camelBots user id), the server it ran in, whether Camel's app was there, what its About me ended with, and whether it made their account | The server: **90 days**, then cleared by the watcher's daily job (`forgetCreateRunServers`). The rest: no time limit; the user id is cleared when their account is deleted | n/a |
 | `discord_sent`, `discord_gateway_events` | No: ids only | 30 days, 1 day | n/a |
 | `preview_runs` | What the owner typed into their own test panel, not Discord members' messages | Newest 300 a bot | Yes |
-| The bot's own database (SQLite, `ctx.sql`/`kv`; changesets in `bot_log`, snapshots in S3) | Only what the owner's code saves | As long as the bot exists: the owner's data, which the owner can export (`GET /api/bots/{id}/export`) | Yes |
+| The bot's own database (SQLite, `ctx.sql`/`kv`; changesets in `bot_log`, snapshots in R2) | Only what the owner's code saves | As long as the bot exists: the owner's data, which the owner can export (`GET /api/bots/{id}/export`) | Yes |
 | camelRun: `ctx.ai` runs (src/app/ai.ts) | The prompt the bot's code builds, which may include message text | 60 seconds after the run ends (`retentionSeconds`, camelRun's minimum) | n/a |
 | camelRun: `ctx.decide` decisions (src/app/ai.ts) | The states the bot's code asks about (often message text) and its questions | Not kept: camelRun logs neither states nor answers (only counts, sizes and costs), and TypeSafe, the decision model's provider, is zero data retention | n/a |
 | camelRun: bot agents (`ctx.agent.send`) | What the bot's code sends them | Until 30 days idle (7 days for a preview's); camelRun purges a deleted agent within about a minute | Yes |
@@ -52,8 +52,8 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 
 See [Worker observability](observability.md) for production logs.
 
-Backups: RDS automated backups hold all of the Postgres tables above for **14 days**; the snapshots bucket is
-versioned, so a deleted snapshot is recoverable for **30 days**. After those windows deleted data is gone.
+Backups: under AWS, RDS automated backups held all of the Postgres tables above for **14 days**, and the S3 snapshots
+bucket was versioned for **30 days**. Both were retired with AWS in December 2026.
 
 ## Voice recordings
 
@@ -97,8 +97,9 @@ it, is the bot owner's responsibility: the publish card says so.
   `failures` tool: grouped errors, and up to 2 inputs a group in a safe shape (src/ops/heal.ts `safeInput`): a command's
   options, a button's or form's values and fields, a schedule's name and data, files as name, type and size; a message
   as its length and attachments' metadata only, never its text; never who sent it. Raw payloads stay team only.
-- **Operators** (production AWS access): the database, through IAM only. RDS is not public; storage is encrypted at
-  rest (RDS, S3 AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
+- **Operators**: the database (PlanetScale Postgres; the control plane reaches it through Hyperdrive). Under AWS
+  (retired Dec 2026) it was reached through IAM only, RDS was not public, and storage was encrypted at rest (RDS, S3
+  AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
 - **Model providers**, only when a bot uses `ctx.ai` (or `ctx.decide`, below) or agents, and camel-builder's conversations: the bots' model
   (`BOT_MODEL`) and camel-builder's (`BUILDER_MODEL`) through OpenRouter, and the bots' fallback on Azure OpenAI with
   `store: false`. Every definition, agent and run camel-bots makes on camelRun sets `dataCollection: "deny"`
@@ -182,7 +183,7 @@ from About, Terms or Privacy; the report's existing daily address hash and reten
 
 ## Deletion
 
-- Deleting a bot (web app or camel-builder) deletes its database (live and preview, S3 snapshots included), its
+- Deleting a bot (web app or camel-builder) deletes its database (live and preview, stored snapshots included), its
   payloads, logs, events, agents, versions, schedules and preview data (`Bots.remove`, src/api/bots.ts). The days it
   was used and the day it went live stay, anonymized, so retention counts the bots people gave up on: within one
   watcher round (about 5 minutes) its `bot_days` and `bot_lifetimes` rows lose the bot's id (a random one instead, not
@@ -209,7 +210,7 @@ Webhook bodies (raw bytes, base64), bounded headers and query parameters use `ev
 Successful and given-up webhook rows lose their payload immediately. Normal retries last 14 minutes;
 a held claim from an interrupted live node expires after at most 56 minutes, plus a sweep interval.
 The remaining random inbox key, bot and kind last at most 24 hours. The receiver logs no body, query,
-signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The load balancer's access logs (S3, 90 days, operators only: infra/terraform/alb.tf) do record request paths, URL tokens included; a URL seen there is rotated. Self-heal samples contain metadata only.
+signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The AWS load balancer's access logs (S3, 90 days, operators only) recorded request paths, URL tokens included; they were retired with AWS in December 2026. Self-heal samples contain metadata only.
 Preview requests record only the hook name, not the test body or headers. Bot authors can still explicitly
 save payloads in their database, log them, or send them to AI; normal bot data and log retention then applies.
 
