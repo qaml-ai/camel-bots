@@ -2180,10 +2180,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
   route("POST", "/api/autocomplete-session", async (request, _params, context) => {
     const user = signedIn(context).user.id;
-    if (!config.autocomplete) throw new ApiError(503, "autocomplete_unavailable", "Autocomplete isn't set up on this server");
     if (!autocompleteSessions.take(user)) {
       throw new ApiError(429, "rate_limited", "Too many autocomplete session requests. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     }
+    if (!config.autocomplete) return ok(S.AutocompleteSession, { enabled: false as const });
     const session = await createAutocompleteBrowserSession(config.autocomplete, user, request.headers.get("origin"));
     return ok(S.AutocompleteSession, session);
   });
@@ -2689,7 +2689,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     summary: "A file to attach to the user's next message to camel-builder (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded): saved in camel-builder's workspace, and named in the message by its path (the chat's send data `files: [{path, name}]`), which tells camel-builder of it (and, to a model that can't see pictures, what a picture shows)",
   },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
-  { method: "POST", path: "/api/autocomplete-session", summary: "A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer", response: S.AutocompleteSession },
+  { method: "POST", path: "/api/autocomplete-session", summary: "A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer, or { enabled: false } when autocomplete is not configured", response: S.AutocompleteSession },
   { method: "GET", path: "/api/builder/briefs/{briefId}", summary: "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.", response: S.ManagerBriefState },
   { method: "POST", path: "/api/builder/briefs/{briefId}/stop", summary: "Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise.", status: 204 },
   { method: "GET", path: "/api/builder/secret-requests/{requestId}", summary: "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only", response: S.SecretRequest },

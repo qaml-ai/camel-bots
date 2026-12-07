@@ -1531,7 +1531,7 @@ export const mockApi: Api = {
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 
   async autocompleteSession() {
-    throw new ApiError(503, "autocomplete_unavailable", "Autocomplete is not enabled in mock mode.");
+    return { enabled: false as const };
   },
   async builder() {
     await latency();

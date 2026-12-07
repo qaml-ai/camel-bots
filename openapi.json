@@ -7362,7 +7362,7 @@
     },
     "/api/autocomplete-session": {
       "post": {
-        "summary": "A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer",
+        "summary": "A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer, or { enabled: false } when autocomplete is not configured",
         "operationId": "postApiAutocompletesession",
         "responses": {
           "200": {
@@ -13382,27 +13382,46 @@
         ]
       },
       "AutocompleteSession": {
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": "string",
-            "description": "Short-lived browser session token for HyperWrite Autocomplete"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "Short-lived browser session token for HyperWrite Autocomplete"
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Unix seconds when the browser session expires"
+              },
+              "expires_in": {
+                "type": "number",
+                "description": "Remaining lifetime in seconds calculated on the server"
+              }
+            },
+            "required": [
+              "token",
+              "expires_at",
+              "expires_in"
+            ]
           },
-          "expires_at": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991,
-            "description": "Unix seconds when the browser session expires"
-          },
-          "expires_in": {
-            "type": "number",
-            "description": "Remaining lifetime in seconds calculated on the server"
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ],
+                "description": "Autocomplete is not configured on this server"
+              }
+            },
+            "required": [
+              "enabled"
+            ]
           }
-        },
-        "required": [
-          "token",
-          "expires_at",
-          "expires_in"
         ]
       },
       "Dictation": {

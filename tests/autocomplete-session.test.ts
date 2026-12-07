@@ -149,7 +149,15 @@ test("POST /api/autocomplete-session enforces CSRF, exact Origin, and configured
 
   const unconfigured = makeApi({ autocomplete: undefined });
   const unavailable = (await unconfigured.postSession({ "x-requested-with": "fetch", origin: "https://bots.camelai.com" }))!;
-  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.status, 200);
+  assert.equal(unavailable.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await unavailable.json(), { enabled: false });
+
+  // Signed-out callers still get 401 even when autocomplete is not configured.
+  const unconfiguredSignedOut = makeApi({ session: null, autocomplete: undefined });
+  const denied = (await unconfiguredSignedOut.postSession({ "x-requested-with": "fetch", origin: "https://bots.camelai.com" }))!;
+  assert.equal(denied.status, 401);
+  assert.equal(denied.headers.get("cache-control"), "no-store");
 });
 
 test("POST /api/autocomplete-session mints session with fresh upstream headers, opaque user_id, and transit-adjusted expires_in", async () => {

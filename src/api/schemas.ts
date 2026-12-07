@@ -658,11 +658,16 @@ export const BuilderSession = z.object({
   expiresAt: z.number().describe("Unix ms"),
   endpoint: z.string().describe("The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint })"),
 }).meta({ id: "BuilderSession" });
-export const AutocompleteSession = z.object({
-  token: z.string().describe("Short-lived browser session token for HyperWrite Autocomplete"),
-  expires_at: z.number().int().describe("Unix seconds when the browser session expires"),
-  expires_in: z.number().describe("Remaining lifetime in seconds calculated on the server"),
-}).meta({ id: "AutocompleteSession" });
+export const AutocompleteSession = z.union([
+  z.object({
+    token: z.string().describe("Short-lived browser session token for HyperWrite Autocomplete"),
+    expires_at: z.number().int().describe("Unix seconds when the browser session expires"),
+    expires_in: z.number().describe("Remaining lifetime in seconds calculated on the server"),
+  }),
+  z.object({
+    enabled: z.literal(false).describe("Autocomplete is not configured on this server"),
+  }),
+]).meta({ id: "AutocompleteSession" });
 export const Dictation = z.object({ text: z.string().describe("What was said; empty when nothing was") }).meta({ id: "Dictation" });
 
 export const BuilderFile = z.object({

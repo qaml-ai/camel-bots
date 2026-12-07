@@ -6,7 +6,12 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatMessage as BuilderChatMessage } from "@camelai/run/chat";
 import { AutocompleteError, type AutocompleteClient, type CompletionRequest, type SuggestionInput } from "@hyperwrite/autocomplete";
 import type { Bot } from "@/api";
-import { AUTOCOMPLETE_SYSTEM_PROMPT, buildAutocompleteAdditionalContext, toAutocompleteMessages } from "./autocomplete";
+import {
+  AUTOCOMPLETE_SYSTEM_PROMPT,
+  buildAutocompleteAdditionalContext,
+  createBuilderAutocompleteClient,
+  toAutocompleteMessages,
+} from "./autocomplete";
 import { Composer } from "./composer";
 
 vi.mock("@/api", () => ({
@@ -126,9 +131,11 @@ function mountComposer(options: {
   };
   const pressKey = (key: string, init: KeyboardEventInit = {}) => {
     const el = textarea();
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
     flushSync(() => {
-      el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+      el.dispatchEvent(event);
     });
+    return event;
   };
 
   return { host, root, renderProps, textarea, typeText, pressKey, sent, getValue: () => latestValue };
@@ -237,6 +244,115 @@ describe("buildAutocompleteAdditionalContext", () => {
   });
 });
 
+describe("createBuilderAutocompleteClient optional & failure resilience", () => {
+  it("disables permanently on { enabled: false } without retrying or throwing", async () => {
+    let sessionCalls = 0;
+    let fetchCalls = 0;
+    const onDisabled = vi.fn();
+    const client = createBuilderAutocompleteClient({
+      getSession: async () => {
+        sessionCalls++;
+        return { enabled: false as const };
+      },
+      fetch: async () => {
+        fetchCalls++;
+        return new Response("{}");
+      },
+      onDisabled,
+    });
+
+    await client.warmSession();
+    expect(sessionCalls).toBe(1);
+    expect(onDisabled).toHaveBeenCalledTimes(1);
+
+    // Subsequent warmSession / getSuggestions / getAvailability calls never retry.
+    await client.warmSession();
+    const suggestions = await client.getSuggestions({
+      requestId: "00000000-0000-4000-8000-000000000001",
+      prefix: "Hello ",
+      contextKey: "u:c:b",
+      messages: [],
+      allowPartial: false,
+      trigger: "word_boundary",
+      signal: new AbortController().signal,
+    });
+    const availability = await client.getAvailability();
+
+    expect(suggestions).toEqual([]);
+    expect(availability.status).toBe("unavailable");
+    expect(sessionCalls).toBe(1);
+    expect(fetchCalls).toBe(0);
+  });
+
+  it("fails silently and cools down on session-mint failures, upstream 5xx, timeouts, and network errors", async () => {
+    let nowMs = 10_000;
+    let sessionCalls = 0;
+    let fetchCalls = 0;
+    let mode: "session-fail" | "upstream-500" | "network-fail" | "timeout" = "session-fail";
+
+    const client = createBuilderAutocompleteClient({
+      now: () => nowMs,
+      failureCooldownMs: 30_000,
+      timeoutMs: 30,
+      getSession: async () => {
+        sessionCalls++;
+        if (mode === "session-fail") throw new Error("503 service unavailable");
+        return { token: "tok", expires_at: 2_000_000_000, expires_in: 600 };
+      },
+      fetch: async (_url, init) => {
+        fetchCalls++;
+        if (mode === "upstream-500") return new Response("upstream down", { status: 500 });
+        if (mode === "network-fail") throw new TypeError("Failed to fetch");
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      },
+    });
+
+    const req = () => ({
+      requestId: "00000000-0000-4000-8000-000000000002",
+      prefix: "Hello ",
+      contextKey: "u:c:b",
+      messages: [] as const,
+      allowPartial: false,
+      trigger: "word_boundary" as const,
+      signal: new AbortController().signal,
+    });
+
+    // 1. Session-mint failure enters cooldown; repeated calls within 30s do not spam retries.
+    await client.warmSession();
+    expect(sessionCalls).toBe(1);
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(sessionCalls).toBe(1);
+    expect(fetchCalls).toBe(0);
+
+    // 2. After cooldown expires, upstream 500 fails silently and enters cooldown.
+    nowMs += 31_000;
+    mode = "upstream-500";
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(sessionCalls).toBe(2);
+    expect(fetchCalls).toBe(1);
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(fetchCalls).toBe(1);
+
+    // 3. After cooldown expires, network error fails silently and enters cooldown.
+    nowMs += 31_000;
+    mode = "network-fail";
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(fetchCalls).toBe(2);
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(fetchCalls).toBe(2);
+
+    // 4. After cooldown expires, timeout fails silently and enters cooldown.
+    nowMs += 31_000;
+    mode = "timeout";
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(fetchCalls).toBe(3);
+    expect(await client.getSuggestions(req())).toEqual([]);
+    expect(fetchCalls).toBe(3);
+  });
+});
+
 describe("Composer HyperWrite Autocomplete integration", () => {
   it("shows a visible gray suggestion after a word + space and accepts one word on Tab", async () => {
     const mock = makeMockClient({
@@ -292,8 +408,10 @@ describe("Composer HyperWrite Autocomplete integration", () => {
     view.typeText("Third ");
     await vi.waitFor(() => expect(mock.getSuggestions).toHaveBeenCalledTimes(3));
 
-    // Typing and sending remain completely functional.
+    // Typing and sending remain completely functional, and Tab is not swallowed when no suggestion is shown.
     view.typeText("Still works fine");
+    const tabEvent = view.pressKey("Tab");
+    expect(tabEvent.defaultPrevented).toBe(false);
     view.pressKey("Enter");
     expect(view.sent).toEqual(["Still works fine"]);
   });

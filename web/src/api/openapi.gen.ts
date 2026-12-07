@@ -2506,7 +2506,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer */
+        /** A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer, or { enabled: false } when autocomplete is not configured */
         post: operations["postApiAutocompletesession"];
         delete?: never;
         options?: never;
@@ -4255,6 +4255,12 @@ export interface components {
             expires_at: number;
             /** @description Remaining lifetime in seconds calculated on the server */
             expires_in: number;
+        } | {
+            /**
+             * @description Autocomplete is not configured on this server
+             * @enum {boolean}
+             */
+            enabled: false;
         };
         Dictation: {
             /** @description What was said; empty when nothing was */

@@ -1,16 +1,39 @@
 import type { ChatMessage as BuilderChatMessage } from "@camelai/run/chat";
-import { createAutocompleteClient, type AutocompleteClient, type BrowserSession, type ChatMessage as AutocompleteChatMessage } from "@hyperwrite/autocomplete";
-import { api, type Bot } from "@/api";
+import {
+  AutocompleteError,
+  createAutocompleteClient,
+  type AutocompleteClient,
+  type AutocompleteErrorCode,
+  type BrowserSession,
+  type ChatMessage as AutocompleteChatMessage,
+} from "@hyperwrite/autocomplete";
+import { api, type AutocompleteSession, type Bot } from "@/api";
 import { slugName } from "@/lib/naming";
 import { splitUserMessage } from "@/lib/preview-news";
 import { managerNotice } from "@/lib/workers";
 
 export const AUTOCOMPLETE_BASE_URL = "https://autocomplete.dev";
+/** Cooldown after a session-mint or upstream transport/5xx failure to prevent retry spam. */
+export const AUTOCOMPLETE_FAILURE_COOLDOWN_MS = 60_000;
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_MESSAGE_CONTENT_LENGTH = 10_000;
 const MAX_DESCRIPTION_LENGTH = 160;
 const MAX_CHANNEL_NAMES = 5;
 const MAX_OTHER_BOTS = 8;
+
+const CREDIT_ERROR_CODES = new Set<AutocompleteErrorCode>([
+  "credits_exhausted",
+  "credits_pending",
+  "credits_paused",
+  "credits_unavailable",
+]);
+
+class AutocompleteDisabledError extends Error {
+  constructor() {
+    super("Autocomplete is disabled");
+    this.name = "AutocompleteDisabledError";
+  }
+}
 
 /**
  * Product-level writing guidance for HyperWrite Autocomplete (`system_prompt`, <= 2,000 chars).
@@ -119,12 +142,109 @@ export function toAutocompleteMessages(messages: readonly BuilderChatMessage[]):
   return completed.slice(-MAX_HISTORY_MESSAGES);
 }
 
-/** Create a direct-to-HyperWrite autocomplete client backed by the app's authenticated session route. */
+export interface BuilderAutocompleteClientOptions {
+  getSession?: () => Promise<AutocompleteSession>;
+  onDisabled?: () => void;
+  failureCooldownMs?: number;
+  now?: () => number;
+  baseUrl?: string;
+  fetch?: typeof globalThis.fetch;
+  timeoutMs?: number;
+}
+
+/**
+ * Create a direct-to-HyperWrite autocomplete client backed by the app's authenticated session route.
+ * Treats `{ enabled: false }` as terminally disabled (zero retries) and backs off silently on
+ * transient session/upstream failures so autocomplete never disrupts typing or spams retries.
+ */
 export function createBuilderAutocompleteClient(
-  getSession: () => Promise<BrowserSession> = () => api.autocompleteSession(),
+  options: BuilderAutocompleteClientOptions = {},
 ): AutocompleteClient {
-  return createAutocompleteClient({
-    baseUrl: AUTOCOMPLETE_BASE_URL,
-    getSession,
+  const fetchSession = options.getSession ?? (() => api.autocompleteSession());
+  const failureCooldownMs = options.failureCooldownMs ?? AUTOCOMPLETE_FAILURE_COOLDOWN_MS;
+  const now = options.now ?? Date.now;
+
+  let disabled = false;
+  let cooldownUntil = 0;
+
+  const isCoolingDown = () => cooldownUntil > 0 && now() < cooldownUntil;
+  const enterCooldown = (ms = failureCooldownMs) => {
+    const duration = Math.max(0, ms);
+    if (duration > 0) cooldownUntil = Math.max(cooldownUntil, now() + duration);
+  };
+  const markDisabled = () => {
+    if (disabled) return;
+    disabled = true;
+    cooldownUntil = 0;
+    options.onDisabled?.();
+  };
+
+  const inner = createAutocompleteClient({
+    baseUrl: options.baseUrl ?? AUTOCOMPLETE_BASE_URL,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    async getSession(): Promise<BrowserSession> {
+      if (disabled) throw new AutocompleteDisabledError();
+      const result = await fetchSession();
+      if ("enabled" in result) {
+        markDisabled();
+        throw new AutocompleteDisabledError();
+      }
+      return result;
+    },
   });
+
+  return {
+    async warmSession() {
+      if (disabled || isCoolingDown()) return;
+      try {
+        await inner.warmSession();
+      } catch (error) {
+        if (disabled || error instanceof AutocompleteDisabledError) return;
+        if (error instanceof AutocompleteError && error.code === "aborted") return;
+        enterCooldown(error instanceof AutocompleteError && error.retryAfterMs ? error.retryAfterMs : failureCooldownMs);
+      }
+    },
+    async getSuggestions(request) {
+      if (disabled || isCoolingDown()) return [];
+      try {
+        return await inner.getSuggestions(request);
+      } catch (error) {
+        if (disabled || error instanceof AutocompleteDisabledError) return [];
+        if (error instanceof AutocompleteError) {
+          if (error.code === "aborted") throw error;
+          if (CREDIT_ERROR_CODES.has(error.code)) throw error;
+          enterCooldown(error.code === "rate_limited" && error.retryAfterMs ? error.retryAfterMs : failureCooldownMs);
+          return [];
+        }
+        enterCooldown();
+        return [];
+      }
+    },
+    async getAvailability(opts) {
+      if (disabled || isCoolingDown()) {
+        return { status: "unavailable", retry_after_seconds: 300 };
+      }
+      try {
+        return await inner.getAvailability(opts);
+      } catch (error) {
+        if (disabled || error instanceof AutocompleteDisabledError) {
+          return { status: "unavailable", retry_after_seconds: 300 };
+        }
+        if (error instanceof AutocompleteError && error.code === "aborted") throw error;
+        enterCooldown();
+        return { status: "unavailable", retry_after_seconds: 300 };
+      }
+    },
+    resetSession() {
+      disabled = false;
+      cooldownUntil = 0;
+      inner.resetSession();
+    },
+    dispose() {
+      disabled = true;
+      cooldownUntil = 0;
+      inner.dispose();
+    },
+  };
 }

@@ -78,12 +78,19 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
   const [dismissed, setDismissed] = useState<string | null>(null);
   const pendingCaret = useRef<number | null>(null);
   const names = useMemo(() => bots.map((bot) => bot.name), [bots]);
+  const [serverDisabled, setServerDisabled] = useState(false);
+  useEffect(() => {
+    setServerDisabled(false);
+  }, [userId, autocompleteClient]);
   const ownedClient = useMemo(
-    () => (autocompleteClient || !userId ? null : createBuilderAutocompleteClient()),
+    () =>
+      autocompleteClient || !userId
+        ? null
+        : createBuilderAutocompleteClient({ onDisabled: () => setServerDisabled(true) }),
     [autocompleteClient, userId],
   );
   const client = autocompleteClient ?? ownedClient;
-  const eligible = !!client && autocompleteEnabled;
+  const eligible = !!client && autocompleteEnabled && !serverDisabled;
   // Reset session on cleanup/account change without permanently disposing the client under React StrictMode.
   useEffect(() => {
     if (!client) return;
