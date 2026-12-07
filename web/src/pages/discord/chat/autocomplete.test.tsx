@@ -184,9 +184,11 @@ describe("Composer HyperWrite Autocomplete integration", () => {
     });
     const view = mountComposer({ client: mock.client });
 
-    expect(mock.warmSession).toHaveBeenCalledTimes(1);
+    // Does not eagerly call /api/autocomplete-session on mount before the user engages the composer.
+    expect(mock.warmSession).not.toHaveBeenCalled();
 
     view.typeText("Hello ");
+    expect(mock.warmSession).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => {
       const ghost = view.host.querySelector("[data-typeahead-suggestion]");
       expect(ghost?.textContent).toBe("world from camel");

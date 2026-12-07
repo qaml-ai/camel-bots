@@ -83,7 +83,7 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
     if (!client) return;
     return () => client.resetSession();
   }, [client]);
-  useEffect(() => {
+  const warmAutocomplete = useCallback(() => {
     if (!client || !eligible) return;
     void client.warmSession().catch(() => {});
   }, [client, eligible]);
@@ -225,6 +225,7 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
               aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
               aria-invalid={tooLong || undefined}
               aria-describedby={tooLong ? `${list}-long` : undefined}
+              onFocus={warmAutocomplete}
               onChange={(event) => {
                 onChange(event.target.value);
                 setCaret(event.target.selectionStart);
