@@ -3573,6 +3573,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }
         : {}),
       publicUrl,
+      ...(publicAliases.length ? { publicAliases } : {}),
       discord: {
         clientId: sharedAppId || "0",
         clientSecret: discordClientSecret,

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
 import {
   AUTOCOMPLETE_SESSIONS_PER_MINUTE,
@@ -16,6 +17,7 @@ function makeApi(options: {
   session?: typeof SESSION | null;
   autocomplete?: AutocompleteConfig;
   publicUrl?: string;
+  publicAliases?: string[];
   now?: () => number;
 } = {}) {
   const publicUrl = options.publicUrl ?? "https://bots.camelai.com";
@@ -27,14 +29,15 @@ function makeApi(options: {
     ideas: {},
     directory: {},
     publicUrl,
+    ...(options.publicAliases ? { publicAliases: options.publicAliases } : {}),
     discord: { clientId: "1", clientSecret: "s" },
     ...(options.now ? { now: options.now } : {}),
     ...(options.autocomplete ? { autocomplete: options.autocomplete } : {}),
   } as unknown as ApiConfig;
   const handle = createApi(config);
-  const postSession = (headers: Record<string, string> = {}, body?: unknown) =>
+  const postSession = (headers: Record<string, string> = {}, body?: unknown, baseUrl = publicUrl) =>
     handle(
-      new Request(`${publicUrl}/api/autocomplete-session`, {
+      new Request(`${baseUrl}/api/autocomplete-session`, {
         method: "POST",
         headers,
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -291,4 +294,74 @@ test("POST /api/autocomplete-session enforces per-user rate limiting", async () 
   const limited = (await postSession({ "x-requested-with": "fetch", origin: "https://bots.camelai.com" }))!;
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get("retry-after")) >= 1);
+});
+
+test("POST /api/autocomplete-session accepts bots-next.camelai.com across CSRF and exact-origin checks", async () => {
+  const wranglerRaw = readFileSync(new URL("../cloudflare-worker/wrangler.jsonc", import.meta.url), "utf8");
+  const match = /"AUTOCOMPLETE_WEBSITE_ORIGIN"\s*:\s*"([^"]+)"/.exec(wranglerRaw);
+  assert.ok(match, "wrangler.jsonc should declare AUTOCOMPLETE_WEBSITE_ORIGIN");
+  const parsedConfig = autocompleteConfigFromEnv({
+    AUTOCOMPLETE_API_KEY: "test-server-key",
+    AUTOCOMPLETE_WEBSITE_ORIGIN: match[1],
+  });
+  assert.deepEqual(parsedConfig?.allowedOrigins, [
+    "https://bots.camelai.com",
+    "https://bots-next.camelai.com",
+  ]);
+
+  const forwardedOrigins: string[] = [];
+  const { postSession } = makeApi({
+    publicUrl: "https://bots.camelai.com",
+    publicAliases: ["https://bots-next.camelai.com"],
+    autocomplete: {
+      ...parsedConfig!,
+      fetch: async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as { origin: string };
+        forwardedOrigins.push(body.origin);
+        return new Response(
+          JSON.stringify({ token: "hw_tok", expires_at: 1_900_000_000, expires_in: 300 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    },
+  });
+
+  const nextRes = (await postSession(
+    { "x-requested-with": "fetch", origin: "https://bots-next.camelai.com" },
+    undefined,
+    "https://bots-next.camelai.com",
+  ))!;
+  assert.equal(nextRes.status, 200);
+  assert.equal(nextRes.headers.get("cache-control"), "no-store");
+
+  const primaryRes = (await postSession({
+    "x-requested-with": "fetch",
+    origin: "https://bots.camelai.com",
+  }))!;
+  assert.equal(primaryRes.status, 200);
+  assert.deepEqual(forwardedOrigins, [
+    "https://bots-next.camelai.com",
+    "https://bots.camelai.com",
+  ]);
+
+  // Unlisted origin still fails CSRF; alias omitted from AUTOCOMPLETE_WEBSITE_ORIGIN still fails exact-origin check.
+  const evilRes = (await postSession({ "x-requested-with": "fetch", origin: "https://evil.example" }))!;
+  assert.equal(evilRes.status, 403);
+  assert.equal((await evilRes.json() as { error: { code: string } }).error.code, "csrf");
+
+  const primaryOnly = makeApi({
+    publicUrl: "https://bots.camelai.com",
+    publicAliases: ["https://bots-next.camelai.com"],
+    autocomplete: {
+      apiKey: "test-server-key",
+      websiteOrigin: "https://bots.camelai.com",
+    },
+  });
+  const notAllowedRes = (await primaryOnly.postSession(
+    { "x-requested-with": "fetch", origin: "https://bots-next.camelai.com" },
+    undefined,
+    "https://bots-next.camelai.com",
+  ))!;
+  assert.equal(notAllowedRes.status, 403);
+  assert.equal((await notAllowedRes.json() as { error: { code: string } }).error.code, "origin_not_allowed");
 });

@@ -94,7 +94,7 @@ export interface ApiConfig {
   builder?: Builder;
   /** The web app's dictation (CamelRunAi.dictate): absent when camelRun is not configured, its route answers 503. */
   dictate?: (audio: Uint8Array, signal: AbortSignal) => Promise<{ text: string; seconds: number }>;
-  /** HyperWrite Autocomplete browser-session broker (src/api/autocomplete.ts): absent when unconfigured, its route answers 503. */
+  /** HyperWrite Autocomplete browser-session broker (src/api/autocomplete.ts): absent when unconfigured, its route answers 200 { enabled: false }. */
   autocomplete?: AutocompleteConfig;
   /** A bot's hello at its go-live (src/api/first-users.ts): absent, none is offered, and its routes answer 503. */
   firstUsers?: FirstUsers;
@@ -107,6 +107,8 @@ export interface ApiConfig {
    */
   authorizations?: { store: Pick<BotAuthorizations, "complete">; dispatch(event: AuthorizedEvent, key: string): Promise<unknown> };
   publicUrl: string;
+  /** Other URLs the web app answers at directly (e.g. https://bots-next.camelai.com): admitted by API CSRF Origin checks. */
+  publicAliases?: string[];
   discord: { clientId: string; clientSecret: string; apiBase?: string };
   /** camel's Roblox link page (src/api/roblox-link.ts): its Discord step comes back to the sign-in callback. */
   robloxLink?: Pick<RobloxLinkPages, "claimOf" | "discordBack">;
@@ -238,6 +240,7 @@ type Handler = (request: Request, params: Params, context: Context) => Promise<R
 export function createApi(config: ApiConfig): (request: Request) => Promise<Response | null> {
   const { auth, bots, ideas, directory } = config;
   const origin = new URL(config.publicUrl).origin;
+  const origins = new Set([origin, ...(config.publicAliases ?? []).map(alias => new URL(alias).origin)]);
   const installRedirect = new URL("/auth/install/callback", config.publicUrl).toString();
 
   const signedIn = (context: Context): Session => {
@@ -2415,7 +2418,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // credential for another site to ride, and the cookie CSRF check doesn't apply.
       if (!activityRoute && mutation(request.method) && path !== TIPS_STOP_PATH && path !== FINISH_SIGNIN_PATH && path !== INSTALL_PICK_PATH) {
         const from = request.headers.get("origin");
-        if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
+        if (!request.headers.get("x-requested-with") || (from !== null && !origins.has(from))) throw new ApiError(403, "csrf", "Cross-site request refused");
       }
       const handle = async () => {
         const context: Context = { session: activityRoute ? null : await auth.session(request) };
