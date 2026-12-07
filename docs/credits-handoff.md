@@ -73,7 +73,7 @@ sets tenant defaults and re-applies creators and team budgets, so the new amount
 no new rollout flag and no infra apply is needed. Both tenant maps are replaced in the same PUT. Migration
 `202611111707_shared_bot_pool.sql` gives old rows `pool_version=0`; missing rows also count as old. The next free-tier
 round re-applies them once, still capped at 200 people per round. An old node clearing `dirty` cannot erase the
-version check. Creators outside the current rollout also migrate once; later writes respect the rollout. SDK 0.22.1 is retained; `CamelRun` raw calls carry the maps it does not type yet. The next infra apply removes the retired env entries.
+version check. Creators outside the current rollout also migrate once; later writes respect the rollout. SDK 0.22.1 is retained; `CamelRun` raw calls carry the maps it does not type yet. The retired env entries were in the ECS task definition, retired with AWS in December 2026.
 
 Before the Workers cutover, the repository audit found that `main.ts` was the production entrypoint and
 `bots-next.camelai.com` pointed at the same ECS service. Both production names now serve the control-plane Worker. `builder-eval.ts` restricts itself to its eval tenant and rejects `camel-bots`;

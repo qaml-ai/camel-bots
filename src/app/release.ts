@@ -1,4 +1,4 @@
-/** ECS may report an image by tag or digest. Keep a commit label when available, else identify the digest honestly. */
+/** A container runtime may report an image by tag or digest. Keep a commit label when available, else identify the digest honestly. */
 export function releaseSha(gitSha?: string, metadata?: { Image?: string; ImageID?: string; Labels?: Record<string, string> }): string | null {
   if (gitSha) return gitSha;
   const tag = (image?: string) => {

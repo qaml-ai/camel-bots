@@ -13,7 +13,7 @@
  * Every re-encrypted value is verified via LocalTokenVault.open() before updating Postgres.
  * Safe to run multiple times: rows already starting with `aes:` are skipped.
  *
- * Usage (inside ECS task with KMS task role + TOKEN_ENCRYPTION_KEY):
+ * Usage (with AWS credentials allowed to decrypt with the legacy KMS key, and TOKEN_ENCRYPTION_KEY):
  *   TOKEN_KMS_KEY_ID=... TOKEN_ENCRYPTION_KEY=... DATABASE_URL=... \
  *   node --experimental-strip-types scripts/reencrypt-vault-kms-to-aes.ts [--dry-run]
  */

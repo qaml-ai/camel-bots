@@ -9,8 +9,8 @@
  * and does nothing more there: a grant never holds up the gateway's dispatches or a drain, and an event received is
  * never lost with the task. Whichever node holds the `ops:purchases` lease handles the events: at once when it is the
  * node that received one, else at its next tick (3 s; the others try for the lease every 30 s, and take it over within
- * the ownership heartbeat's 30 s when its holder dies). Every node is a full node with the same camelRun key
- * (infra/terraform/ecs.tf), so any may hold it. A failed event is tried again with backoff. Every grant, refund and
+ * the ownership heartbeat's 30 s when its holder dies). Every node is a full node with the same camelRun key, so any
+ * may hold it. A failed event is tried again with backoff. Every grant, refund and
  * adjustment has its own key in camelRun, and what is taken away is decided in our records before camelRun is asked,
  * so handling an event twice (or the reconciler after it) changes nothing.
  *

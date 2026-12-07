@@ -22,7 +22,7 @@ Every 2 minutes, on whichever node holds the `ops:owner-notices` lease:
      their apps. A 50007 ("Cannot send messages to this user") or 50278 ("no mutual guilds": they share no server with
      camel, the usual case for an own app's owner) is recorded as `unreachable` and not tried again. Until 2026-10-14
      a 50278 was tried three times as `failed`: 32 of 33 offline DMs in the week before failed so.
-   - **An email** (SES, from `camel bots <camel-bots@mail.camelai.com>`), to their effective address: one they added
+   - **An email** (Cloudflare Email Sending, from `camel bots <camel-bots@mail.camelai.com>`), to their effective address: one they added
      and confirmed, else the verified address Discord gave us at sign-in. Sign-in asks for the `email` scope from 2026-10-10; people who signed in before have none until they sign
      in again. It has the DM's text, and HTML in the users' email look (src/api/user-email.ts; `scripts/email-preview.ts`
      renders each one).

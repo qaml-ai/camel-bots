@@ -6,7 +6,7 @@ import type { Mailer } from "./mail.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
 // The mailer moved to mail.ts; these stay importable from here.
-export { sesMailer, type Mailer, type OutgoingMail } from "./mail.ts";
+export { type Mailer, type OutgoingMail } from "./mail.ts";
 
 /**
  * Bug reports and feedback about camel-bots itself, which camel-builder sends for its person (report_issue,

@@ -26,7 +26,7 @@ This helper targets the account-scoped [WAE SQL API](https://developers.cloudfla
 
 ## Authenticate
 
-Run examples from the repository root. Node 22+ built-ins only; no `npm install`. The default account is `85bbd288051330fb51ee1c86031a299b`. Override with `--account`, then `CLOUDFLARE_ACCOUNT_ID` or `CF_ANALYTICS_ACCOUNT_ID` in that precedence order. Check the selected account before querying.
+Run examples from the repository root. Node 22+ built-ins only; no `npm install`. There is no default account: pass `--account`, or set `CLOUDFLARE_ACCOUNT_ID` or `CF_ANALYTICS_ACCOUNT_ID` (that precedence order) to the team's Cloudflare account ID. Check the selected account before querying.
 
 ### 1. Environment token
 
@@ -49,7 +49,7 @@ The default secret is `camel-bots/CF_ANALYTICS_API_TOKEN` in `us-west-2`. The he
 
 ### Granting teammate access
 
-One Cloudflare API token with **Account Analytics: Read**, scoped to account `85bbd288051330fb51ee1c86031a299b`, covers the WAE datasets for **all three products: CamelRun v2, camel-bots, and camelAI**. Grant only that read permission and share the token through the team's secret manager. The teammate loads it as `CLOUDFLARE_API_TOKEN` or `CF_ANALYTICS_API_TOKEN`, then runs:
+One Cloudflare API token with **Account Analytics: Read**, scoped to the team's Cloudflare account, covers the WAE datasets for **all three products: CamelRun v2, camel-bots, and camelAI**. Grant only that read permission and share the token through the team's secret manager. The teammate loads it as `CLOUDFLARE_API_TOKEN` or `CF_ANALYTICS_API_TOKEN`, then runs:
 
 ```bash
 node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --via env --tables

@@ -1462,7 +1462,7 @@ export class StripePurchases {
   }
 
   /**
-   * Shared Stripe account filter (`acct_1Oj6L0GvliMKf4vH`): returns true only if an event may belong to CamelBots.
+   * Shared Stripe account filter: returns true only if an event may belong to CamelBots.
    * Events from other camelAI products return false so webhooks answer 200 OK and `reconcileRecent()` skips them cleanly.
    */
   async belongsToCamelBots(event: StripeEvent): Promise<boolean> {

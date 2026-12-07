@@ -21,7 +21,7 @@ function fixture(t, { pg = false, localPg = false, executables = [] } = {}) {
   mkdirSync(modules);
   const env = {
     PATH: bin, HOME: directory, LANG: 'C.UTF-8', NODE_PATH: modules,
-    PS_TEST_CALLS: calls,
+    PS_TEST_CALLS: calls, PLANETSCALE_ORG: 'example-org',
     PS_TEST_ROWS: JSON.stringify([['1', 'Ada'], ['2', 'Bob'], ['3', 'Cam']]),
     PS_TEST_FIELDS: JSON.stringify(['id', 'name']),
   };
@@ -227,7 +227,7 @@ test('pscale requests reader role and uses safe psql settings', t => {
   success(result);
   const pscale = f.calls().find(call => call.backend === 'pscale');
   assert.ok(pscale);
-  for (const arg of ['shell', 'camelrun-proto', 'main', 'miguel-vercantez', 'reader']) assert.ok(pscale.args.includes(arg));
+  for (const arg of ['shell', 'camelrun-proto', 'main', 'example-org', 'reader']) assert.ok(pscale.args.includes(arg));
   assert.ok(pscale.noninteractive);
   const psql = f.calls().find(call => call.backend === 'psql');
   assert.ok(psql);

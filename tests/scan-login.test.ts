@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { handleScanLogin } from "../infra/cloudflare/scan-login.ts";
+import { handleScanLogin } from "../cloudflare-worker/scan-login/scan-login.ts";
 import { mintScanLoginToken } from "../src/api/scan-login-tokens.ts";
 import { createNode, type BotsNode, type NodeConfig } from "../src/app/index.ts";
 import { transaction } from "../src/db.ts";

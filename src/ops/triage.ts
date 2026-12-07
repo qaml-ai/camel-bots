@@ -10,7 +10,6 @@ import type { Mailer } from "../api/issue-reports.ts";
 import { redactSecrets, scrub } from "./events.ts";
 import { opsTools, type OpsTool } from "./mcp.ts";
 import { CHECK_CLASS, fixFor } from "./watcher.ts";
-import type { Alarm, AlarmChange, AlarmHistory, AlarmLister } from "./triage-alarms.ts";
 import { GitHubApp, GitHubError, labelNames, type GitHubIssue, type GitHubPull } from "./triage-github.ts";
 import { GITHUB_MCP_SOURCE, GITHUB_MCP_URL, TRIAGE_CONTEXT, TRIAGE_DAILY_USD, TRIAGE_RUN_LIMITS, TRIAGE_RUN_USD, githubTokenAudience, triageAudience, triageKey, triagePrompt } from "./triage-agent.ts";
 import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
@@ -179,21 +178,12 @@ const DRY_BACKLOG = "upsert_issue: it was filed in the dry run only, never on Gi
 /** With a label the App could not make, how long until it is tried again. */
 const LABELS_RETRY_MS = 3_600_000;
 const TODAY = "(now() at time zone 'utc')::date";
-
-/** The most alarms one tick reads from CloudWatch: past it the poll is cut short, says so, and resolves nothing it did not see. */
-const MAX_ALARMS = 300;
-const ALARM_PREFIX = /^[A-Za-z0-9_.-]{3,100}$/;
-/** How far back the first poll ever reads the alarms' history. */
-const FIRST_LOOKBACK_MS = 30 * 60_000;
-/** The next poll reads from this long before the last one began: a change CloudWatch showed late is not lost, and one read twice changes nothing. */
+/** A poll's next read starts this long before the last one began: something shown late is not lost, and one read twice changes nothing. */
 const MARK_OVERLAP_MS = 2 * 60_000;
-/** Alarms whose history one tick reads (each a request of its own), and pages of a hundred changes for one alarm. */
-const MAX_MOVED = 40;
-const HISTORY_PAGES = 3;
-/** An AWS alarm's name as part of a key: what a key may hold, the rest replaced. */
-const alarmSlug = (name: string) => name.replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/-{2,}/g, "-").slice(0, 120) || "_";
-/** The problem an AWS alarm is: its own, by its name (each alarm watches one thing). */
-export const alarmProblem = (name: string) => `alarm:${alarmSlug(name)}`;
+
+// The Node deploy polled AWS CloudWatch alarms into triage_occurrences (source 'alarm', problem `alarm:<name>`, check
+// 'aws_alarm') until AWS was retired in December 2026. Nothing polls them now; rows already recorded are still read,
+// ruled on (alarmBlipTimes, alarmBlipMinutes) and listed.
 
 type Action = "open" | "reopen" | "update" | "comment" | "label" | "close" | "digest" | "prompt" | "draft" | "status" | "note";
 /** What a look at the code found about a theme or a problem (set_status). */
@@ -250,12 +240,6 @@ export interface TriageConfig {
   spendIntervalMs?: number;
   /** How long the GitHub token exchange may take before it answers 503 (4 s: camelRun gives an attempt 5); tests shorten it. */
   exchangeDeadlineMs?: number;
-  /**
-   * AWS alarms as occurrences: on each tick, CloudWatch's alarms whose names start with one of `prefixes` are read
-   * (`list`: DescribeAlarms, src/ops/triage-alarms.ts) and kept in triage_occurrences. `region` is part of their
-   * keys. Off without it.
-   */
-  alarms?: { prefixes: string[]; region: string; list: AlarmLister; history: AlarmHistory };
 }
 
 /** A write the rules refuse: the model is told why, and it is recorded. */
@@ -1635,13 +1619,11 @@ export class Triage {
   private async ticked(call: Call): Promise<Record<string, unknown>> {
     const { db, camelRun } = this.config;
     const reports = (await this.read("reports", { days: 7 })).rows as Array<{ id: string }>;
-    // CloudWatch and GitHub's pull requests are read before the lock is taken: a slow answer holds nobody up, and a failed one changes nothing.
-    const polled = await this.pollAlarms();
+    // GitHub's pull requests are read before the lock is taken: a slow answer holds nobody up, and a failed one changes nothing.
     const pulls = await this.pollPulls();
     return transaction(db, async sql => {
       await sql.query(LOCK);
       await this.sync(sql);
-      if (polled) await this.syncAlarms(sql, polled);
       if (pulls) await this.linkPulls(sql, pulls);
       const { rows: [state] } = await sql.query("select fingerprint, ticked_at, breaker_until > now() as broken from triage_state");
       let edited = 0;
@@ -1734,7 +1716,7 @@ export class Triage {
 
   /**
    * The findings tool's rows, each with the problem it is an occurrence of (problemKey): the key its issue has. After
-   * the watcher's, AWS's alarms as last read from CloudWatch (pollAlarms), in the same shape: check `aws_alarm`.
+   * the watcher's, and the AWS alarms the retired Node deploy recorded (no longer polled), in the same shape: check `aws_alarm`.
    */
   private async findings(args: unknown) {
     const answer = await this.read("findings", { ...(args as object ?? {}), include_waiting: false });
@@ -1799,159 +1781,6 @@ export class Triage {
       for (const row of rows) console.log(JSON.stringify({ type: "triage_pr_linked", key: row.key, issue: row.number, pr: row.pr }));
     }
     await sql.query("update triage_state set pulls_read_at = greatest(coalesce(pulls_read_at, $1), $1)", [read.mark]);
-  }
-
-  /**
-   * CloudWatch's alarms, for the tick. Null when alarms are off, or when their state could not be read: then nothing
-   * about any alarm is changed (a failure is not "all clear"), and the tick goes on.
-   * - Their state now: every alarm whose name starts with one of the configured prefixes (DescribeAlarms), page by
-   *   page, MAX_ALARMS at most.
-   * - What changed since the last poll: for each alarm whose state changed after the mark (its StateUpdatedTimestamp
-   *   says so, at no extra cost) and whose latest change is not applied yet, its history since then
-   *   (DescribeAlarmHistory, which takes one alarm or the whole account, not a prefix). On a quiet tick that is no
-   *   call at all, and never another product's alarms; a storm is MAX_MOVED alarms a tick, the rest at the next. So an alarm that went to ALARM and back between two ticks is seen.
-   * The mark (triage_state.alarms_polled_at) is every node's and outlives a redeploy; the first poll looks back
-   * FIRST_LOOKBACK_MS. `changes` is null when the history could not be read: the states are still brought in step,
-   * as before there was a history, and the mark stays where it was, so the next poll reads the same stretch again.
-   * `mark` is the new one: a little before this poll began, so a change CloudWatch was slow to show is read next time
-   * (reading one twice changes nothing).
-   */
-  private async pollAlarms(): Promise<{ alarms: Alarm[]; complete: boolean; changes: AlarmChange[] | null; mark: Date | null } | null> {
-    const config = this.config.alarms;
-    if (!config) return null;
-    const prefixes = config.prefixes.filter(prefix => ALARM_PREFIX.test(prefix));
-    const started = Date.now();
-    let alarms: Alarm[];
-    let complete = true;
-    let since: Date;
-    try {
-      const { rows: [state] } = await this.config.db.query("select alarms_polled_at from triage_state");
-      const first = !state.alarms_polled_at;
-      since = state.alarms_polled_at ?? new Date(started - FIRST_LOOKBACK_MS);
-      const found = new Map<string, Alarm>();
-      pages: for (const prefix of prefixes) {
-        for (let next: string | undefined, page = 0; ; page++) {
-          const answer = await config.list(prefix, next);
-          // Only what was asked for: a name outside the prefixes is not ours to follow, whatever answered it.
-          for (const alarm of answer.alarms) if (typeof alarm.name === "string" && alarm.name.startsWith(prefix) && alarm.name.length <= 255) found.set(alarm.name, alarm);
-          next = answer.next;
-          if (found.size >= MAX_ALARMS || page >= 20) { complete = !next && prefix === prefixes.at(-1); break pages; }
-          if (!next) break;
-        }
-      }
-      alarms = [...found.values()].slice(0, MAX_ALARMS);
-      if (!complete) console.error(JSON.stringify({ type: "triage_alarm_poll_cut", alarms: found.size, max: MAX_ALARMS }));
-      // Once ever (not once a process): that it works at all. After that only changes and failures are logged.
-      if (first) console.log(JSON.stringify({ type: "triage_alarm_poll", first: true, prefixes, alarms: alarms.length }));
-    } catch (error) {
-      console.error(JSON.stringify({ type: "triage_alarm_poll_failed", error: scrub(error, 200) }));
-      return null;
-    }
-    try {
-      // Those whose state changed since the mark, less the ones whose latest change is applied already (read at an
-      // earlier tick that could not move the mark, or in the stretch each poll reads twice): oldest change first.
-      const recent = alarms.filter(alarm => alarm.updatedAt.getTime() > since.getTime());
-      const { rows: applied } = await this.config.db.query("select finding, max(at) as at from triage_alarm_events where finding = any($1) group by finding", [recent.map(alarm => `alarm:${config.region}:${alarmSlug(alarm.name)}`)]);
-      const latest = new Map(applied.map(row => [row.finding as string, (row.at as Date).getTime()]));
-      const moved = recent.filter(alarm => (latest.get(`alarm:${config.region}:${alarmSlug(alarm.name)}`) ?? 0) < Math.min(alarm.updatedAt.getTime(), started))
-        .sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
-      const changes: AlarmChange[] = [];
-      for (const alarm of moved.slice(0, MAX_MOVED)) {
-        for (let next: string | undefined, page = 0; page < HISTORY_PAGES; page++) {
-          const answer = await config.history(alarm.name, since, next);
-          for (const change of answer.changes) if (change.name === alarm.name && change.at instanceof Date && !Number.isNaN(change.at.getTime())) changes.push(change);
-          next = answer.next;
-          if (!next) break;
-          if (page === HISTORY_PAGES - 1) console.error(JSON.stringify({ type: "triage_alarm_history_cut", alarm: scrub(alarm.name, 100), pages: HISTORY_PAGES }));
-        }
-      }
-      // More alarms changed than one tick reads: what was read is kept, and the mark stays for the rest.
-      const all = moved.length <= MAX_MOVED;
-      if (!all) console.error(JSON.stringify({ type: "triage_alarm_history_cut", moved: moved.length, max: MAX_MOVED }));
-      return { alarms, complete, changes, mark: all ? new Date(started - MARK_OVERLAP_MS) : null };
-    } catch (error) {
-      console.error(JSON.stringify({ type: "triage_alarm_history_failed", error: scrub(error, 200) }));
-      return { alarms, complete, changes: null, mark: null };
-    }
-  }
-
-  /**
-   * One change of an alarm's state, applied to its occurrence (`alarm:<region>:<name>`, under its own problem
-   * `alarm:<name>`, ours to fix), once: the same change again (triage_alarm_events has it) does nothing. To ALARM opens
-   * the occurrence, or opens it again, as of the change's own time; to OK resolves it as of then, so an alarm that
-   * fired and cleared between two ticks is an occurrence that arrives resolved. A change to anything else
-   * (INSUFFICIENT_DATA) is none. One that arrives after a later one was applied only counts. Returns what it did.
-   */
-  private async applyChange(sql: Sql, alarm: { name: string; reason?: string; description?: string }, change: { at: Date; to: string; reason?: string }): Promise<string | null> {
-    if (change.to !== "ALARM" && change.to !== "OK") return null;
-    const { region } = this.config.alarms!;
-    const finding = `alarm:${region}:${alarmSlug(alarm.name)}`;
-    const at = new Date(Math.min(change.at.getTime(), Date.now()));
-    const { rowCount } = await sql.query("insert into triage_alarm_events (finding, at, state) values ($1, $2, $3) on conflict do nothing", [finding, at, change.to]);
-    if (!rowCount) return null;
-    const { rows: [row] } = await sql.query("select resolved_at, event_at >= $2 as late from triage_occurrences where finding = $1", [finding, at]);
-    if (change.to === "OK") {
-      if (!row || row.late || row.resolved_at) return null;
-      await sql.query("update triage_occurrences set resolved_at = $2, last_seen = $2, event_at = $2 where finding = $1", [finding, at]);
-      return `${finding} resolved`;
-    }
-    const reason = scrub(change.reason ?? alarm.reason ?? "", 300);
-    const summary = scrub(`AWS alarm ${alarm.name} (${region}) went to ALARM${reason ? `: ${reason}` : ""}`, 300);
-    const detail = JSON.stringify({ region, alarm: scrub(alarm.name, 255), reason, description: scrub(alarm.description ?? "", 300) });
-    if (!row) {
-      await sql.query(`
-        insert into triage_occurrences (finding, problem, "check", class, severity, summary, first_seen, opened_at, last_seen, count, source, detail, event_at)
-        values ($1, $2, 'aws_alarm', 'platform_fault', 'warn', $3, $4, $4, $4, 1, 'alarm', $5, $4)`, [finding, alarmProblem(alarm.name), summary, at, detail]);
-      return `${finding} opened`;
-    }
-    if (row.late) {
-      await sql.query("update triage_occurrences set count = count + 1 where finding = $1", [finding]);
-      return `${finding} counted (an earlier change, read late)`;
-    }
-    if (!row.resolved_at) {
-      // In ALARM already as far as we knew (its data went missing and came back, say): the same opening.
-      await sql.query("update triage_occurrences set last_seen = $2, event_at = $2 where finding = $1", [finding, at]);
-      return null;
-    }
-    await sql.query("update triage_occurrences set summary = $2, detail = $3, opened_at = $4, last_seen = $4, event_at = $4, resolved_at = null, count = count + 1 where finding = $1", [finding, summary, detail, at]);
-    return `${finding} opened again`;
-  }
-
-  /**
-   * The alarms' occurrences, brought in step with what CloudWatch said. First every change of state since the last
-   * poll, oldest first (applyChange): each firing is counted, whatever the alarm's state is now. Then the state each
-   * alarm is in now, for what the history did not say (an alarm in ALARM since before the first poll, a history that
-   * could not be read): in ALARM with no open occurrence opens one, OK with one open resolves it, both as of the
-   * alarm's StateUpdatedTimestamp; INSUFFICIENT_DATA changes nothing. An alarm CloudWatch no longer has is resolved,
-   * when the poll saw everything. Then the mark moves, if the history was read whole. The name, AWS's reason and our
-   * description are kept as data, cleaned and cut.
-   */
-  private async syncAlarms(sql: Sql, polled: { alarms: Alarm[]; complete: boolean; changes: AlarmChange[] | null; mark: Date | null }) {
-    const { region } = this.config.alarms!;
-    const done: string[] = [];
-    const byName = new Map(polled.alarms.map(alarm => [alarm.name, alarm]));
-    for (const change of [...polled.changes ?? []].sort((a, b) => a.at.getTime() - b.at.getTime())) {
-      const alarm = byName.get(change.name);
-      const did = alarm && await this.applyChange(sql, alarm, change);
-      if (did) done.push(did);
-    }
-    const seen: string[] = [];
-    for (const alarm of polled.alarms) {
-      const finding = `alarm:${region}:${alarmSlug(alarm.name)}`;
-      seen.push(finding);
-      if (Number.isNaN(alarm.updatedAt.getTime()) || (alarm.state !== "ALARM" && alarm.state !== "OK")) continue;
-      const { rows: [row] } = await sql.query("select resolved_at from triage_occurrences where finding = $1", [finding]);
-      if (alarm.state === "ALARM" ? row && !row.resolved_at : !row || row.resolved_at) continue;
-      const did = await this.applyChange(sql, alarm, { at: alarm.updatedAt, to: alarm.state });
-      if (did) done.push(did);
-    }
-    if (polled.complete) {
-      const { rows } = await sql.query("update triage_occurrences set resolved_at = now(), last_seen = now() where source = 'alarm' and resolved_at is null and not (finding = any($1)) returning finding", [seen]);
-      for (const row of rows) done.push(`${row.finding} resolved: CloudWatch has no such alarm any more`);
-    }
-    // Never backwards: another node's later poll may have moved it already.
-    if (polled.mark) await sql.query("update triage_state set alarms_polled_at = greatest(coalesce(alarms_polled_at, $1), $1)", [polled.mark]);
-    if (done.length) console.log(JSON.stringify({ type: "triage_alarm_poll", alarms: polled.alarms.length, changes: done.slice(0, 20) }));
   }
 
   /**

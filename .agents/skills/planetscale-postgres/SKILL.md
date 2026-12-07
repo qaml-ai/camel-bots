@@ -19,19 +19,19 @@ Inventory supplied by the team on 2026-11-28; verify the target before querying.
 
 | Helper alias / purpose | PlanetScale org | Branch | Region | Authentication |
 | --- | --- | --- | --- | --- |
-| `camel-bots` — production control plane | `miguel-vercantez` | `main` | `us-west` / AWS `us-west-2` | `pscale` CLI; AWS secret `camel-bots/PLANETSCALE_DATABASE_URL`; env var |
-| `camelrun-proto` — camelRun prototype | `miguel-vercantez` | `main` | `us-east` / AWS `us-east-1` | `pscale` CLI; env var; explicit `--secret` if supplied |
+| `camel-bots` — production control plane | `<org>` | `main` | `us-west` / AWS `us-west-2` | `pscale` CLI; AWS secret `camel-bots/PLANETSCALE_DATABASE_URL`; env var |
+| `camelrun-proto` — camelRun prototype | `<org>` | `main` | `us-east` / AWS `us-east-1` | `pscale` CLI; env var; explicit `--secret` if supplied |
 | `camel-stream-production` — Hyperdrive target | Verify actual PlanetScale org* | Verify branch* | Host in AWS `us-east-1` | Env var; `pscale` only after verifying actual database/org/branch |
 | `camel-stream-staging` — Hyperdrive target | Verify actual PlanetScale org* | Verify branch* | Host in AWS `us-east-1` | Env var; `pscale` only after verifying actual database/org/branch |
 
-*For stream instances, these are Hyperdrive labels, not confirmed PlanetScale database names. The helper defaults to org `miguel-vercantez`, branch `main`; those defaults do not verify the target. No AWS secret is assumed for these aliases. Use an explicit env var for the verified target or supply its actual `--db`, `--org`, and `--branch` for CLI access.*
+*For stream instances, these are Hyperdrive labels, not confirmed PlanetScale database names. The helper uses the org in `PLANETSCALE_ORG` (or `--org`) and branch `main`; those defaults do not verify the target. No AWS secret is assumed for these aliases. Use an explicit env var for the verified target or supply its actual `--db`, `--org`, and `--branch` for CLI access.*
 
 | Alias | Direct host | Cloudflare Hyperdrive IDs |
 | --- | --- | --- |
-| `camel-bots` | `aws-us-west-2-3.pg.psdb.cloud` | `c3fe82b3660e4215a1dac1275b8484ab` (`camel-bots-production`) |
-| `camelrun-proto` | `aws-us-east-1-1.pg.psdb.cloud` | `3e6d68e844ec480589e766119f52dead` (`camelrun-proto`) |
-| `camel-stream-production` | `aws-us-east-1-2.pg.psdb.cloud` | `dd9665815b80442288c82a7f7cc42e6a`; cached `3f3ec7aa09014fcab81ce4dbd3b58b58` |
-| `camel-stream-staging` | `aws-us-east-1-4.pg.psdb.cloud` | `84cf596383414347b6d8bcc9329069fb`; cached `04616b9343974659a1868f03cfa5e59a` |
+| `camel-bots` | `<host>.pg.psdb.cloud` | `<hyperdrive-id>` (`camel-bots-production`) |
+| `camelrun-proto` | `<host>.pg.psdb.cloud` | `<hyperdrive-id>` (`camelrun-proto`) |
+| `camel-stream-production` | `<host>.pg.psdb.cloud` | `<hyperdrive-id>`; cached `<hyperdrive-id>` |
+| `camel-stream-staging` | `<host>.pg.psdb.cloud` | `<hyperdrive-id>`; cached `<hyperdrive-id>` |
 
 Hosts alone do not uniquely identify an account or branch. Hyperdrive IDs identify existing bindings, not credentials for this helper.
 
@@ -47,9 +47,9 @@ node .agents/skills/planetscale-postgres/scripts/query.mjs --via pscale --db cam
 node .agents/skills/planetscale-postgres/scripts/query.mjs --via pscale --db camelrun-proto --schema public.example_table
 ```
 
-The helper supplies org `miguel-vercantez`, branch `main`, and `--role reader`. CLI login is interactive once. `pscale shell` obtains temporary reader credentials and cleans them up through the PlanetScale API; that authentication lifecycle is separate from read-only SQL.
+The helper supplies the org from `--org` or `PLANETSCALE_ORG` (there is no default), branch `main`, and `--role reader`. CLI login is interactive once. `pscale shell` obtains temporary reader credentials and cleans them up through the PlanetScale API; that authentication lifecycle is separate from read-only SQL.
 
-For an interactive session, use `pscale shell <db> main --org miguel-vercantez --role reader`, then wrap **every** query yourself:
+For an interactive session, use `pscale shell <db> main --org <org> --role reader`, then wrap **every** query yourself:
 
 ```sql
 BEGIN TRANSACTION READ ONLY;
@@ -58,7 +58,7 @@ SELECT current_database() AS database_name LIMIT 1;
 COMMIT;
 ```
 
-Do not use `pscale connect <db> main --org miguel-vercantez --port 5439` for these Postgres instances: the current CLI supports `connect` only for Vitess. Postgres `shell` connects directly using `psql`. See the official [shell implementation](https://github.com/planetscale/cli/blob/main/internal/cmd/shell/shell.go) and [connect implementation](https://github.com/planetscale/cli/blob/main/internal/cmd/connect/connect.go). The helper enables noninteractive shell mode automatically; use a current CLI supporting `PSCALE_ALLOW_NONINTERACTIVE_SHELL`.
+Do not use `pscale connect <db> main --org <org> --port 5439` for these Postgres instances: the current CLI supports `connect` only for Vitess. Postgres `shell` connects directly using `psql`. See the official [shell implementation](https://github.com/planetscale/cli/blob/main/internal/cmd/shell/shell.go) and [connect implementation](https://github.com/planetscale/cli/blob/main/internal/cmd/connect/connect.go). The helper enables noninteractive shell mode automatically; use a current CLI supporting `PSCALE_ALLOW_NONINTERACTIVE_SHELL`.
 
 ### 2. AWS Secrets Manager
 
@@ -85,14 +85,14 @@ Default lookup is `PLANETSCALE_DATABASE_URL`, then `DATABASE_URL`; `--env NAME` 
 
 ### Granting teammate access to camel-bots
 
-An organization admin can invite a teammate from [PlanetScale organization members](https://app.planetscale.com/miguel-vercantez/settings/members). After accepting the invitation with appropriate database access, the teammate runs:
+An organization admin can invite a teammate from [PlanetScale organization members](https://app.planetscale.com/<org>/settings/members). After accepting the invitation with appropriate database access, the teammate runs:
 
 ```bash
 pscale auth login
 node .agents/skills/planetscale-postgres/scripts/query.mjs --via pscale --db camel-bots --tables
 ```
 
-Alternatively, create or use a dedicated read-only role such as `team-readonly` for `miguel-vercantez` / `camel-bots` / `main` (host `aws-us-west-2-3.pg.psdb.cloud`, logical database `postgres`). Share its complete connection URL through the team's secret manager. To enter that URL privately in Bash and query with the helper:
+Alternatively, create or use a dedicated read-only role such as `team-readonly` for `<org>` / `camel-bots` / `main` (its PlanetScale host, logical database `postgres`). Share its complete connection URL through the team's secret manager. To enter that URL privately in Bash and query with the helper:
 
 ```bash
 IFS= read -r -s -p 'Read-only database URL: ' PLANETSCALE_DATABASE_URL
@@ -104,11 +104,11 @@ unset PLANETSCALE_DATABASE_URL
 
 Keep the one-time password and credential-bearing URL out of this skill and shared output. `team-readonly` is a named credential role, not a valid `pscale shell --role` value; the CLI login path uses `reader`. A role's name alone does not establish read privileges.
 
-For an explicitly requested initial setup by an owner, the read-only role creation command is below. Check existing roles with `pscale role list camel-bots main --org miguel-vercantez` first so you do not duplicate an existing role, then capture the one-time output and save it to the team's secret manager without echoing it:
+For an explicitly requested initial setup by an owner, the read-only role creation command is below. Check existing roles with `pscale role list camel-bots main --org <org>` first so you do not duplicate an existing role, then capture the one-time output and save it to the team's secret manager without echoing it:
 
 ```bash
 role_credentials="$(pscale role create camel-bots main team-readonly \
-  --org miguel-vercantez --inherited-roles pg_read_all_data --format json)"
+  --org <org> --inherited-roles pg_read_all_data --format json)"
 ```
 
 ## Query workflows

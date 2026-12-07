@@ -2,8 +2,12 @@
  * Bring-your-own Discord apps' bot tokens, encrypted at rest. A sealed token is bound to its application id (KMS
  * encryption context, or AES-GCM associated data), so a sealed value copied onto another app's row doesn't open.
  *
- * - `KmsTokenVault`: AWS KMS Encrypt/Decrypt with a dedicated key (production; the task role may use only that key).
- * - `LocalTokenVault`: AES-256-GCM under a 32-byte key from the environment (local runs and tests).
+ * - `LocalTokenVault`: AES-256-GCM under a 32-byte key from the environment (`TOKEN_ENCRYPTION_KEY`). This is what
+ *   seals tokens now; the Workers deploy uses the same format (WorkerAesTokenVault in cloudflare-worker/).
+ * - `KmsTokenVault`: AWS KMS Encrypt/Decrypt with a dedicated key. LEGACY READ PATH: the ECS deploy sealed tokens with
+ *   KMS (`kms:` values) until AWS was retired in December 2026. The Worker cannot open `kms:` values, and whether any
+ *   remain in the database is not yet verified, so this vault, `CompositeTokenVault`'s `kms:` fallback and
+ *   @aws-sdk/client-kms stay until scripts/reencrypt-vault-kms-to-aes.ts has re-sealed them all and none are left.
  *
  * Sealed values carry their kind (`kms:` or `aes:`), so a vault refuses one it can't open instead of misreading it.
  * Tokens are never logged: errors name the application, not the value.
@@ -59,6 +63,7 @@ export class LocalTokenVault implements TokenVault {
   }
 }
 
+/** Legacy read path for `kms:` values (see the top of this file). */
 export class KmsTokenVault implements TokenVault {
   readonly #kms: Pick<KMSClient, "send">;
   readonly #keyId: string;

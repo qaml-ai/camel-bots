@@ -137,8 +137,6 @@ import { ERLC_OFF_RELEASE, ErlcFeed } from "./erlc-feed.ts";
 import { RobloxLinks } from "./roblox-links.ts";
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../api/roblox-link.ts";
 import { webSigninClient } from "../api/discord-signin.ts";
-import { cloudWatch } from "../ops/triage-alarms.ts";
-import type { AlarmHistory, AlarmLister } from "../ops/triage-alarms.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
 /** The routes that take file uploads (src/api/api.ts): a test channel's, and the camel-builder chat's. */
@@ -148,7 +146,7 @@ export interface NodeConfig {
   builderV2Tenant?: BuilderV2Tenant;
   /** Multiplier in (0, 1] applied to end-user credit billing for Azure GPT text/agent runs (default: 1). */
   gptCostMultiplier?: number;
-  /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
+  /** The availability zone this node runs in, when it has one: the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
   node: string;
@@ -267,7 +265,7 @@ export interface NodeConfig {
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
    * of it starts, one real agent turn and ctx.ai call of the team's bot `bot` (SMOKE_BOT) on camelRun. Its result is at
-   * /healthz/smoke, which infra/ecs-deploy.sh waits for. Off without it, or without a release.
+   * /healthz/smoke. Off without it, or without a release.
    */
   smoke?: { bot: string; delayMs?: number; release?: string };
   /**
@@ -321,8 +319,6 @@ export interface NodeConfig {
   triage?: {
     github: { appId: string; installationId: string; privateKey: string; repo: string; apiBase?: string; fetch?: typeof globalThis.fetch };
     writes?: TriageWrites; digest?: boolean; spend?: boolean; limits?: ConstructorParameters<typeof Triage>[0]["limits"];
-    /** AWS alarms as occurrences: the name prefixes of the CloudWatch alarms read on each tick, in `region` (tests give `list`; else DescribeAlarms with the task's role). */
-    alarms?: { prefixes: string[]; region: string; list?: AlarmLister; history?: AlarmHistory };
   };
   /**
    * Bots listening in voice channels (VOICE=on; src/app/voice.ts): ctx.voice, the gateway's part of each call, and
@@ -742,10 +738,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let pagePictures: PagePictures | undefined;
   let imageAssets: BotImageAssets | undefined;
   if (pictureBucket) {
-    const pictureEndpoint = process.env.PAGES_PICTURE_ENDPOINT?.trim();
+    // Any S3-compatible store (Cloudflare R2, MinIO, ...): PAGES_PICTURE_ENDPOINT, else OBJECT_STORE_ENDPOINT.
+    const pictureEndpoint = process.env.PAGES_PICTURE_ENDPOINT?.trim() || process.env.OBJECT_STORE_ENDPOINT?.trim();
+    if (!pictureEndpoint) throw new Error("PAGES_PICTURE_BUCKET needs PAGES_PICTURE_ENDPOINT or OBJECT_STORE_ENDPOINT (an S3-compatible endpoint)");
     const picturePrefix = process.env.PAGES_PICTURE_PREFIX ?? "";
-    const client = pictureEndpoint
-      ? new S3Client({
+    const client = new S3Client({
           region: process.env.PAGES_PICTURE_REGION?.trim() || process.env.OBJECT_STORE_REGION?.trim() || "auto",
           endpoint: pictureEndpoint,
           forcePathStyle: true,
@@ -753,13 +750,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
             accessKeyId: process.env.PAGES_PICTURE_ACCESS_KEY_ID?.trim() || process.env.OBJECT_STORE_ACCESS_KEY_ID?.trim() || "",
             secretAccessKey: process.env.PAGES_PICTURE_SECRET_ACCESS_KEY?.trim() || process.env.OBJECT_STORE_SECRET_ACCESS_KEY?.trim() || "",
           },
-        })
-      : new S3Client({});
+        });
     started.push(() => client.destroy());
     const objects = new S3ObjectStore(client, {
       bucket: pictureBucket,
       prefix: picturePrefix,
-      ...(pictureEndpoint ? { endpoint: pictureEndpoint, forcePathStyle: true } : {}),
+      endpoint: pictureEndpoint, forcePathStyle: true,
     });
     pictureWorker = new PictureWorker();
     const worker = pictureWorker;
@@ -1270,10 +1266,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         v2Tenant,
         runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
         ...(config.triage.writes ? { writes: config.triage.writes } : {}), ...(config.triage.limits ? { limits: config.triage.limits } : {}),
-        ...(config.triage.alarms ? { alarms: { ...cloudWatch(), ...config.triage.alarms } as NonNullable<ConstructorParameters<typeof Triage>[0]["alarms"]> } : {}),
         ...(config.triage.digest && mailer && from && alertTo.length ? { digest: { mailer, from, to: alertTo } } : {}),
       });
-      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from), alarms: config.triage.alarms?.prefixes ?? [] }));
+      console.log(JSON.stringify({ type: "triage_on", writes: triage.writes, repo: config.triage.github.repo, digest: Boolean(config.triage.digest && mailer && from) }));
     } catch (error) {
       console.error(JSON.stringify({ type: "triage_off", reason: (error as Error).message }));
     }
@@ -1320,7 +1315,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (!config.smoke || !release) return json({ state: "off" });
       return json({ release, ...await smokeState(db, release) });
     }
-    // The deploy check (src/ops/deploy-check.ts), which infra/ecs-deploy.sh asks for once a deploy's old tasks are gone.
+    // The deploy check (src/ops/deploy-check.ts): how gateway messages fared over a deploy.
     if (path === "/healthz/deploy") {
       const since = Number(new URL(request.url).searchParams.get("since"));
       if (!Number.isFinite(since) || since <= 0) return json({ error: "since is a time in ms" }, 400);

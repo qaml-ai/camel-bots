@@ -1,5 +1,5 @@
-// A node's HTTP server and the load balancer (src/app/node.ts; infra/terraform/alb.tf): idle keep-alive sockets outlive
-// the ALB's 120 s idle timeout, so the ALB closes them, never the node under a request it just sent; and a drain answers
+// A self-hosted node's HTTP server behind a load balancer (src/app/node.ts): idle keep-alive sockets outlive
+// a load balancer's 120 s idle timeout, so the ALB closes them, never the node under a request it just sent; and a drain answers
 // the requests under way in full, saying Connection: close, rather than resetting them (each reset an ELB 502).
 // Real Postgres and v8-exec; Discord faked at its HTTP boundary.
 import { test, after } from "node:test";

@@ -8,10 +8,10 @@ still open. Written 2026-10-10 from the code at a63f3bb, CloudWatch (`/ecs/camel
 
 | App | Created on Discord | Connected to camel | Reset (close codes) |
 |---|---|---|---|
-| Spin (1558342476270538905) | 10-10 04:56:38 | 04:57:41, 1 identify | 05:04:50: 4003 on a live session, then 4004 |
-| UMSR (1558407786805858377) | 10-10 09:16:10 | 09:17:25, 1 identify | 09:26:27: 4003, then 4004 |
-| Glitchdark (1557899907493535784), token generation 2 | 10-08 23:38 | about 10-10 01:35 | 01:43:59: 4004 (generation 3, at 03:04, was most likely reset by its owner) |
-| UniverseBot (1534944336482144527) | 08-06 | 10-09 20:40 | 4004 at 21:28:56, on the reconnect after a deploy, so any time after 20:40 |
+| Spin (app id removed) | 10-10 04:56:38 | 04:57:41, 1 identify | 05:04:50: 4003 on a live session, then 4004 |
+| UMSR (app id removed) | 10-10 09:16:10 | 09:17:25, 1 identify | 09:26:27: 4003, then 4004 |
+| Glitchdark (app id removed), token generation 2 | 10-08 23:38 | about 10-10 01:35 | 01:43:59: 4004 (generation 3, at 03:04, was most likely reset by its owner) |
+| UniverseBot (app id removed) | 08-06 | 10-09 20:40 | 4004 at 21:28:56, on the reconnect after a deploy, so any time after 20:40 |
 
 The apps that stayed ready: LCK BOT (connected 10-09 22:06, flags 0), Goober_Bot (connected 10-10 00:46, flags
 565248) and Enterprise Support.
@@ -68,11 +68,9 @@ f61d483 and a63f3bb, on main and deployed:
 
 ## If it happens again
 
-```sh
-aws logs filter-log-events --region us-west-2 --log-group-name /ecs/camel-bots \
-  --filter-pattern '?"app_gateway_sessions" ?"app_gateway_identifying" ?"app_gateway_closed" ?"app_gateway_fatal" ?"app_needs_token" ?"builder_token_refused"' \
-  --start-time $(( ($(date +%s) - 86400) * 1000 )) --query 'events[].message' --output text
-```
+Search the last day of `camel-bots-worker` logs in Cloudflare Workers Observability for `app_gateway_sessions`,
+`app_gateway_identifying`, `app_gateway_closed`, `app_gateway_fatal`, `app_needs_token` and `builder_token_refused`.
+(The CloudWatch log group `/ecs/camel-bots` used in 2026-10 was retired with AWS in December 2026.)
 
 A `remaining` falling fast in `app_gateway_sessions`, or `app_gateway_identify_budget`, points at us. A 4003 on a quiet,
 READY session with one identify points at the token being reset outside camel. `builder_token_refused` shows someone

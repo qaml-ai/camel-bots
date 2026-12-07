@@ -29,8 +29,6 @@
   "alias": {
     "@aws-sdk/client-s3": "./src/aws-empty-shim.ts",
     "@aws-sdk/client-kms": "./src/aws-empty-shim.ts",
-    "@aws-sdk/client-sesv2": "./src/aws-empty-shim.ts",
-    "@aws-sdk/client-cloudwatch": "./src/aws-empty-shim.ts",
     "sharp": "./src/aws-empty-shim.ts",
     "esbuild": "./src/aws-empty-shim.ts",
     "ws": "./src/aws-empty-shim.ts",
@@ -52,7 +50,7 @@
     { "pattern": "bots-next.camelai.com", "custom_domain": true }
   ],
 
-  // Postgres 17 (PlanetScale aws-us-west-2-3.pg.psdb.cloud) via Cloudflare Hyperdrive:
+  // Postgres 17 (PlanetScale, AWS us-west-2) via Cloudflare Hyperdrive:
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
@@ -270,7 +268,7 @@
     "CF_EMAIL_SENDING": "true",
     "BOT_VERSIONS_S3_ONLY": "true",
     "ISSUE_REPORT_FROM": "camel-bots@mail.camelai.com",
-    "OPS_ALERT_TO": "miguel@camelqa.com",
+    "OPS_ALERT_TO": "support@camelai.com",
     "BOT_MODEL": "azure/gpt-6-luna",
     "BOT_MODEL_FALLBACK": "azure/gpt-6.1-terra",
     "BUILDER_V2_MODEL": "azure/gpt-6-luna",

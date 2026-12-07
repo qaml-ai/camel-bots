@@ -47,7 +47,7 @@ corners. Match the craft of camelai.com's dithered heroes.
   sizes with no smoothing), not anti-aliased vector type over the art.
 - The camelAI camel mark is `camelMask(h)` in `lib/dither.mjs` (from the favicon; `flip` faces it right). Keep its
   silhouette recognisable if you use it.
-- Sources for the look: `/Users/illiana/Projects/camelai-salessite/app/components/dither/` (the site's live dither
+- Sources for the look: the camelai.com sales site repository's `app/components/dither/` (the site's live dither
   art), `.../public/og/*.png` (still images on the same pipeline), `.../plans/009-dither-design-key.md`.
 - Don't copy another page's art: the sales site's economy-bot page has spinning gold coins
   (`app/components/discord-economy-bot/coin-art.tsx`); this set must look like its own thing.

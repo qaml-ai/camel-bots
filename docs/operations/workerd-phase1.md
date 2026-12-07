@@ -1,5 +1,8 @@
 # Self-Hosted `workerd` Phase 1 Rollout
 
+> **Historical (AWS retired Dec 2026).** The ECS workerd fleet described here no longer exists; bot code runs in the
+> `camel-bots-workerd` Worker. The `workerd/Dockerfile` image remains for self-hosted runs.
+
 This records the ECS rollout design. Production now deploys BotShardDO with Wrangler through the [Deploy workflow](../../.github/workflows/deploy.yml).
 
 Phase 1 moves untrusted bot JavaScript execution off per-node `v8-exec` subprocesses onto a private `cloudflare/workerd` fleet while keeping `camel-bots`'s Gateway, Voice, Discord REST, Postgres, and Control Plane in front with **zero breaking changes** to non-canary traffic.

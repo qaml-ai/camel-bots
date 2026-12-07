@@ -34,7 +34,13 @@ workerdExec().close();
 
 const db = new pg.Pool({ connectionString: env.DATABASE_URL });
 await migrate(db);
-const objects = env.S3_BUCKET ? new S3ObjectStore(new S3Client({}), { bucket: env.S3_BUCKET, prefix: env.S3_PREFIX ?? "snapshots/" }) : undefined;
+// The node's S3-compatible object store (R2, MinIO, ...), when it has one (src/app/main.ts objectStoreFromEnv).
+const objects = env.OBJECT_STORE_BUCKET && env.OBJECT_STORE_ENDPOINT
+  ? new S3ObjectStore(new S3Client({
+    region: env.OBJECT_STORE_REGION?.trim() || "auto", endpoint: env.OBJECT_STORE_ENDPOINT.trim(), forcePathStyle: true,
+    credentials: { accessKeyId: env.OBJECT_STORE_ACCESS_KEY_ID ?? "", secretAccessKey: env.OBJECT_STORE_SECRET_ACCESS_KEY ?? "" },
+  }), { bucket: env.OBJECT_STORE_BUCKET.trim(), prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/" })
+  : undefined;
 // Its source stays in the folder: a bot's recorded sources are its camelRun project's (the builder's), which this has none of.
 const version = await new Versions(db, { ...(objects ? { objects } : {}), s3Only: env.BOT_VERSIONS_S3_ONLY === "true" }).create(values.bot, script, manifest, { handlers, sourceMap });
 await db.end();

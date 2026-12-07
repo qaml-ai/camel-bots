@@ -74,8 +74,8 @@ Each bot has one SQLite file, written by one node at a time:
 - **Durability:** a handler's writes go through a SQLite session. After the handler's transaction commits locally, its
   changeset is appended to Postgres (`bot_log`: bot, seq, epoch-fenced, bytes) before the event completes. Discord actions
   are not transactional: `ctx.reply` and `ctx.discord.*` take effect when made (bots need the message ids during the
-  handler), so a handler whose commit fails may already have replied. Periodically, compaction writes a snapshot (`VACUUM INTO`, gzipped) to S3, then deletes the log rows it
-  covers (S3 first, then a short transaction).
+  handler), so a handler whose commit fails may already have replied. Periodically, compaction writes a snapshot (`VACUUM INTO`, gzipped) to S3-compatible storage, then deletes the log rows it
+  covers (the snapshot first, then a short transaction).
 - **Restore:** a new owner downloads the latest snapshot and applies the changesets after it, in order.
 - **Quotas:** a maximum database size per bot (default 100 MB), a statement timeout through the bridge, and a row and byte
   cap per query result.
@@ -157,7 +157,7 @@ Each bot has one SQLite file, written by one node at a time:
 **Bring your own Discord app** (src/discord/apps.ts): a bot can run under its owner's own Discord application, with
 its own name, avatar, description, presence and top-level slash commands. The owner makes the application in the
 developer portal and pastes its bot token; we check it (`/users/@me`, `/applications/@me`: the signed-in user must own
-the application or be an admin or developer on its team), seal it (KMS, `discord_apps`), and point its Interactions
+the application or be an admin or developer on its team), seal it (`discord_apps`; AES, formerly KMS), and point its Interactions
 Endpoint URL at `/interactions/<application id>`. One app serves one bot. Each owner's allowance follows their plan
 ([tiers](src/shared/tiers.ts)), up to the 25-app account maximum. Its commands are the manifest's commands as the app's
 global commands (`/roll`, not `/mochi roll`); its bot's Discord actions use the
@@ -199,7 +199,11 @@ Gateway shards are assigned to nodes statically (`DISCORD_SHARDS=all` or `<ids>/
 (`DISCORD_SHARDS=leased`): the shared app's shards and the own apps' connections spread over the gateway nodes by lease,
 and a drained or dead node's move to a live one (docs/operations/gateway-leases.md).
 
-### 5. Infra (`infra/`)
+### 5. Infra (retired)
+
+AWS was retired in December 2026 and `infra/` was removed. Production now runs on Cloudflare Workers
+(`camel-bots-worker`, `camel-bots-workerd`, `camel-bots-voice`) with R2, Hyperdrive to PlanetScale Postgres and
+Cloudflare Email Sending. The original plan, kept for history:
 
 Terraform beside camelRun (same account and region): ECS Fargate service(s) from an ECR image built in CI, Postgres
 (its own RDS instance, Multi-AZ with automated backups and PITR; not shared with camelRun), an S3 bucket, Secrets Manager, CloudWatch

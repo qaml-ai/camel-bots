@@ -2,6 +2,7 @@
   "name": "camel-bots-worker",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "generate:assets": "node --experimental-strip-types --disable-warning=ExperimentalWarning ../scripts/generate-worker-assets.ts",

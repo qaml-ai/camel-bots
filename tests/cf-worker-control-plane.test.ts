@@ -196,8 +196,6 @@ describe("Cloudflare Workers pure control plane", () => {
     for (const forbidden of [
       "@aws-sdk/client-s3",
       "@aws-sdk/client-kms",
-      "@aws-sdk/client-sesv2",
-      "@aws-sdk/client-cloudwatch",
       "sharp",
       "esbuild",
       "ws",

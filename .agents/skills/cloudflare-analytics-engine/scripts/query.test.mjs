@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseArgs, validateSql, redact, formatResponse, run } from './query.mjs';
 
-const account = '85bbd288051330fb51ee1c86031a299b';
+const account = '0123456789abcdef0123456789abcdef';
+const accountEnv = { CLOUDFLARE_ACCOUNT_ID: account };
 const overrideAccount = '11111111111111111111111111111111';
 const token = 'fake_cf_api_token_only_for_offline_tests_0123456789';
 const sql = "SELECT SUM(_sample_interval) AS events FROM camelrun_runs_prod WHERE timestamp >= NOW() - INTERVAL '24' HOUR LIMIT 10";
@@ -19,7 +20,7 @@ function fixture(options = {}) {
   const output = [];
   const errors = [];
   const deps = {
-    env: options.env ?? { CLOUDFLARE_API_TOKEN: token },
+    env: { ...accountEnv, ...(options.env ?? { CLOUDFLARE_API_TOKEN: token }) },
     fetch: async (...args) => {
       calls.fetch.push(args);
       if (options.fetchError) throw options.fetchError;
@@ -55,8 +56,12 @@ function assertNoBackend(f) {
   assert.equal(f.calls.aws.length, 0);
 }
 
+test('the account comes from --account or the environment, never a default', () => {
+  assert.throws(() => parseArgs([], {}), /CLOUDFLARE_ACCOUNT_ID/);
+});
+
 test('argument defaults are self-contained', () => {
-  const parsed = parseArgs([], {});
+  const parsed = parseArgs([], accountEnv);
   assert.equal(parsed.account, account);
   assert.equal(parsed.via, 'auto');
   assert.equal(parsed.secret, 'camel-bots/CF_ANALYTICS_API_TOKEN');
@@ -84,9 +89,9 @@ test('all valued flags parse without extra dependencies', () => {
   assert.equal(parsed.limit, 1000);
   assert.equal(parsed.timeout, 60000);
   assert.equal(parsed.format, 'json');
-  assert.equal(parseArgs(['--tables'], {}).tables, true);
+  assert.equal(parseArgs(['--tables'], accountEnv).tables, true);
   assert.equal(parseArgs(['--help'], {}).help, true);
-  assert.equal(parseArgs(['--file', 'query.sql'], {}).file, 'query.sql');
+  assert.equal(parseArgs(['--file', 'query.sql'], accountEnv).file, 'query.sql');
 });
 
 test('invalid options and incompatible query sources fail before authentication', async t => {

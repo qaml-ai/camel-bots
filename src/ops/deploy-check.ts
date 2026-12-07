@@ -1,6 +1,6 @@
 /**
- * The deploy check: how gateway messages fared over a deploy. infra/ecs-deploy.sh asks for it (`GET
- * /healthz/deploy?since=<ms>`) once the old tasks are gone, for the time since it started rolling the services. A
+ * The deploy check: how gateway messages fared over a deploy (`GET /healthz/deploy?since=<ms>`; the retired ECS deploy
+ * script asked for it once the old tasks were gone), for the time since it started rolling the services. A
  * message's lateness is when it reached the inbox (event_inbox.created_at) less the time in its Discord id: the time
  * Discord took to send it, plus any gap while its connection moved between gateway nodes, plus routing. It is lost when
  * the inbox gave up on it, or it hasn't run `pendingMs` after it came (zero by default: the deploy gate waits for every

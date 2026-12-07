@@ -83,7 +83,7 @@ async function world(options: Partial<Pick<TriageConfig, "writes" | "limits" | "
   return {
     db, publicUrl, github, made, agent, audience, raw, call, finding, resolve, writes, issues,
     get triage() { return triage; },
-    /** The same database, GitHub and agent under another configuration, as after `infra/apply.sh triage_writes=…` and a roll: a new process. */
+    /** The same database, GitHub and agent under another configuration, as after changing TRIAGE_WRITES and a redeploy: a new process. */
     restart: (settings: typeof options) => { triage = make(settings); },
   };
 }
@@ -1310,7 +1310,7 @@ test("the kill switch: back to dry-run or off, nothing reaches GitHub; live agai
   assert.equal((await w.call("tick")).ok, true);
   const github = w.github.calls.length;
 
-  // infra/apply.sh triage_writes=dry-run, rolled: the same database, a new process.
+  // TRIAGE_WRITES=dry-run, redeployed: the same database, a new process.
   w.restart({ writes: "dry-run" });
   await w.finding("worsening");
   const dry = await w.call("upsert_issue", { key: P("worsening"), title: "Shared gateway keeps closing", body: "…" });
@@ -1320,7 +1320,7 @@ test("the kill switch: back to dry-run or off, nothing reaches GitHub; live agai
   assert.deepEqual(w.github.calls.slice(github), [], "dry-run: GitHub is not called at all");
   const writesLive = w.github.writes().length;
 
-  // infra/apply.sh triage_writes=off: every write refused, no run started.
+  // TRIAGE_WRITES=off: every write refused, no run started.
   w.restart({ writes: "off" });
   await w.finding("resolving");
   assert.match((await w.call("upsert_issue", { key: P("resolving"), title: "Inbox retries", body: "…" })).text, /Writes are turned off/);
