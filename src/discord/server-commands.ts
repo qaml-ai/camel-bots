@@ -189,7 +189,7 @@ export interface ServerCommandLockOptions {
 /**
  * The worker holds this across guild-command Discord writes. Lifecycle calls only enqueue. The app and server, not the bot, are the
  * key on the shared app too. Read desired state inside work. Uses a short-lived DB-row lease (never session-level
- * pg_advisory_lock) so RDS Proxy connections are never pinned across Discord HTTP calls.
+ * pg_advisory_lock) so pooled database connections are never pinned across Discord HTTP calls.
  */
 export async function withServerCommandLock<T>(
   db: Db,
@@ -287,7 +287,7 @@ export async function enqueueServerCommands(sql: Sql, bot: string, guild: string
 }
 
 let lastServerCommandRevision = 0;
-/** Monotonic positive 53-bit integer revision: avoids Postgres nextval() which permanently pins RDS Proxy connections. */
+/** Monotonic positive 53-bit integer revision: avoids Postgres nextval() which pins pooled connections. */
 export function nextServerCommandRevision(): number {
   const now = Date.now() * 1000;
   lastServerCommandRevision = now > lastServerCommandRevision ? now : lastServerCommandRevision + 1;

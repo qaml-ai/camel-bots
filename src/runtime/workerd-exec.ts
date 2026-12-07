@@ -934,7 +934,7 @@ export function matchesWorkerdShardRoute(shardId: string | undefined, routes: Re
 
 /**
  * `WorkerdClient` proxy that routes per-shard calls matching `routes` to `secondary` (e.g. Cloudflare DOs)
- * while leaving all other shards on `primary` (e.g. self-hosted AWS workerd).
+ * while leaving all other shards on `primary` (e.g. self-hosted workerd).
  */
 export function createRoutedWorkerdClient(
   primary: WorkerdClient,

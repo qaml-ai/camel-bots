@@ -96,7 +96,7 @@ test("the watcher's finding: 2,000 in 10 minutes from one AZ, each AZ apart, old
   assert.equal(classOf(one!), "platform_fault");
   assert.equal(CHECK_CLASS.discord_invalid_requests, "platform_fault");
   assert.equal(fixFor("discord_invalid_requests", one!.detail!), "scripts/ops.ts errors --since 1h");
-  // No AZ (not on ECS): together, as one address.
+  // No egress group: together, as one address.
   await minute(null, 2_000);
   assert.ok((await found()).some(finding => finding.key === "discord_invalid_requests:unknown"));
 });

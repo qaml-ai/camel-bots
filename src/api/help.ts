@@ -34,7 +34,7 @@ import { limitHit } from "../ops/limit-hits.ts";
 export const HELP_PER_HOUR = 60;
 /** Where requests go without HELP_TO. */
 export const HELP_TO_DEFAULT = "support@camelai.com";
-/** Tries at a request's emails: the first and 9 more, RETRY_MS apart, so an SES outage of about 6 hours loses none. */
+/** Tries at a request's emails: the first and 9 more, RETRY_MS apart, so a mail outage of about 6 hours loses none. */
 const EMAIL_ATTEMPTS = 10;
 /**
  * How long a node holds a request it is sending: no other sends it meanwhile, and one that stops lets it go then. A

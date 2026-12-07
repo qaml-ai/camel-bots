@@ -1,6 +1,6 @@
 /**
  * Bots' secrets (ctx.secrets): API keys and tokens an owner adds on the bot's page, for its code to send in ctx.fetch.
- * Each value is sealed by the vault (src/discord/vault.ts: KMS in production), bound to its bot and name, in
+ * Each value is sealed by the vault (src/discord/vault.ts, AES-256-GCM), bound to its bot and name, in
  * bot_secrets (migrations/140). Only names and hosts leave here for the web app and camel-builder; a value is opened only for an
  * event's ctx.fetch that carries its stand-in (src/runtime/secrets.ts), and never enters the sandbox.
  *
@@ -21,7 +21,7 @@ export const SECRET_LIMITS = Object.freeze({
   count: 25,
   /** A name: an environment variable's, upper case, as code reads it (ctx.secrets.STRIPE_KEY). */
   nameLength: 40,
-  /** A value's characters (KMS seals 4 KB at most; API keys are far shorter). */
+  /** Maximum characters per secret value (API keys are far shorter). */
   valueLength: 2_000,
   /** Shorter values would hide ordinary text where they are hidden from responses. */
   valueMinLength: 4,

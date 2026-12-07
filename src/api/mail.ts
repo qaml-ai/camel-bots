@@ -1,7 +1,7 @@
 /**
  * Email out of camel-bots: issue reports, the watcher's alerts and digest, owner notices, help requests and email
  * codes. Through Cloudflare Email Sending (`cloudflareEmailMailer`), or logged (`logMailer`, MAIL=log) where nothing
- * may be sent. (Amazon SES was used until AWS was retired in December 2026.) The send takes no idempotency key, so a
+ * may be sent. The send takes no idempotency key, so a
  * caller that tries again delivers at least once.
  */
 export interface OutgoingMail {
@@ -31,7 +31,7 @@ function parseEmailAddress(raw: string): string | { address: string; name: strin
 }
 
 /**
- * Sends via Cloudflare Email Sending REST API (`POST /accounts/{accountId}/email/sending/send`), zero AWS dependency.
+ * Sends via Cloudflare Email Sending REST API (`POST /accounts/{accountId}/email/sending/send`).
  * Requires the sender domain (`mail.camelai.com`) to be onboarded in Cloudflare Email Sending.
  */
 export function cloudflareEmailMailer(

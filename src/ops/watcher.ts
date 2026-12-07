@@ -178,7 +178,7 @@ export const THRESHOLDS = Object.freeze({
    */
   sharedShards: { warn: 2_000, critical: 2_250, limit: 2_500 },
   /**
-   * Missing across checks for longer than a normal handover: ECS drains for at most 120 s (docs/operations/deploy-safety.md),
+   * Missing across checks for longer than a normal handover: Node drains for at most 120 s (docs/operations/deploy-safety.md),
    * versus a 30 s heartbeat, 15 s orphan wait and 2 s lease tick (ownership.ts, gateway-leases.ts, app/node.ts).
    */
   gatewayMissingGraceMs: 2 * 60_000,
@@ -831,7 +831,7 @@ async function massModeration(db: Db): Promise<Finding[]> {
 }
 
 /**
- * Discord's invalid requests per AZ, so per NAT address, from each node's minute counts: far enough under Discord's limit
+ * Discord's invalid requests per egress group (`az`), from each node's minute counts: far enough under Discord's limit
  * to look before it restricts the address, which would stop every bot sending from it. Critical once the guard
  * (src/discord/invalid-requests.ts) held requests back at a node's or the address's ceiling: every bot's but
  * interactions' fail there until the count falls. Bots held for their own refusals are said too, and count as limit

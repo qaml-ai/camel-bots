@@ -160,7 +160,7 @@ export async function previewMessageChannel(db: Db, bot: string, messageId: stri
 }
 
 let lastPreviewRev = 0;
-/** Monotonic positive 53-bit integer rev: avoids Postgres nextval() which permanently pins RDS Proxy connections. */
+/** Monotonic positive 53-bit integer rev: avoids Postgres nextval() which pins pooled connections. */
 function nextPreviewRev(): number {
   const now = Date.now() * 1000;
   lastPreviewRev = now > lastPreviewRev ? now : lastPreviewRev + 1;

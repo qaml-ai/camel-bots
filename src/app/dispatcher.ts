@@ -1084,7 +1084,7 @@ export class Dispatcher {
     const rateWaitMs = eventLane(event) === "background" ? () => ownBacklog(backlog) >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
     // Its time counts from its turn. A background event stops waiting on slow calls while its bot's others wait, as its
     // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
-    // which Fargate stops 120 s after the drain began.
+    // keeping drains well inside the 120 s shutdown budget.
     const clock = new EventClock({
       wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.wallMs,
       maxMs: event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.waitingWallMs,

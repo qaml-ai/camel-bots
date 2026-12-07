@@ -53,7 +53,7 @@ const sent: OutgoingMail[] = [];
 const mail: { failing: number; failIf: ((message: OutgoingMail) => boolean) | null } = { failing: 0, failIf: null };
 const mailer = {
   async send(message: OutgoingMail) {
-    if (mail.failing > 0 || mail.failIf?.(message)) { if (mail.failing > 0) mail.failing--; mail.failIf = null; throw new Error("SES said no to ana@example.com"); }
+    if (mail.failing > 0 || mail.failIf?.(message)) { if (mail.failing > 0) mail.failing--; mail.failIf = null; throw new Error("mailer said no to ana@example.com"); }
     sent.push(message);
   },
 };
@@ -120,7 +120,7 @@ const helpOn = (send: ((message: OutgoingMail) => Promise<void>) | null, options
 const input = (): HelpInput => ({ ...request(), topic: "other", blocking: "low", botId: null }) as HelpInput;
 /** Each request's emails, as sent: "internal" or "confirmation". */
 const kinds = (mails: OutgoingMail[]) => mails.map(message => `${message.tags?.help_request} ${message.cc ? "confirmation" : "internal"}`).sort();
-const failingSend = async () => { throw new Error("SES said no"); };
+const failingSend = async () => { throw new Error("mailer said no"); };
 
 test("ids, first lines and browsers", () => {
   for (let i = 0; i < 200; i++) assert.match(helpId(), /^HR-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/);
@@ -328,7 +328,7 @@ test("a send that fails is tried again later, by the node's round; an email that
   await help.settled();
   const failed = await row(first.body.id);
   assert.equal(failed.emailed_at, null);
-  assert.match(failed.email_error, /^internal: SES said no/);
+  assert.match(failed.email_error, /^internal: mailer said no/);
   await until(async () => !!(await row(first.body.id)).confirm_emailed_at);
   await help.settled();
   assert.deepEqual(mailsFor(first.body.id).map(message => message.cc ?? null), [null, ["eve@example.com"]]);
@@ -443,7 +443,7 @@ test("restart: a request whose email failed goes when the next node starts, with
   stopped.close();
   const failed = await quietRow(id);
   assert.deepEqual([failed.emailed_at, failed.confirm_emailed_at, failed.email_attempts], [null, null, 1]);
-  assert.match(failed.email_error, /^internal: SES said no/);
+  assert.match(failed.email_error, /^internal: mailer said no/);
   // A node starting within its wait (a minute, after a first failure) leaves it be.
   const got: OutgoingMail[] = [];
   const early = helpOn(async message => { got.push(message); });
@@ -507,7 +507,7 @@ test("ten tries at most: emails that keep failing are given up on once, logged a
   const owner = await quietUser("gil@example.com");
   let tries = 0;
   // No wait between tries here.
-  const failing = helpOn(async () => { tries++; throw new Error("SES said no"); }, { retryMs: [0] });
+  const failing = helpOn(async () => { tries++; throw new Error("mailer said no"); }, { retryMs: [0] });
   const body = input();
   let id = "";
   const logged = await errorsOf(async () => {
@@ -517,9 +517,9 @@ test("ten tries at most: emails that keep failing are given up on once, logged a
   assert.equal(tries, 10);
   const left = await quietRow(id);
   assert.deepEqual([left.emailed_at, left.email_attempts], [null, 10]);
-  assert.match(left.email_error, /^internal: SES said no/);
+  assert.match(left.email_error, /^internal: mailer said no/);
   assert.equal(logged.filter(line => line.type === "help_email_failed" && line.report === id).length, 10);
-  assert.deepEqual(logged.filter(line => line.type === "help_email_given_up" && line.report === id), [{ type: "help_email_given_up", report: id, mail: "internal", attempts: 10, error: "SES said no" }]);
+  assert.deepEqual(logged.filter(line => line.type === "help_email_given_up" && line.report === id), [{ type: "help_email_given_up", report: id, mail: "internal", attempts: 10, error: "mailer said no" }]);
   // Nor does a working node, or the request sent again, try an eleventh time.
   const got: OutgoingMail[] = [];
   const next = helpOn(async message => { got.push(message); });
@@ -533,7 +533,7 @@ test("ten tries at most: emails that keep failing are given up on once, logged a
 
 test("a failed email waits longer each time: 1, 5, 15 and 30 minutes, then hourly, about 6 hours in all", async () => {
   const owner = await quietUser(null);
-  const failing = helpOn(async () => { throw new Error("SES said no"); });
+  const failing = helpOn(async () => { throw new Error("mailer said no"); });
   const { id } = await failing.submit(owner, input());
   const waits: number[] = [];
   await errorsOf(async () => {
@@ -564,7 +564,7 @@ test("two nodes looking at once send each email once", async () => {
   }
   const got: OutgoingMail[] = [];
   const slowly = async (message: OutgoingMail) => { await new Promise(resolve => setTimeout(resolve, 5)); got.push(message); };
-  // Each node on a pool of its own, as two ECS tasks are.
+  // Each node on a pool of its own, as two separate server processes are.
   const nodes = [0, 1].map(() => new Help({
     db: quietDb.pool(), bots: { get: async () => { throw notFound("No such bot"); } }, to: "help@example.com", publicUrl,
     mailer: { send: slowly }, from: "camel-bots@mail.example.com",
@@ -625,7 +625,7 @@ test("a node whose claim was taken over writes nothing over the new holder's, an
     const a = helpOn(async message => {
       stalled();
       await resumed;
-      if (fails) throw new Error("SES said no");
+      if (fails) throw new Error("mailer said no");
       got.push(message);
     });
     const roundA = a.deliver();

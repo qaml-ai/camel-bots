@@ -558,7 +558,7 @@ test("mail failures stay pending; competing retries send once and the critical f
   assert.match((await digest(db)).text, /app_dms_stopped/);
   for (const error of [new Error("credentials unavailable"), new Error("connection lost"),
     new DOMException("deadline exceeded", "TimeoutError"),
-    ...[429, 503].map(httpStatusCode => Object.assign(new Error("SES refused"), { $metadata: { httpStatusCode } }))]) {
+    ...[429, 503].map(httpStatusCode => Object.assign(new Error("mail provider refused"), { $metadata: { httpStatusCode } }))]) {
     let attempted = false;
     const failed = { ...mail, mailer: { async send() { attempted = true; throw error; } } };
     assert.equal(await sendDmPauseAlert(peer, failed), false);

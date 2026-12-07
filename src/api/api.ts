@@ -218,14 +218,14 @@ const LIVE_POLL_MS = 1_000;
 const LIVE_MAX_MS = 10 * 60_000;
 const LIVE_ACCESS_CHECK_MS = 30_000;
 const LIVE_MAX_PER_USER = 5;
-/** When to ask again after a 503 because the database could not be reached (a failover takes seconds behind RDS Proxy). */
+/** When to ask again after a 503 because the database could not be reached. */
 const DATABASE_RETRY_AFTER_S = 5;
 
 type Context = { session: Session | null };
 type Handler = (request: Request, params: Params, context: Context) => Promise<Response>;
 
 /**
- * The web app's server side (PLAN.md section 4): sign-in, the user's guilds, their bots and everything about them, and
+ * The web app's server side: sign-in, the user's guilds, their bots and everything about them, and
  * the builder. JSON under /api, errors as `{ error: { code, message } }`; openapi.json describes it (scripts/openapi.ts).
  * Bot management routes answer only the owner (otherwise 404); page routes also admit authorized server viewers. Mutations need an
  * `X-Requested-With` header, and an `Origin`, when sent, of the app's own (CSRF).

@@ -32,7 +32,7 @@ export interface OutboundPolicy {
   maxRequestBytes?: number;
   /** Requests per bot per minute, on this node. */
   perMinute?: number;
-  /** Response bytes per bot per minute, on this node: 200 MiB (about $0.01 of NAT processing). */
+  /** Response bytes per bot per minute, on this node: 200 MiB. */
   perMinuteBytes?: number;
   /** Optional Web Fetch transport (used on Cloudflare Workers where `node:http`'s `options.lookup` is unsupported). */
   fetch?: typeof globalThis.fetch;

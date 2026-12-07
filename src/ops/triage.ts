@@ -181,8 +181,8 @@ const TODAY = "(now() at time zone 'utc')::date";
 /** A poll's next read starts this long before the last one began: something shown late is not lost, and one read twice changes nothing. */
 const MARK_OVERLAP_MS = 2 * 60_000;
 
-// The Node deploy polled AWS CloudWatch alarms into triage_occurrences (source 'alarm', problem `alarm:<name>`, check
-// 'aws_alarm') until AWS was retired in December 2026. Nothing polls them now; rows already recorded are still read,
+// Legacy external alarm rows in triage_occurrences (source 'alarm', problem `alarm:<name>`, check 'aws_alarm')
+// are no longer polled; existing rows remain readable so open occurrences and history stay intact.
 // ruled on (alarmBlipTimes, alarmBlipMinutes) and listed.
 
 type Action = "open" | "reopen" | "update" | "comment" | "label" | "close" | "digest" | "prompt" | "draft" | "status" | "note";
@@ -1716,7 +1716,7 @@ export class Triage {
 
   /**
    * The findings tool's rows, each with the problem it is an occurrence of (problemKey): the key its issue has. After
-   * the watcher's, and the AWS alarms the retired Node deploy recorded (no longer polled), in the same shape: check `aws_alarm`.
+   * the watcher's, and any legacy external alarm rows (check `aws_alarm`), in the same shape.
    */
   private async findings(args: unknown) {
     const answer = await this.read("findings", { ...(args as object ?? {}), include_waiting: false });

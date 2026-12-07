@@ -642,7 +642,7 @@ test("mid-queue bot rename resolves manager tools by immutable bot ID, tags <bot
   assert.doesNotMatch(secondLead.text ?? "", /<renamed-bots>|<web-releases>/);
 });
 
-test("BotManagers.step() settlement race settles credits, logs, and dispatches only on the winning ECS node", async () => {
+test("BotManagers.step() settlement race settles credits, logs, and dispatches only on the winning node", async () => {
   const { pool } = await testDatabase();
   const db = pool();
   const botId = "b_race_1";
@@ -666,7 +666,7 @@ test("BotManagers.step() settlement race settles credits, logs, and dispatches o
   let releaseBarrier!: () => void;
   const bothReadSent = new Promise<void>(resolve => { releaseBarrier = resolve; });
   const fetchV2: typeof fetch = async () => {
-    // Hold until both ECS nodes have read state = 'sent' and entered readV2Run concurrently.
+    // Hold until both nodes have read state = 'sent' and entered readV2Run concurrently.
     if (++reads >= 2) releaseBarrier();
     await bothReadSent;
     return Response.json({

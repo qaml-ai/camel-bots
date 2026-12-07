@@ -1005,7 +1005,7 @@ test("digest: recorded only unless email is on, once a day, to the team's addres
   assert.deepEqual(sent, [{ to: ["team@camelai.com"], from: "alerts@camelai.com", subject: "[camel-triage] [dry-run] Daily digest for miguel", text: `Send this to [email removed] too.\neveryone: 2 opened.\n\nNeeds a human:\n- ${P("critical")} is critical now.\n\nOpen now (1):\n- ${P("critical")} (platform fault, critical): 1 affected, no issue\n\nWhat camel-triage would have done on GitHub in the last 24 hours (dry-run: nothing was written there):\nNothing.` }]);
   assert.equal((await mailed.call("send_digest", input)).ok, false);
   assert.equal(sent.length, 1);
-  const failing = await world({ digest: { mailer: { send: async () => { throw new Error("SES is throttling"); } }, from: "a@camelai.com", to: ["team@camelai.com"] } });
+  const failing = await world({ digest: { mailer: { send: async () => { throw new Error("mailer is throttling"); } }, from: "a@camelai.com", to: ["team@camelai.com"] } });
   const failed = await failing.call("send_digest", { subject: "Quiet day", body: "Nothing opened or closed; one user fault below the line." });
   assert.equal(failed.ok, false);
   assert.match(failed.text, /could not be sent/);

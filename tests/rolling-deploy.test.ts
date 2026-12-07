@@ -1,4 +1,4 @@
-// A rolling deploy, as ECS runs one (start-before-stop, 100% / 200%), loses no event and delays none by more than a few
+// A rolling Node deploy (start-before-stop) loses no event and delays none by more than a few
 // seconds: two leased gateway nodes and a plain node are replaced by three new ones while messages arrive on every shard
 // without pause. Each message is written to the inbox once, its bot runs it, and it is received within LATE_MS of being
 // sent. The shards move by RESUME (no new IDENTIFY). Real Postgres, v8-exec and SQLite; Discord faked at its HTTP and
