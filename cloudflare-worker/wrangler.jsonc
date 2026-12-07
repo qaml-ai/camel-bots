@@ -268,7 +268,7 @@
     "CF_EMAIL_SENDING": "true",
     "BOT_VERSIONS_S3_ONLY": "true",
     "ISSUE_REPORT_FROM": "camel-bots@mail.camelai.com",
-    "OPS_ALERT_TO": "miguel@camelqa.com",
+    "OPS_ALERT_TO": "support@camelai.com",
     "BOT_MODEL": "azure/gpt-6-luna",
     "BOT_MODEL_FALLBACK": "azure/gpt-6.1-terra",
     "BUILDER_V2_MODEL": "azure/gpt-6-luna",
