@@ -20,7 +20,7 @@ carries its owner's plan caps. Whether those caps block comes from `TIER_CAPACIT
 
 - `off`: caps are only observed. Hits are recorded, but nothing is refused and owners are not told.
 - `team`: caps are enforced for `pw_` test accounts and the ops team.
-- `on` (production since December 2026): caps are enforced for everyone.
+- `on`: caps are enforced for everyone. Production is `off` (observe only) until the founder approves turning it on.
 
 In every mode, the founders' bots ([src/app/founders.ts](../../src/app/founders.ts)) are never enforced.
 
