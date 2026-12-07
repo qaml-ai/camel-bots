@@ -7360,6 +7360,34 @@
         }
       }
     },
+    "/api/autocomplete-session": {
+      "post": {
+        "summary": "A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer, or { enabled: false } when autocomplete is not configured",
+        "operationId": "postApiAutocompletesession",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutocompleteSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder/briefs/{briefId}": {
       "get": {
         "summary": "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.",
@@ -13351,6 +13379,49 @@
           "token",
           "expiresAt",
           "endpoint"
+        ]
+      },
+      "AutocompleteSession": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "Short-lived browser session token for HyperWrite Autocomplete"
+              },
+              "expires_at": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Unix seconds when the browser session expires"
+              },
+              "expires_in": {
+                "type": "number",
+                "description": "Remaining lifetime in seconds calculated on the server"
+              }
+            },
+            "required": [
+              "token",
+              "expires_at",
+              "expires_in"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ],
+                "description": "Autocomplete is not configured on this server"
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          }
         ]
       },
       "Dictation": {

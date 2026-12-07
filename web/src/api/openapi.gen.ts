@@ -2497,6 +2497,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/autocomplete-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer, or { enabled: false } when autocomplete is not configured */
+        post: operations["postApiAutocompletesession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/briefs/{briefId}": {
         parameters: {
             query?: never;
@@ -4230,6 +4247,20 @@ export interface components {
             expiresAt: number;
             /** @description The agent handler route for @camelai/run's chat client: createAgentChat({ endpoint }) */
             endpoint: string;
+        };
+        AutocompleteSession: {
+            /** @description Short-lived browser session token for HyperWrite Autocomplete */
+            token: string;
+            /** @description Unix seconds when the browser session expires */
+            expires_at: number;
+            /** @description Remaining lifetime in seconds calculated on the server */
+            expires_in: number;
+        } | {
+            /**
+             * @description Autocomplete is not configured on this server
+             * @enum {boolean}
+             */
+            enabled: false;
         };
         Dictation: {
             /** @description What was said; empty when nothing was */
@@ -11368,6 +11399,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BuilderSession"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiAutocompletesession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutocompleteSession"];
                 };
             };
             /** @description An error */

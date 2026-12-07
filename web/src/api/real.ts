@@ -13,7 +13,7 @@ import { ALL_CHANNELS } from "@/lib/binding";
 import { builderChat } from "./builder-chat";
 import type { Api, BuilderChat } from "./contract";
 import {
-  activitySchema, ApiError, notifyTierLimitError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
+  activitySchema, ApiError, autocompleteSessionSchema, notifyTierLimitError, eventPageSchema, appCheckSchema, appGuildSchema, builderBudgetSchema, builderStateSchema, camelBotSchema, discordAppSchema, tokenRequestSchema, tokenRequestAnswerSchema, secretRequestSchema, botFileSchema, botSchema, channelSchema, checkSchema, fileContentSchema, guildSchema, logSchema,
   opsActiveDaySchema, opsBlockerDaysSchema, opsBlockersSchema, opsBotCohortSchema, opsBotSchema, opsBotInsightsSchema, opsCohortSchema, opsDaySchema, opsFindingSchema, opsHealthSchema, opsHourSchema, opsMoneySchema, opsReportSchema, opsServerSchema, opsSignupSchema, opsSpendSchema, opsTestServersSchema, opsTriageProblemSchema, opsTriageSchema,
   opsUserSchema,
   templateStartSchema, templateStartedSchema, emailCodeSentSchema, helpSentSchema, ideaSchema, ideaStartedSchema, meSchema, pageSchema, previewFileSchema, builderFileSchema, dictationSchema, previewQueryResultSchema, previewRunSchema, previewRunsSchema, previewScheduleSchema, previewTablesSchema, versionSchema, botChangesSchema, botReachSchema, nextStepsSchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, helloSchema, helloResultSchema, previewServerSchema,
@@ -32,13 +32,13 @@ const pagesAt = (id: string, scope: PageScope) => (scope.activity ? "/api/pages"
 const pagesQuery = (scope: PageScope) => (scope.code || scope.activity ? `?${scope.guild ? `guild=${enc(scope.guild)}&` : ""}${PAGE_KIT_QUERY}` : `?${pageQuery(scope)}`);
 const pagesBody = <T extends PageScope>({ code, as, activity, ...rest }: T) => (code || activity ? rest : { ...rest, as: viewedAs(as) });
 
-async function request(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive = false, cache?: RequestCache): Promise<Response> {
   // The app's cookie, or the Activity's base and bearer (runtime.ts).
   const auth = apiAuth();
   const headers: Record<string, string> = { ...auth.headers };
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(apiPath(path), { method, headers, credentials: auth.credentials, body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
+  const response = await fetch(apiPath(path), { method, headers, credentials: auth.credentials, body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive, ...(cache ? { cache } : {}) });
   if (!response.ok) {
     if (response.status === 401) apiUnauthorized();
     type ResponseError = Partial<TierLimitInfo> & { code?: string; retryAfter?: number; profile?: unknown; field?: unknown };
@@ -261,6 +261,10 @@ export const realApi: Api = {
       throw new ApiError(response.status, value.error?.code ?? `http_${response.status}`, value.error?.message ?? (response.status === 413 ? "That file is too large: 20 MB at most, as on Discord." : "The file didn't upload. Try again."));
     }
     return builderFileSchema.parse(await response.json());
+  },
+  async autocompleteSession() {
+    const response = await request("POST", "/api/autocomplete-session", undefined, undefined, false, "no-store");
+    return autocompleteSessionSchema.parse(await response.json());
   },
   async dictate(audio, { signal }) {
     const response = await fetch("/api/dictation", {

@@ -10,7 +10,7 @@ import type {
   ManagerBriefState, TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, SecretAsk, TokenRequest, TokenRequestAnswer, StartIdea, Version, CamelBotProfile,
+  AppCheck, AutocompleteSession, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, SecretAsk, TokenRequest, TokenRequestAnswer, StartIdea, Version, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -191,6 +191,8 @@ export interface Api {
   uploadPreviewFile(id: string, file: Blob, options: { name: string; voiceSeconds?: number }): Promise<PreviewFile>;
   /** A file for the next message to camel-builder (20 MB at most): saved in its workspace, named in the message by path. */
   uploadBuilderFile(file: Blob, options: { name: string }): Promise<BuilderFile>;
+  /** A short-lived browser session token for HyperWrite Autocomplete in the camel-builder composer. */
+  autocompleteSession(): Promise<AutocompleteSession>;
   /** What a recording (a WAV) says; nothing is kept. */
   dictate(audio: Blob, options: { signal: AbortSignal }): Promise<Dictation>;
   /** The bot's test data: its tables; and what one SELECT finds in it (nothing is changed). */

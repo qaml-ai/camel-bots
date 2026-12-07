@@ -1,5 +1,7 @@
 import { SendHorizontal } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { AutocompleteClient, ChatMessage as AutocompleteChatMessage } from "@hyperwrite/autocomplete";
+import { Autocomplete } from "@hyperwrite/autocomplete/react";
 import { api, type Bot, type BuilderFile } from "@/api";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { MAX_MESSAGE } from "@/lib/kickoff";
@@ -8,6 +10,7 @@ import { statusLine } from "@/lib/status";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AttachButton, StagedFiles, useStaged } from "../../bot/preview/attachments";
+import { AUTOCOMPLETE_SYSTEM_PROMPT, createBuilderAutocompleteClient } from "./autocomplete";
 import type { ChatUi } from "./chat-store";
 
 import { T, useI18n } from "@/i18n";
@@ -35,12 +38,31 @@ function mirror(text: string, names: readonly string[]): ReactNode[] {
  * starts a new line. Files (picked, pasted or dropped) upload at once into camel-builder's workspace and go with the
  * next message (`onSend`'s `files`): a screenshot to build from, a picture for a bot's look. `cue` gives it focus, with the caret where asked and, for a bot opened for building, a soft glow.
  */
-export function Composer({ bots, value, onChange, onSend, cue }: {
+const EMPTY_MESSAGES: readonly AutocompleteChatMessage[] = [];
+const NOOP_SUGGESTIONS = () => Promise.resolve([] as const);
+
+export function Composer({ bots, value, onChange, onSend, cue, userId, conversationId, botId, messages = EMPTY_MESSAGES, systemPrompt = AUTOCOMPLETE_SYSTEM_PROMPT, additionalContext, autocompleteEnabled = false, autocompleteClient }: {
   bots: readonly Bot[];
   value: string;
   onChange: (text: string) => void;
   onSend: (text: string, files: BuilderFile[]) => void;
   cue: ChatUi["cue"];
+  /** Authenticated user ID: scopes the autocomplete client and contextKey. */
+  userId?: string;
+  /** Conversation identifier: changes contextKey across chat switches. */
+  conversationId?: string;
+  /** Currently focused bot ID: changes contextKey when switching bots. */
+  botId?: string | null;
+  /** Recent completed turns for HyperWrite Autocomplete (draft stays in `value`). */
+  messages?: readonly AutocompleteChatMessage[];
+  /** Product-level writing guidance for HyperWrite Autocomplete (`system_prompt`). */
+  systemPrompt?: string;
+  /** Labeled, PII-free bot/channel reference context (`additional_context`). */
+  additionalContext?: string;
+  /** Enable inline predictive text when the user is signed in and eligible. */
+  autocompleteEnabled?: boolean;
+  /** Optional injected client for deterministic tests. */
+  autocompleteClient?: AutocompleteClient;
 }) {
   const { t } = useI18n();
   const { number } = useI18n();
@@ -56,6 +78,28 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const pendingCaret = useRef<number | null>(null);
   const names = useMemo(() => bots.map((bot) => bot.name), [bots]);
+  const [serverDisabled, setServerDisabled] = useState(false);
+  useEffect(() => {
+    setServerDisabled(false);
+  }, [userId, autocompleteClient]);
+  const ownedClient = useMemo(
+    () =>
+      autocompleteClient || !userId
+        ? null
+        : createBuilderAutocompleteClient({ onDisabled: () => setServerDisabled(true) }),
+    [autocompleteClient, userId],
+  );
+  const client = autocompleteClient ?? ownedClient;
+  const eligible = !!client && autocompleteEnabled && !serverDisabled;
+  // Reset session on cleanup/account change without permanently disposing the client under React StrictMode.
+  useEffect(() => {
+    if (!client) return;
+    return () => client.resetSession();
+  }, [client]);
+  const warmAutocomplete = useCallback(() => {
+    if (!client || !eligible) return;
+    void client.warmSession().catch(() => {});
+  }, [client, eligible]);
 
   // Asked to: focus, the caret where it goes, and a glow for about a second so you see where to type.
   useLayoutEffect(() => {
@@ -89,6 +133,13 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
   const current = Math.min(active, Math.max(0, matches.length - 1));
   useEffect(() => setActive(0), [typed?.query]);
   const tooLong = value.length > MAX_MESSAGE;
+  const autocompleteContextKey = `${userId ?? "anonymous"}:${conversationId ?? "builder"}:${botId ?? "none"}`;
+  const activeAutocomplete = eligible && !open && !tooLong && value.length > 0;
+  const handleAutocompleteChange = useCallback((next: string) => {
+    onChange(next);
+    setCaret(next.length);
+    setDismissed(null);
+  }, [onChange]);
 
   const pick = (bot: Bot) => {
     if (!typed) return;
@@ -158,64 +209,78 @@ export function Composer({ bots, value, onChange, onSend, cue }: {
         <div className="mb-2.5 ml-3 flex-none">
           <AttachButton onFiles={staged.add} label={t("Attach files for camel-builder")} />
         </div>
-        <div className="grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
+        <div className="relative grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
           <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere] max-md:px-2.5 max-md:text-[15px]">
             {mirror(value, names)}
             {"​"}
           </div>
-          <textarea
-            ref={field}
-            rows={1}
+          <Autocomplete
             value={value}
-            role="combobox"
-            aria-label={t("Message camel-builder")}
-            placeholder={t("Message camel-builder")}
-            aria-autocomplete="list"
-            aria-haspopup="listbox"
-            aria-expanded={open && matches.length > 0}
-            aria-controls={open && matches.length ? list : undefined}
-            aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
-            aria-invalid={tooLong || undefined}
-            aria-describedby={tooLong ? `${list}-long` : undefined}
-            onChange={(event) => {
-              onChange(event.target.value);
-              setCaret(event.target.selectionStart);
-              setDismissed(null);
-            }}
-            onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-            onPaste={(event) => {
-              // A pasted screenshot is a file to attach, not text.
-              const files = [...event.clipboardData.files];
-              if (!files.length) return;
-              event.preventDefault();
-              staged.add(files);
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (open && matches.length) {
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  setActive((current + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
-                  return;
-                }
-                if (event.key === "Enter" || event.key === "Tab") {
-                  event.preventDefault();
-                  pick(matches[current]);
-                  return;
-                }
-                if (event.key === "Escape") {
-                  event.preventDefault();
-                  setDismissed(`${typed!.start}:${typed!.query}`);
-                  return;
-                }
-              }
-              if (event.key === "Enter" && !event.shiftKey) {
+            onValueChange={handleAutocompleteChange}
+            messages={messages}
+            systemPrompt={systemPrompt}
+            additionalContext={additionalContext}
+            contextKey={autocompleteContextKey}
+            getSuggestions={client ? client.getSuggestions : NOOP_SUGGESTIONS}
+            getAvailability={client?.getAvailability}
+            enabled={activeAutocomplete}
+            ghostColor="var(--dc-text)"
+          >
+            <textarea
+              ref={field}
+              rows={1}
+              value={value}
+              role="combobox"
+              aria-label={t("Message camel-builder")}
+              placeholder={t("Message camel-builder")}
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-expanded={open && matches.length > 0}
+              aria-controls={open && matches.length ? list : undefined}
+              aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
+              aria-invalid={tooLong || undefined}
+              aria-describedby={tooLong ? `${list}-long` : undefined}
+              onFocus={warmAutocomplete}
+              onChange={(event) => {
+                onChange(event.target.value);
+                setCaret(event.target.selectionStart);
+                setDismissed(null);
+              }}
+              onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+              onPaste={(event) => {
+                // A pasted screenshot is a file to attach, not text.
+                const files = [...event.clipboardData.files];
+                if (!files.length) return;
                 event.preventDefault();
-                send();
-              }
-            }}
-            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5 max-md:text-[15px]"
-          />
+                staged.add(files);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (open && matches.length) {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setActive((current + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === "Tab") {
+                    event.preventDefault();
+                    pick(matches[current]);
+                    return;
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setDismissed(`${typed!.start}:${typed!.query}`);
+                    return;
+                  }
+                }
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  send();
+                }
+              }}
+              className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5 max-md:text-[15px]"
+            />
+          </Autocomplete>
         </div>
         <button
           type="button"

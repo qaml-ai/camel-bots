@@ -1533,6 +1533,11 @@ export type LiveMessage = { type: "event"; event: Activity } | { type: "log"; lo
 
 export const builderSessionSchema = z.object({ agentId: z.string(), token: z.string(), expiresAt: z.number(), endpoint: z.string() });
 export type BuilderSession = z.infer<typeof builderSessionSchema>;
+export const autocompleteSessionSchema = z.union([
+  z.object({ token: z.string(), expires_at: z.number(), expires_in: z.number() }),
+  z.object({ enabled: z.literal(false) }),
+]);
+export type AutocompleteSession = z.infer<typeof autocompleteSessionSchema>;
 /** What a recording said (POST /api/dictation). */
 export const dictationSchema = z.object({ text: z.string() });
 export type Dictation = z.infer<typeof dictationSchema>;

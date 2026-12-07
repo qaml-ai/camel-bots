@@ -41,6 +41,7 @@ import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
 import { registerBillingRoutes } from "./billing.ts";
 import { ClientLimit, clientNetwork, createClientLimitState, type ClientLimitState } from "./client-limit.ts";
+import { AUTOCOMPLETE_SESSIONS_PER_MINUTE, createAutocompleteBrowserSession, type AutocompleteConfig } from "./autocomplete.ts";
 import { routeOf } from "../ops/events.ts";
 import { PublicApiLimits, TELEMETRY_BODY_BYTES, type PublicRequestLimiter } from "./public-limits.ts";
 import type { Help } from "./help.ts";
@@ -93,6 +94,8 @@ export interface ApiConfig {
   builder?: Builder;
   /** The web app's dictation (CamelRunAi.dictate): absent when camelRun is not configured, its route answers 503. */
   dictate?: (audio: Uint8Array, signal: AbortSignal) => Promise<{ text: string; seconds: number }>;
+  /** HyperWrite Autocomplete browser-session broker (src/api/autocomplete.ts): absent when unconfigured, its route answers 200 { enabled: false }. */
+  autocomplete?: AutocompleteConfig;
   /** A bot's hello at its go-live (src/api/first-users.ts): absent, none is offered, and its routes answer 503. */
   firstUsers?: FirstUsers;
   directory: PgBotDirectory;
@@ -104,6 +107,8 @@ export interface ApiConfig {
    */
   authorizations?: { store: Pick<BotAuthorizations, "complete">; dispatch(event: AuthorizedEvent, key: string): Promise<unknown> };
   publicUrl: string;
+  /** Other URLs the web app answers at directly (e.g. https://bots-next.camelai.com): admitted by API CSRF Origin checks. */
+  publicAliases?: string[];
   discord: { clientId: string; clientSecret: string; apiBase?: string };
   /** camel's Roblox link page (src/api/roblox-link.ts): its Discord step comes back to the sign-in callback. */
   robloxLink?: Pick<RobloxLinkPages, "claimOf" | "discordBack">;
@@ -168,6 +173,7 @@ export interface ApiState {
   readonly appErrors: ClientLimitState;
   readonly reportLimit: ClientLimitState;
   readonly dictations: ClientLimitState;
+  readonly autocompleteSessions: ClientLimitState;
   readonly imageGuard: PageGuardState;
   readonly pageGuard: PageGuardState;
   readonly activities: ActivitiesState;
@@ -185,6 +191,7 @@ export function createApiState(): ApiState {
     appErrors: createClientLimitState(),
     reportLimit: createClientLimitState(),
     dictations: createClientLimitState(),
+    autocompleteSessions: createClientLimitState(),
     imageGuard: createPageGuardState(),
     pageGuard: createPageGuardState(),
     activities: createActivitiesState(),
@@ -233,6 +240,7 @@ type Handler = (request: Request, params: Params, context: Context) => Promise<R
 export function createApi(config: ApiConfig): (request: Request) => Promise<Response | null> {
   const { auth, bots, ideas, directory } = config;
   const origin = new URL(config.publicUrl).origin;
+  const origins = new Set([origin, ...(config.publicAliases ?? []).map(alias => new URL(alias).origin)]);
   const installRedirect = new URL("/auth/install/callback", config.publicUrl).toString();
 
   const signedIn = (context: Context): Session => {
@@ -352,6 +360,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const creatorVideos = new ClientLimit(10, clock, apiState?.creatorVideos);
   const rewardRedemptions = new ClientLimit(10, clock, apiState?.rewardRedemptions);
   const dictations = new ClientLimit(20, clock, apiState?.dictations);
+  const autocompleteSessions = new ClientLimit(AUTOCOMPLETE_SESSIONS_PER_MINUTE, clock, apiState?.autocompleteSessions);
   const decodeFileNameHeader = (request: Request): string => {
     const raw = request.headers.get("x-file-name") ?? "";
     if (!raw) return "file";
@@ -2172,6 +2181,15 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/builder", async (_request, _params, context) => ok(S.BuilderState, await builder().state(signedIn(context).user.id)));
   route("GET", "/api/builder/budget", async (_request, _params, context) => ok(S.BuilderBudget, await builder().budget(signedIn(context).user.id, true)));
   route("POST", "/api/builder/session", async (_request, _params, context) => ok(S.BuilderSession, await builder().session(signedIn(context).user.id)));
+  route("POST", "/api/autocomplete-session", async (request, _params, context) => {
+    const user = signedIn(context).user.id;
+    if (!autocompleteSessions.take(user)) {
+      throw new ApiError(429, "rate_limited", "Too many autocomplete session requests. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
+    }
+    if (!config.autocomplete) return ok(S.AutocompleteSession, { enabled: false as const });
+    const session = await createAutocompleteBrowserSession(config.autocomplete, user, request.headers.get("origin"));
+    return ok(S.AutocompleteSession, session);
+  });
   route("POST", "/api/builder/files", async (request, _params, context) => {
     const user = signedIn(context).user.id;
     const name = decodeFileNameHeader(request);
@@ -2400,7 +2418,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // credential for another site to ride, and the cookie CSRF check doesn't apply.
       if (!activityRoute && mutation(request.method) && path !== TIPS_STOP_PATH && path !== FINISH_SIGNIN_PATH && path !== INSTALL_PICK_PATH) {
         const from = request.headers.get("origin");
-        if (!request.headers.get("x-requested-with") || (from !== null && from !== origin)) throw new ApiError(403, "csrf", "Cross-site request refused");
+        if (!request.headers.get("x-requested-with") || (from !== null && !origins.has(from))) throw new ApiError(403, "csrf", "Cross-site request refused");
       }
       const handle = async () => {
         const context: Context = { session: activityRoute ? null : await auth.session(request) };
@@ -2674,6 +2692,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     summary: "A file to attach to the user's next message to camel-builder (the request's body, 20 MB at most, its type the content type; X-File-Name its name, URI-encoded): saved in camel-builder's workspace, and named in the message by its path (the chat's send data `files: [{path, name}]`), which tells camel-builder of it (and, to a model that can't see pictures, what a picture shows)",
   },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
+  { method: "POST", path: "/api/autocomplete-session", summary: "A short-lived browser session token for HyperWrite Autocomplete in the camel-builder chat composer, or { enabled: false } when autocomplete is not configured", response: S.AutocompleteSession },
   { method: "GET", path: "/api/builder/briefs/{briefId}", summary: "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.", response: S.ManagerBriefState },
   { method: "POST", path: "/api/builder/briefs/{briefId}/stop", summary: "Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise.", status: 204 },
   { method: "GET", path: "/api/builder/secret-requests/{requestId}", summary: "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only", response: S.SecretRequest },

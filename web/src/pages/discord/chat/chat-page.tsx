@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { Bot, BuilderChat, BuilderFile, Me } from "@/api";
+import { api } from "@/api";
 import { errorText, keys, useBots } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelAvatar } from "@/components/discord/camel-mark";
@@ -20,7 +21,8 @@ import { cn } from "@/lib/utils";
 import { splitPreviewNews } from "@/lib/preview-news";
 import { templateStartCard } from "@shared/template-starts";
 import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
-import { buildInChat, openDashboard, openServerPicker, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
+import { buildInChat, openDashboard, openServerPicker, resetChatUi, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
+import { AUTOCOMPLETE_SYSTEM_PROMPT, buildAutocompleteAdditionalContext, toAutocompleteMessages } from "./autocomplete";
 import { BoxBar } from "./announcement-bar";
 import { AnnouncementWindow } from "./announcement-window";
 import { Composer } from "./composer";
@@ -108,6 +110,15 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
   }, [loadingChat]);
   const ui = useChatUi();
   const messages = snapshot.messages;
+  const autocompleteHistory = useMemo(() => toAutocompleteMessages(messages), [messages]);
+  const autocompleteConversationId = snapshot.agentId ?? builder.data?.agentId ?? "builder";
+  const previousUser = useRef(me.id);
+  useEffect(() => {
+    if (previousUser.current !== me.id) {
+      previousUser.current = me.id;
+      resetChatUi();
+    }
+  }, [me.id]);
 
   const newest = messages.at(-1)?.id ?? null;
   // A bot opened for building (Build, ✎, a mention, another page): its words go in the box once the chat is read.
@@ -194,6 +205,10 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
   const asking = waiting ? cardPrompt(waiting, list) : null;
   const shown = panelBot({ bots: list, pinned: ui.pinned, typing: ui.draft.text, chat: about });
   const panel = list.find((bot) => bot.id === shown) ?? null;
+  const autocompleteAdditionalContext = useMemo(
+    () => buildAutocompleteAdditionalContext({ bot: panel, bots: list }),
+    [panel, list],
+  );
 
   const onMention = useCallback((bot: Bot) => buildInChat({ id: bot.id, name: bot.name }), []);
   const sent = useRef(0);
@@ -355,7 +370,20 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
           ) : null}
           {/* One bar: the bot's LiveBar (a must-do) wins; an announcement waits for it, and for the chat to say which bot it's about. */}
           <BoxBar bot={panel} bots={list} settled={!!bots.data && snapshot.loaded && !builder.isPending} />
-          <Composer bots={list} value={ui.draft.text} onChange={setDraftText} onSend={(text, files) => void send(text, files)} cue={ui.cue} />
+          <Composer
+            bots={list}
+            value={ui.draft.text}
+            onChange={setDraftText}
+            onSend={(text, files) => void send(text, files)}
+            cue={ui.cue}
+            userId={me.id}
+            conversationId={autocompleteConversationId}
+            botId={panel?.id ?? null}
+            messages={autocompleteHistory}
+            systemPrompt={AUTOCOMPLETE_SYSTEM_PROMPT}
+            additionalContext={autocompleteAdditionalContext}
+            autocompleteEnabled={api.mode === "real" && me.termsAgreed}
+          />
           <Working on={working} onStop={() => void chat?.stop()} />
         </div>
       </div>

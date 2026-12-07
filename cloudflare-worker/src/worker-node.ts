@@ -239,6 +239,7 @@ import { MigrationRepair } from "../../src/app/migration-repair.ts";
 import { AlarmRepair } from "../../src/app/alarm-repair.ts";
 import { SourceRepair } from "../../src/app/source-repair.ts";
 import { createApi, createApiState, type ApiState } from "../../src/api/api.ts";
+import { autocompleteConfigFromEnv } from "../../src/api/autocomplete.ts";
 import { Auth, migrateSessionCookie, sealWith } from "../../src/api/auth.ts";
 import { ClientLimit } from "../../src/api/client-limit.ts";
 import { createScanLogin } from "../../src/api/scan-login.ts";
@@ -639,8 +640,10 @@ export interface WorkerEnv {
   DISCORD_API_BASE?: string;
   DISCORD_OAUTH_BASE?: string;
   DISCORD_GATEWAY_URL?: string;
+  AUTOCOMPLETE_WEBSITE_ORIGIN?: string;
 
   // Secrets (set via `wrangler secret put`)
+  AUTOCOMPLETE_API_KEY?: string;
   DATABASE_URL?: string;
   INTERNAL_SECRET?: string;
   SESSION_SECRET?: string;
@@ -3521,6 +3524,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       startsMode = "off";
     }
 
+    const autocomplete = autocompleteConfigFromEnv(envMap);
     api = createApi({
       ...(journey ? { journey } : {}),
       stripePurchases,
@@ -3547,6 +3551,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       templateStarts: new TemplateStarts(db, startsMode, team),
       ...(builder ? { builder } : {}),
       ...(camelRunApiKey ? { dictate: (audio, signal) => ai!.dictate(audio, signal) } : {}),
+      ...(autocomplete ? { autocomplete } : {}),
       firstUsers,
       directory,
       mcp: { db, oauth, camelRun: builderCamelRun },
@@ -3568,6 +3573,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           }
         : {}),
       publicUrl,
+      ...(publicAliases.length ? { publicAliases } : {}),
       discord: {
         clientId: sharedAppId || "0",
         clientSecret: discordClientSecret,

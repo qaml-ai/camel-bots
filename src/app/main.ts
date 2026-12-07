@@ -1,4 +1,5 @@
 import { signinClientFromEnv } from "../api/discord-signin.ts";
+import { autocompleteConfigFromEnv } from "../api/autocomplete.ts";
 // A camel-bots node from its environment (README, "Run locally"). SIGTERM or SIGINT drains it: no new work, running
 // events finish, every bot is snapshotted and released, then it leaves the cluster.
 import { readFileSync } from "node:fs";
@@ -172,6 +173,7 @@ const node = await createNode({
   camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), ...product.camelRun },
   // The web app's API, when PUBLIC_URL is set.
   ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), signin: signinClientFromEnv(env), sessionSecret: required("SESSION_SECRET"),
+    ...(autocompleteConfigFromEnv(env) ? { autocomplete: autocompleteConfigFromEnv(env) } : {}),
     scanLogin: { secret: env.SCAN_LOGIN_SECRET, user: env.SCAN_LOGIN_USER, ips: env.SCAN_LOGIN_IPS },
     ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {
       salesUrl: env.BOT_JOURNEY_SALES_URL ?? "https://camelai.com",
