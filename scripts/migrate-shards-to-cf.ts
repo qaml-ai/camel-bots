@@ -3,7 +3,7 @@
  * to Cloudflare Durable Objects (`camel-bots-workerd` on Workers) via `/export` -> `/import`.
  *
  * Usage (from inside VPC / ECS task that can reach SRC_WORKERD_URL):
- *   SRC_WORKERD_URL=http://... DST_WORKERD_URL=https://camel-bots-workerd.miguel-85b.workers.dev \
+ *   SRC_WORKERD_URL=http://... DST_WORKERD_URL=https://camel-bots-workerd.<account-subdomain>.workers.dev \
  *   WORKERD_AUTH_TOKEN=... DATABASE_URL=... \
  *   node scripts/migrate-shards-to-cf.ts [--shard <id>] [--limit 50] [--concurrency 8] [--dry-run]
  */

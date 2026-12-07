@@ -4,15 +4,14 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const DEFAULT_ACCOUNT = '85bbd288051330fb51ee1c86031a299b';
 const HELP = `Read-only Cloudflare Workers Analytics Engine queries (Node 22+; no install).
 
 Usage: node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs [options]
   --sql <query>         One SELECT, WITH, or SHOW statement
   --file <path>         Read SQL from a UTF-8 file; otherwise read stdin
   --tables              Run SHOW TABLES
-  --account <id>        Account ID (CLOUDFLARE_ACCOUNT_ID, CF_ANALYTICS_ACCOUNT_ID,
-                        then 85bbd288051330fb51ee1c86031a299b)
+  --account <id>        Account ID (required; else CLOUDFLARE_ACCOUNT_ID,
+                        then CF_ANALYTICS_ACCOUNT_ID)
   --via <method>        auto | env | aws (default: auto)
   --secret <id>         AWS secret (default: camel-bots/CF_ANALYTICS_API_TOKEN)
   --region <region>     AWS region (default: us-west-2)
@@ -41,7 +40,7 @@ const MUTATING = new Set([
 
 export function parseArgs(argv, env = {}) {
   const options = {
-    account: env.CLOUDFLARE_ACCOUNT_ID || env.CF_ANALYTICS_ACCOUNT_ID || DEFAULT_ACCOUNT,
+    account: env.CLOUDFLARE_ACCOUNT_ID || env.CF_ANALYTICS_ACCOUNT_ID || undefined,
     via: 'auto', secret: 'camel-bots/CF_ANALYTICS_API_TOKEN', region: 'us-west-2',
     limit: 100, timeout: 20000, format: 'table',
   };
@@ -70,7 +69,8 @@ export function parseArgs(argv, env = {}) {
     }
     options[key] = Number(options[key]);
   }
-  if (!/^[a-f0-9]{32}$/i.test(options.account)) throw new InputError('Invalid --account: expected a 32-character hexadecimal ID.');
+  if (!options.help && options.account === undefined) throw new InputError('Set --account, CLOUDFLARE_ACCOUNT_ID or CF_ANALYTICS_ACCOUNT_ID to the Cloudflare account ID.');
+  if (options.account !== undefined && !/^[a-f0-9]{32}$/i.test(options.account)) throw new InputError('Invalid --account: expected a 32-character hexadecimal ID.');
   if (!['auto', 'env', 'aws'].includes(options.via)) throw new InputError('Invalid --via: use auto, env, or aws.');
   if (!['table', 'json', 'tsv'].includes(options.format)) throw new InputError('Invalid --format: use table, json, or tsv.');
   if (['sql', 'file', 'tables'].filter(key => options[key] !== undefined).length > 1) {

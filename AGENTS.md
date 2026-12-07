@@ -34,8 +34,8 @@ two deploys: first the code stops reading and writing it, then a later commit dr
 `production` environment's `DATABASE_URL` secret (the PlanetScale URL from AWS Secrets Manager
 `camel-bots/PLANETSCALE_DATABASE_URL`); without it the deploy fails before touching anything.
 
-**Read in this order.** This file; [README.md](README.md) for the environment variables (its "Run locally" and
-v8-exec text is the old deploy); `cloudflare-worker/wrangler.jsonc`; `cloudflare-worker/src/worker-node.ts` (how a
+**Read in this order.** This file; [README.md](README.md) for the architecture, and [.env.example](.env.example)
+with [docs/configuration.md](docs/configuration.md) for the environment variables; `cloudflare-worker/wrangler.jsonc`; `cloudflare-worker/src/worker-node.ts` (how a
 request, a cron tick and a queue job reach `src/app/node.ts`, the one control plane both deploys share);
 `src/app/camelrun.ts` and `src/app/builder-v2.ts` (camelRun); `src/api/drafts.ts` (CamelFS); `workerd/src/bot-shard-do.ts`;
 `src/app/voice-v2/`; then [docs/operations/README.md](docs/operations/README.md). PLAN.md, docs/ci.md,
@@ -76,8 +76,9 @@ docs/operations for Workers. Open PRs worth knowing: #898 (platform feed table a
 
 ## Where things are written down
 
-- [README.md](README.md): every environment variable (production's values: `cloudflare-worker/wrangler.jsonc`); its
-  "Run locally" section is the Node process, not the Workers deploy.
+- [README.md](README.md): what the service is, how it runs, the quickstart; its "Run it locally" section is the Node
+  process, not the Workers deploy. [.env.example](.env.example) lists every environment variable and
+  [docs/configuration.md](docs/configuration.md) explains them (production's values: `cloudflare-worker/wrangler.jsonc`).
 - `cloudflare-worker/wrangler.jsonc`, `workerd/wrangler.jsonc`, `voice-worker/wrangler.jsonc`: what production is.
 - [PLAN.md](PLAN.md): the original design and milestones (October; the architecture drawing predates workerd and Workers).
 - [docs/template-starts.md](docs/template-starts.md): template-page onboarding, rollout and experiment counts.
@@ -110,8 +111,7 @@ docs/operations for Workers. Open PRs worth knowing: #898 (platform feed table a
 
 **Nothing heavier than editing runs on the laptop**: suites, `npm run typecheck`, builds, `npm ci`, `build:workerd`,
 `build:web`, benchmarks and anything over about 30 seconds go to the team's sprites pool, several jobs at once. The
-pool is the only remote door: `camel-devbox` was retired on 2026-11-05 (its disk snapshot,
-`vm-miguel-f8as-v7-os-btrfs-1tb-snap-20261105`, is the rollback), and Docker runs on a sprite, so a check that needs a
+pool is the only remote door: `camel-devbox` was retired on 2026-11-05 (a disk snapshot of it is the rollback), and Docker runs on a sprite, so a check that needs a
 container no longer means a separate machine (no `docker exec` into a non-root container:
 [docs/ci.md](docs/ci.md), "Docker on a sprite").
 

@@ -52,7 +52,7 @@
     { "pattern": "bots-next.camelai.com", "custom_domain": true }
   ],
 
-  // Postgres 17 (PlanetScale aws-us-west-2-3.pg.psdb.cloud) via Cloudflare Hyperdrive:
+  // Postgres 17 (PlanetScale, AWS us-west-2) via Cloudflare Hyperdrive:
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",

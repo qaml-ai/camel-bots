@@ -18,7 +18,7 @@ Usage: node .agents/skills/planetscale-postgres/scripts/query.mjs [options]
   --region <region>     AWS region (default: us-west-2)
   --env <name>          Read this variable; otherwise PLANETSCALE_DATABASE_URL,
                         then DATABASE_URL. Export it first; .env files are not loaded.
-  --org <org>           PlanetScale org (default: miguel-vercantez)
+  --org <org>           PlanetScale org (default: PLANETSCALE_ORG; pscale only)
   --branch <branch>     PlanetScale branch (default: main)
   --sql <query>         One SELECT/WITH/EXPLAIN/SHOW/TABLE/VALUES statement
   --file <path>         Read SQL from a file; otherwise read stdin
@@ -48,7 +48,7 @@ const SENSITIVE = /password|passwd|secret|token|api.?key|access.?key|credential|
 
 export function parseArgs(args) {
   const options = { db: 'camel-bots', via: 'auto', region: 'us-west-2',
-    org: 'miguel-vercantez', branch: 'main', limit: 100, timeout: 15000, format: 'table' };
+    org: process.env.PLANETSCALE_ORG || undefined, branch: 'main', limit: 100, timeout: 15000, format: 'table' };
   const booleans = new Set(['help', 'tables']);
   const values = new Set(['db', 'via', 'secret', 'region', 'env', 'org', 'branch',
     'sql', 'file', 'schema', 'limit', 'timeout', 'format']);
@@ -80,6 +80,7 @@ export function parseArgs(args) {
     throw new InputError('Choose only one of --sql, --file, --tables or --schema.');
   }
   for (const key of ['db', 'org', 'branch']) {
+    if (key === 'org' && options.org === undefined) continue;
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.\/-]*$/.test(options[key])) throw new InputError(`Invalid --${key}.`);
   }
   if (options.env && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(options.env)) throw new InputError('Invalid --env name.');
@@ -364,6 +365,7 @@ async function queryCli(url, sql, options) {
     return resultFromOutput(await run(psql, [...PSQL_ARGS, '--file=-'], { env, input, timeout: options.timeout * 3 + 30000 }));
   }
   if (!await executable('pscale')) throw new Error('No connection URL or pscale CLI. Export a URL or install/login with pscale auth login.');
+  if (!options.org) throw new Error('pscale needs the PlanetScale org: pass --org or set PLANETSCALE_ORG.');
   // pscale shell does not forward psql flags. A private temporary PATH wrapper
   // enforces -X and ON_ERROR_STOP before even psql startup can run user SQL.
   const directory = await mkdtemp(join(tmpdir(), 'psdb-reader-'));

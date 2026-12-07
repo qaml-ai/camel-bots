@@ -65,15 +65,15 @@ What it costs, measured on a pool sprite (Ubuntu 26.04.1, kernel 6.12.115-fly, D
 
 ## Devbox tests (retired)
 
-`camel-devbox` was an Azure VM (`vm-miguel-f8as-v7`, `Standard_E16as_v7`, 1 TB) that ran the full pass over SSH. It was
+`camel-devbox` was an Azure VM (`Standard_E16as_v7`, 1 TB) that ran the full pass over SSH. It was
 retired on 2026-11-05 once the sprites pool could run the same work:
 
 - `scripts/devbox-test` and `scripts/devbox/ci-run` are deleted; `scripts/sprite-test` is the full pass now, as shards
   across six sprites (the `camel-bots-sprites` skill).
 - The four self-hosted runners `camel-devbox-ci-1..4` (org `qaml-ai`) were stopped, disabled and deregistered, so
   nothing can queue onto a machine that is not there.
-- camelRun's rig there (`~/camelrun-ci`, a 10-minute soak loop) was stopped, and the whole disk is kept as the snapshot
-  `vm-miguel-f8as-v7-os-btrfs-1tb-snap-20261105` in `rg-miguel-f8as-tailscale`. The VM, its disks, NIC, public IP, NSG
+- camelRun's rig there (`~/camelrun-ci`, a 10-minute soak loop) was stopped, and the whole disk is kept as a
+  snapshot in the team's Azure subscription. The VM, its disks, NIC, public IP, NSG
   and VNET are gone, and it is logged out of Tailscale.
 - Anything still pointing at it is stale: `DEVBOX_HOST`, the `devbox`/`camel-devbox` entry in a personal `~/.ssh/config`,
   and the `ocdev`/`devbox-herdr` shell helpers.
