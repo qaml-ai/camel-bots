@@ -620,3 +620,46 @@ describe("BotShardDO failed handler delivery recording (staged vs directWrites)"
     );
   });
 });
+
+describe("BotShardDO per-event SQL telemetry (SHARD_SQL_AE)", () => {
+  const okResult = (): Record<string, unknown> => ({
+    output: [JSON.stringify({ ok: true })],
+    truncated: false,
+    returned: { index: 0, json: true, truncated: false },
+    cpuMs: 1,
+  });
+
+  it("reports committed, dry-run and delivery rows for an event that wrote, and nothing for a no-op event", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const points: Array<{ indexes?: string[]; blobs?: string[]; doubles?: number[] }> = [];
+    const shard = new BotShardDO({ storage }, { SHARD_SQL_AE: { writeDataPoint: (p: (typeof points)[number]) => points.push(p) } } as never);
+    const ac = new AbortController();
+    const open = (delivery: string) =>
+      shard.createExecSession({ nativeSql: true, readOnly: false, maxStorageBytes: 1024 * 1024, delivery, directWrites: true });
+
+    const sess = open("del-telemetry");
+    assert.equal(await sess.onBeforeExecute!(ac.signal, () => {}), undefined);
+    // A transaction stages its statements: the second replays the first in a rolled-back dry run.
+    await sess.interceptTool!("sql_begin", {});
+    await sess.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (1, 'a')" });
+    await sess.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (2, 'b')" });
+    await sess.interceptTool!("sql_commit", {});
+    await sess.onAfterExecute!({ ok: true, result: okResult() });
+    await sess.onCleanup!();
+
+    assert.equal(points.length, 1);
+    const [committed, dry, delivery, , stmts] = points[0]!.doubles!;
+    assert.equal(committed, 2, "both rows committed once");
+    assert.equal(dry, 3, "dry runs: 1 for the first insert, 2 (replay + new) for the second");
+    assert.ok(delivery! >= 1, "the delivery receipt is counted");
+    assert.ok(stmts! >= 2);
+
+    const noop = open("del-noop");
+    assert.equal(await noop.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await noop.interceptTool!("sql_query", { sql: "SELECT * FROM items" });
+    await noop.onAfterExecute!({ ok: true, result: okResult() });
+    await noop.onCleanup!();
+    assert.equal(points.length, 1, "an event that wrote nothing and read little is not reported");
+  });
+});

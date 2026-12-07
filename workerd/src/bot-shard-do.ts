@@ -29,6 +29,8 @@ export interface BotShardEnv {
   BOT_SHARD_DO: DurableObjectNamespace<BotShardDO>;
   WORKERD_AUTH_TOKEN?: string;
   BOT_EVENTS_AE?: AnalyticsEngineDataset;
+  /** Per-event SQL row counts (`reportSqlStats`), dataset camel_bots_shard_sql. */
+  SHARD_SQL_AE?: AnalyticsEngineDataset;
   /** Optional Cloudflare R2 bucket holding gzipped dormant shard archives (`shard-archive/<shardId>.json.gz`) for lazy on-demand hydration. */
   SHARD_ARCHIVE_R2?: R2Bucket;
   /** When "1", execute bare writes directly (1x) instead of O(N^2) runDry replays; explicit ctx.sql.transaction() still stages & rolls back. */
@@ -1183,6 +1185,8 @@ function bindableParams(params: SqlParamValue[]): SqlStorageValue[] {
 // - 100% read-your-own-writes consistency for queries mid-event
 // - ZERO output-gate deadlocks, ZERO 30s DO resets, ZERO leaked writes on throw/timeout/disconnect!
 const DRY_RUN_SENTINEL = Symbol("NativeSqlDryRunRollback");
+/** An event that wrote nothing is reported to SHARD_SQL_AE only when it read at least this many rows. */
+const SQL_STATS_MIN_ROWS_READ = 10_000;
 const DELIVERIES_TABLE_SQL =
   "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 const DELIVERIES_INDEX_SQL =
@@ -2403,6 +2407,35 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
   }
 
   /**
+   * One Analytics Engine point per event that wrote rows or read many (SHARD_SQL_AE, dataset camel_bots_shard_sql):
+   * committed, dry-run, and delivery-receipt rows written, rows read, statements. Dry-run rows are the staged
+   * statements replayed and rolled back inside ctx.sql.transaction(); comparing these sums with Cloudflare's billed
+   * rows written for BotShardDO shows whether rolled-back writes are billed. Never throws.
+   */
+  private reportSqlStats(stats: {
+    stmts: number;
+    rowsRead: number;
+    rowsWritten: number;
+    dryRowsWritten: number;
+    deliveryRowsWritten: number;
+  }): void {
+    const dataset = this.env.SHARD_SQL_AE;
+    if (!dataset) return;
+    const written = stats.rowsWritten + stats.dryRowsWritten + stats.deliveryRowsWritten;
+    if (written === 0 && stats.rowsRead < SQL_STATS_MIN_ROWS_READ) return;
+    try {
+      const shard = this.ctx.id?.name ?? "";
+      dataset.writeDataPoint({
+        indexes: [shard.slice(0, 96)],
+        blobs: [shard],
+        doubles: [stats.rowsWritten, stats.dryRowsWritten, stats.deliveryRowsWritten, stats.rowsRead, stats.stmts],
+      });
+    } catch {
+      // Telemetry only.
+    }
+  }
+
+  /**
    * Builds the per-event execution hooks (`onBeforeExecute`, `onAfterExecute`, `interceptTool`, `onCleanup`)
    * passed to `attachExecWebSocket`. Extracted so unit tests can exercise the real DO turn lock and SQL
    * session lifecycle directly under Node without mocking Cloudflare's `WebSocketPair`.
@@ -2535,6 +2568,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 outcome.result.databaseSizeBytes = bytes;
                 outcome.result.sqlStats = stats;
               }
+              this.reportSqlStats(stats);
             }
           }
         : undefined,
