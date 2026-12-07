@@ -31,7 +31,7 @@ export const Intents = {
 } as const;
 
 /**
- * GUILDS for install tracking, guild and DM messages, and their content (see PLAN.md, section 3), reactions, voice
+ * GUILDS for install tracking, guild and DM messages, and their content, reactions, voice
  * states and audit log entries (neither privileged). The shared gateway adds GUILD_MEMBERS when the app's flags say
  * Discord allows it (sharedIntents).
  */

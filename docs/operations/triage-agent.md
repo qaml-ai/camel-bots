@@ -16,7 +16,6 @@ defaults, see [Settings](#settings) and [The kill switch](#the-kill-switch). For
 | The tool server | `/ops/triage/mcp` (src/ops/triage.ts) | Every tool the agent has. Read tools over the team's ops rows; issue tools; `send_digest`; `tick`. All the rules are here, in code. |
 | GitHub | src/ops/triage-github.ts | Installation tokens of the `camel-triage` GitHub App, minted when needed for the one repository's issues, kept in memory, never logged. Only issue, comment and label paths of that repository can be called, and, with a token of its own for Pull requests read, its merged pull requests (to link issues to their fixes). |
 | The agent | camelRun, made by scripts/triage-agent.ts (src/ops/triage-agent.ts) | One definition and one agent keyed `camel-triage`, Claude Sonnet 5.5, no files, no built-ins, no web. camelRun holds no secret of ours. |
-| AWS alarms (retired) | Removed with AWS in December 2026 | The ECS deployment read CloudWatch alarms by prefix and kept them as occurrences. Recorded `alarm:` occurrences are still read and listed. See [AWS alarms](#aws-alarms). |
 | Reading the code (optional) | GitHub's hosted MCP server, a second source of the definition | Read-only: seven tools over our repositories' files, commits and pull requests. On in production since 2026-10-13. See [Reading the code](#reading-the-code). |
 | The record | `triage_issues`, `triage_occurrences`, `triage_writes`, `triage_state`, `triage_report_drafts` (migrations/067 to 071, 075, 076, 078 and 085: triage, problems, alarms, status, alarm history, status checks, live, people, report drafts) | One issue per problem; its occurrences and their draft replies; every write asked for, done, dry, refused or failed; the breaker, the last tick and the labels GitHub would not let it make; draft replies to people's reports; the pull request that last named each issue. |
 
@@ -240,62 +239,6 @@ or start again:
 
 5. Check the next 15-minute tick for a `triage_write` event with `action: "prompt"` if a problem warrants a run.
    The ops MCP's `triage` tool shows dry-run activity. The agent's run history is in the camelRun console.
-
-## AWS alarms
-
-Historical ECS design (AWS retired Dec 2026). The alarm poller and its SNS email were removed with AWS; triage no
-longer polls CloudWatch. `alarm:` occurrences recorded before then are still read and listed. See
-[production alerts](README.md#alerts-who-hears-what) for current signals. The rest of this section describes how the
-poller worked.
-
-**How.** On each tick, with no model, the tool server reads CloudWatch (`DescribeAlarms`, with the task's own role)
-for the alarms whose names start with one of `TRIAGE_ALARM_PREFIXES` (`camel-bots-` and `camelai-agent-runtime-`:
-both products' alarms are in the same account and region), and keeps them in `triage_occurrences` with
-`source = 'alarm'`:
-
-- Each alarm is its own problem, `alarm:<alarm name>`, a platform fault: an issue at once, one per alarm.
-- **ALARM** opens its occurrence, or opens it again; **OK** resolves it, as of the moment the alarm itself went back to
-  OK (its `StateUpdatedTimestamp`); **INSUFFICIENT_DATA** changes nothing. Its issue closes only after an hour of OK.
-- A flapping alarm is one occurrence whose "Times" goes up, edited in place; the agent runs once for the problem.
-- It reads the real state every time, so nothing can be left stuck by a lost message. An alarm deleted from
-  CloudWatch while open is resolved.
-- **AWS failing changes nothing**: a throttle, a timeout or a missing permission is logged
-  (`triage_alarm_poll_failed`) and every alarm stays as it was; the rest of the tick goes on.
-- At most 300 alarms are read a tick, 100 a page (`triage_alarm_poll_cut` past that, and nothing unseen is resolved).
-- An alarm's name, AWS's reason and our description are data like any other: cleaned, cut, never instructions.
-
-**Short alarms are seen too.** Besides each alarm's state now, the tick reads what changed since the last one
-(`DescribeAlarmHistory`), so an alarm that went to ALARM and back to OK between two ticks is recorded: an occurrence
-that arrives already resolved, opened and resolved at the alarm's own times. Several flaps between two ticks are one
-occurrence whose "Times" counts each. A state set by hand (`set-alarm-state`) is a change like any other.
-
-- **Which history is read.** `DescribeAlarmHistory` takes one alarm or the whole account, never a prefix. `DescribeAlarms`
-  already says when each alarm's state last changed, so the history is asked only for the alarms that changed since
-  the mark and whose latest change is not applied yet: on a quiet tick no call at all, and never another product's
-  alarms. At most 40 alarms a tick (the rest at the next), 300 changes an alarm.
-- **The mark** (`triage_state.alarms_polled_at`) is in Postgres: a redeploy and the other node go on from it. It is set
-  two minutes before each poll began, so a change CloudWatch showed late is read at the next; the first poll ever
-  looks back 30 minutes. Each change is applied once (`triage_alarm_events`: the alarm, the time, the state), however
-  often it is read.
-- **The history failing** is logged (`triage_alarm_history_failed`): none of it is applied, the mark stays, and the
-  states read are still brought in step as before.
-- **A brief alarm does not wake the model.** One that is over when it is read gets an issue only when it is a pattern
-  or was an outage: it fired 3 times in 24 hours (`TRIAGE_ALARM_BLIP_TIMES`), or stayed in ALARM 10 minutes
-  (`TRIAGE_ALARM_BLIP_MINUTES`). Our alarms evaluate every 1 to 5 minutes: one period over a threshold that clears
-  by itself is noise, three in a day is not, and ten minutes is two or more periods in a row. Below the line it is
-  recorded and shown (`scripts/ops.ts triage`: `nothing: a brief alarm, over by itself (1 in 24 hours); recorded`),
-  and the digest's run reads it with the other findings. An alarm still in ALARM gets its issue at once, as before.
-  After its issue closes, only what fires afterwards counts.
-
-**The permissions.** `cloudwatch:DescribeAlarms` and `cloudwatch:DescribeAlarmHistory` on the nodes' task role. AWS
-has no resource-level scoping for either (`Resource` must be `*`), so the nodes can read the state, configuration and
-history of state changes of every alarm in the account and region; they can change none. Which alarms are followed
-is the prefixes' to say.
-
-During the ECS deployment the task's `TriageReadAlarms` policy gained `DescribeAlarmHistory` after
-`DescribeAlarms`. Until the updated policy landed, the history read reported `triage_alarm_history_failed` and
-the current-state poll still worked. The old end-to-end check used the `camel-bots-database-storage` alarm. A
-brief manual ALARM was expected to appear as a resolved occurrence within one tick, without starting a run.
 
 ## Reading the code
 

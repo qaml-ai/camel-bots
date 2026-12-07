@@ -58,7 +58,7 @@ export interface PrunePgBotEventsResult {
  *    fresh (`max(at) >= now - maxLagMinutes`), and already holding historical rows older than the cutoff so we
  *    never prune Postgres if ClickHouse is down, un-backfilled, or fell behind.
  * 3. Deletes in small `ctid`-bounded batches (<= 5,000 rows/query, <= 50,000 rows/5-minute watcher tick) for zero
- *    long locks and zero RDS IOPS spikes.
+ *    long locks and IOPS spikes.
  */
 export async function prunePgBotEvents(
   db: Db,

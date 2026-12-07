@@ -13,9 +13,7 @@ const HELP = `Read-only PlanetScale Postgres queries (Node 22+; no npm install).
 
 Usage: node .agents/skills/planetscale-postgres/scripts/query.mjs [options]
   --db <alias>          Database alias/name (default: camel-bots)
-  --via <method>        auto | aws | env | pscale (default: auto)
-  --secret <id>         AWS secret (camel-bots: camel-bots/PLANETSCALE_DATABASE_URL)
-  --region <region>     AWS region (default: us-west-2)
+  --via <method>        auto | env | pscale (default: auto)
   --env <name>          Read this variable; otherwise PLANETSCALE_DATABASE_URL,
                         then DATABASE_URL. Export it first; .env files are not loaded.
   --org <org>           PlanetScale org (default: PLANETSCALE_ORG; pscale only)
@@ -30,7 +28,7 @@ Usage: node .agents/skills/planetscale-postgres/scripts/query.mjs [options]
   --help                Show this help without authentication
 
 Every query uses BEGIN TRANSACTION READ ONLY and SET LOCAL statement_timeout.
-auto: exported env -> alias's AWS secret -> pscale. pg is resolved from cwd or
+auto: exported env -> pscale. pg is resolved from cwd or
 NODE_PATH; otherwise use psql. pscale shell requires pscale + psql, uses a reader
 role and can mint a temporary credential. No SQL writes or write override.
 Errors: exit 2 for invalid/unsafe input; exit 1 for auth/connection/query failures.
@@ -47,10 +45,10 @@ const MUTATING = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'DROP', 'ALTER'
 const SENSITIVE = /password|passwd|secret|token|api.?key|access.?key|credential|authorization|cookie|connection.?string|database.?url|private.?key|phone|address|birth|full.?name/i;
 
 export function parseArgs(args) {
-  const options = { db: 'camel-bots', via: 'auto', region: 'us-west-2',
+  const options = { db: 'camel-bots', via: 'auto',
     org: process.env.PLANETSCALE_ORG || undefined, branch: 'main', limit: 100, timeout: 15000, format: 'table' };
   const booleans = new Set(['help', 'tables']);
-  const values = new Set(['db', 'via', 'secret', 'region', 'env', 'org', 'branch',
+  const values = new Set(['db', 'via', 'env', 'org', 'branch',
     'sql', 'file', 'schema', 'limit', 'timeout', 'format']);
   const seen = new Set();
   for (let i = 0; i < args.length; i++) {
@@ -74,7 +72,7 @@ export function parseArgs(args) {
     }
     options[key] = Number(options[key]);
   }
-  if (!['auto', 'aws', 'env', 'pscale'].includes(options.via)) throw new InputError('Invalid --via.');
+  if (!['auto', 'env', 'pscale'].includes(options.via)) throw new InputError('Invalid --via.');
   if (!['table', 'json', 'tsv'].includes(options.format)) throw new InputError('Invalid --format.');
   if (['sql', 'file', 'tables', 'schema'].filter(key => options[key] !== undefined).length > 1) {
     throw new InputError('Choose only one of --sql, --file, --tables or --schema.');
@@ -267,19 +265,6 @@ async function authenticate(options, secrets) {
     }
     if (options.env || options.via === 'env') throw new Error('No connection URL in the requested environment variable(s).');
   }
-  const secret = options.secret || (options.db === 'camel-bots' ? 'camel-bots/PLANETSCALE_DATABASE_URL' : undefined);
-  if (secret && (options.via === 'auto' || options.via === 'aws')) {
-    try {
-      const raw = (await run('aws', ['secretsmanager', 'get-secret-value', `--secret-id=${secret}`,
-        `--region=${options.region}`, '--query=SecretString', '--output=text', '--no-cli-pager'],
-      { env: { ...process.env, AWS_PAGER: '', AWS_CLI_AUTO_PROMPT: 'off' } })).trim();
-      // The documented secret is a URL string, not a JSON credential object.
-      return connectionUrl(raw, secrets);
-    } catch (error) {
-      if (options.via === 'aws' || options.secret) throw error;
-      process.stderr.write('AWS credentials/secret unavailable; trying pscale reader authentication.\n');
-    }
-  } else if (options.via === 'aws') throw new Error('No AWS secret configured; supply --secret.');
   return null;
 }
 
@@ -332,7 +317,7 @@ const PSQL_ARGS = ['--no-psqlrc', '--no-password', '--quiet', '--csv', '--set=ON
 
 async function queryCli(url, sql, options) {
   const psql = await executable('psql-17') || await executable('psql');
-  if (!psql) throw new Error('Install psql (also required by pscale shell), or use an existing repo pg package with --via env/aws.');
+  if (!psql) throw new Error('Install psql (also required by pscale shell), or use an existing repo pg package with --via env.');
   const env = { ...process.env, PGOPTIONS: `-c default_transaction_read_only=on -c statement_timeout=${options.timeout} -c standard_conforming_strings=on`,
     PGCONNECT_TIMEOUT: String(Math.ceil(options.timeout / 1000)), PSQL_HISTORY: '/dev/null', PSQLRC: '/dev/null', PAGER: 'cat', PSQL_PAGER: '' };
   const marker = randomUUID();

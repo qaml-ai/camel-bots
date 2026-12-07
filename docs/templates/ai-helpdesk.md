@@ -924,7 +924,7 @@ code `budget`): the bot writes `helpdesk:ai-off` = today, and until midnight UTC
 | Buttons have no `requires` | `core.isStaff` on every staff button (it needs no flag) |
 | Modules can't call each other (each has its own `core`) | Core v2's read-only registry (`api.ts`) and event bus |
 | `messageEvents: "addressed"` is bot-wide | Core v2's compose merges it; `ADDRESSED_ONLY` uses it, and hides Help channels |
-| Help-channel questions are background events | Shed only in very busy bots; the planned pre-screening (docs/pre-screening.md, not built) would batch the before-check |
+| Help-channel questions are background events | Shed only in very busy bots |
 | No list of a server's channels, or of the bot's own | Staff run the import; the bot can't find #rules itself or tell whether it was added to #help |
 | A message event doesn't name a thread's parent channel; can a forum be one of a bot's channels? Unverified | Threads and forum posts are later, until checked in a live server |
 

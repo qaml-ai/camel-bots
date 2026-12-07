@@ -6,7 +6,7 @@
  * `DiscordApps`, `Personas`, `BotAuthorizations`, `BotSecrets`, `PreviewFiles`, `CamelRunAi`,
  * `BotAgents`) with:
  * - ZERO containers (voice calls proxy to dedicated right-sized `camel-bots-voice` service)
- * - ZERO `@aws-sdk/*`, ZERO `sharp`, ZERO native `esbuild`, ZERO `child_process`, ZERO `ws`,
+ * - ZERO native Node/voice modules (`sharp`, `esbuild`, `child_process`, `ws`,
  *   ZERO `@discordjs/voice` / `werift` / `davey`
  *
  * Subsystems wired:
@@ -699,7 +699,7 @@ export interface WorkerMailer {
   send(mail: WorkerOutgoingMail, signal: AbortSignal): Promise<void>;
 }
 
-/** Pure-Workers AES-256-GCM token vault matching `LocalTokenVault` wire format (`aes:<iv>.<tag>.<data>`) with zero KMS imports. */
+/** Pure-Workers AES-256-GCM token vault matching `LocalTokenVault` wire format (`aes:<iv>.<tag>.<data>`). */
 export class WorkerAesTokenVault implements TokenVault {
   private static readonly PREFIX = "aes:";
   readonly #key: Buffer;
@@ -3366,7 +3366,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       sharedAppId: sharedAppId || "0",
       publicUrl,
     };
-    // Not synced here: Discord keeps the global command the ECS nodes registered. Invite is answered whether or not
+    // Not synced here: Discord keeps the registered global command. Invite is answered whether or not
     // it's listed, as there.
     const subcommands: CamelSubcommand[] = [addCommand(channelBots), removeCommand(channelBots), helpCommand(publicUrl)];
     if (making) subcommands.push(inviteCommand(referrals, making, publicUrl));
@@ -3631,7 +3631,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
 
     // The alert-triage agent's tools (/ops/triage/mcp, docs/operations/triage-agent.md): with TRIAGE=on and the
     // camel-triage GitHub App's three credentials as Worker secrets; built on first use (a request, the ops tools, a tick).
-    // No CloudWatch alarms here: the AWS alarms went with the ECS deploy.
+    // Triage operates on watcher findings and builder reports.
     const triageGitHub: GitHubAppConfig | undefined =
       env.GITHUB_APP_ID && env.GITHUB_APP_INSTALLATION_ID && env.GITHUB_APP_PRIVATE_KEY
         ? {
@@ -6032,7 +6032,7 @@ export async function runWorkerScheduled(
   };
 
   // Safe staging guard: while GATEWAY_CRON_ENABLED="false" (pre-cutover), skip opening duplicate
-  // Discord Gateway connections or firing bot_schedules until AWS gateway tasks are drained.
+  // Discord Gateway connections or firing bot_schedules when gateway cron is disabled.
   if (env.GATEWAY_CRON_ENABLED === "false") {
     await scope.close();
     return summary;
@@ -6769,7 +6769,7 @@ export async function handleWorkerQueue(
             }
           } else if (job.kind === "builder_dm_message") {
             const slowQueue = env.SLOW_QUEUE ?? env.JOBS_QUEUE;
-            // Once per Discord message, as the ECS gateway's claim did: a gateway DO resumes up to 25 s back and replays
+            // Once per Discord message: a gateway DO resumes up to 25 s back and replays
             // that DM, and a job that throws after the prompt went out is retried. Either would be a second turn, a
             // second answer and a second charge. Claimed first: at most once.
             const first = node.builderDm && job.message

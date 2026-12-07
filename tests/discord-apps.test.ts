@@ -3,8 +3,7 @@
 import { test, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { DecryptCommand, EncryptCommand } from "@aws-sdk/client-kms";
-import { AppError, AppUnavailable, DiscordApps, KmsTokenVault, LEGACY_MADE_WITH_LINES, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
+import { AppError, AppUnavailable, DiscordApps, LEGACY_MADE_WITH_LINES, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER, VaultError, appIntents, checkImage, checkPresence, presencePayload, containsToken, normalizeToken, redactTokens, vaultFromEnv } from "../src/discord/index.ts";
 import { CommandType, Intents } from "../src/discord/api.ts";
 import { FakeApps, FakeRest } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -37,31 +36,9 @@ test("a local vault seals tokens bound to their application", async () => {
   assert.equal(await vault.open("700000000000000001", sealed), "secret-token");
   await assert.rejects(vault.open("700000000000000002", sealed), VaultError, "another app's row doesn't open it");
   await assert.rejects(new LocalTokenVault(randomBytes(32)).open("700000000000000001", sealed), VaultError);
-  await assert.rejects(vault.open("700000000000000001", "kms:abc"), /another kind of vault/);
+  await assert.rejects(vault.open("700000000000000001", "other:abc"), /another kind of vault/);
   assert.throws(() => new LocalTokenVault("short"), VaultError);
   assert.equal(await new LocalTokenVault("ab".repeat(32)).open("1", await new LocalTokenVault(Buffer.alloc(32, 0xab)).seal("1", "t")), "t");
-});
-
-test("a KMS vault encrypts under its key with the application as encryption context", async () => {
-  const calls: any[] = [];
-  const client = {
-    async send(command: any) {
-      calls.push(command);
-      if (command instanceof EncryptCommand) return { CiphertextBlob: Buffer.concat([Buffer.from("enc:"), Buffer.from(command.input.Plaintext!)]) };
-      if (command instanceof DecryptCommand) return { Plaintext: Buffer.from(command.input.CiphertextBlob!).subarray(4) };
-      throw new Error("unexpected");
-    },
-  };
-  const kms = new KmsTokenVault({ keyId: "alias/camel-bots-app-tokens", client: client as any });
-  const sealed = await kms.seal("700000000000000001", "secret-token");
-  assert.match(sealed, /^kms:/);
-  assert.equal(await kms.open("700000000000000001", sealed), "secret-token");
-  assert.deepEqual(calls.map(call => [call.input.KeyId, call.input.EncryptionContext]), [
-    ["alias/camel-bots-app-tokens", { purpose: "camel-bots app token", application: "700000000000000001" }],
-    ["alias/camel-bots-app-tokens", { purpose: "camel-bots app token", application: "700000000000000001" }],
-  ]);
-  await assert.rejects(kms.open("700000000000000001", "aes:x"), /another kind of vault/);
-  assert.ok(vaultFromEnv({ TOKEN_KMS_KEY_ID: "alias/x" }) instanceof KmsTokenVault);
   assert.ok(vaultFromEnv({ TOKEN_ENCRYPTION_KEY: "ab".repeat(32) }) instanceof LocalTokenVault);
   assert.equal(vaultFromEnv({}), undefined);
 });

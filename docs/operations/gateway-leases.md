@@ -1,4 +1,4 @@
-# Discord gateway operations and legacy Node leases
+# Discord gateway operations and Node leases
 
 Production runs both the shared Discord shards (`shared-shard-0..N-1`) and own-app buckets (`app-bucket-0..63`) in the unified `GatewayWorkflow` + Hibernating `GatewayControlDO` architecture.
 Use the ops MCP's `errors` tool, `scripts/ops.ts apps` and Workers Logs for `camel-bots-worker`. The authenticated HTTP endpoint
@@ -8,7 +8,7 @@ responds to a real Discord message. The Deploy workflow checks HTTP and database
 
 ## Node lease design
 
-In the former ECS setup, with `DISCORD_SHARDS=leased`, every task of the `camel-bots-gateway` service ran a
+In a multi-node self-hosted Node deployment with `DISCORD_SHARDS=leased`, every gateway node runs a
 share of the Discord gateway connections: the shared camel app's shards and the own apps' connections. When a task
 drains (a deploy, a scale-in) or dies, the others take its share over. Code: `src/discord/gateway-leases.ts`, its use in
 `src/app/node.ts` (shared shards) and `src/discord/app-gateways.ts` (own apps). Tables: `migrations/092_gateway_leases.sql`.
@@ -67,10 +67,9 @@ select l.unit, l.node, l.taken_at, n.expires_at > now() as live
 from gateway_leases l left join nodes n on n.node = l.node and n.session = l.session order by l.node, l.unit;
 ```
 
-The ECS deploy check (src/ops/deploy-check.ts) reported how late gateway messages were during the rollout and
-failed the deploy if any was lost or reached the inbox more than 15 s late. In the Node runtime, a
-drain's `drain_phase` line with `"phase":"gateways_released"` says when its last lease went (`ms` after SIGTERM):
-under a second or two.
+`src/ops/deploy-check.ts` reports how late gateway messages were during a rollout and flags any lost or delayed
+messages (> 15 s). In the Node runtime, a drain's `drain_phase` line with `"phase":"gateways_released"` says when
+its last lease went (`ms` after SIGTERM): under a second or two.
 
 The watcher's `gateway_missing` also fires when leased members are live but no shared shard is held under a live
 heartbeat.

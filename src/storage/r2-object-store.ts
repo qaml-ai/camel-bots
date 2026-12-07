@@ -78,7 +78,7 @@ export interface PresignS3GetInput {
 const TEXT_ENCODER = new TextEncoder();
 const MAX_SIGV4_EXPIRES_SECONDS = 7 * 24 * 3600;
 
-/** RFC 3986 URI-encode a single component (AWS SigV4 requires encoding `!`, `'`, `(`, `)`, `*`). */
+/** RFC 3986 URI-encode a single component (SigV4 requires encoding `!`, `'`, `(`, `)`, `*`). */
 function rfc3986Encode(value: string): string {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
@@ -102,8 +102,9 @@ function formatAmzDate(date: Date): { amzDate: string; dateStamp: string } {
   return { amzDate: `${dateStamp}T${timeStamp}Z`, dateStamp };
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(text));
+async function sha256Hex(data: string | Uint8Array): Promise<string> {
+  const bytes = typeof data === "string" ? TEXT_ENCODER.encode(data) : new Uint8Array(data);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
   return toHex(digest);
 }
 
@@ -123,8 +124,8 @@ function compareCodePoints(a: string, b: string): number {
 }
 
 /**
- * Generate an AWS Signature Version 4 presigned GET URL using pure Web Crypto (`crypto.subtle` HMAC-SHA256).
- * Compatible with Cloudflare R2 S3 API and AWS S3 without importing `@aws-sdk/*`.
+ * Generate a Signature Version 4 presigned GET URL using pure Web Crypto (`crypto.subtle` HMAC-SHA256).
+ * Works with Cloudflare R2 and any S3-compatible object store.
  */
 export async function presignS3Get(input: PresignS3GetInput): Promise<string> {
   const expiresIn = input.expiresIn ?? 600;
@@ -193,12 +194,103 @@ export async function presignS3Get(input: PresignS3GetInput): Promise<string> {
   return `${endpointUrl.protocol}//${host}${canonicalUri}?${canonicalQueryString}&X-Amz-Signature=${signature}`;
 }
 
+export interface SignS3RequestInput {
+  method: string;
+  endpoint: string;
+  bucket: string;
+  key?: string;
+  query?: Record<string, string | undefined>;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region?: string;
+  sessionToken?: string;
+  forcePathStyle?: boolean;
+  body?: Uint8Array;
+  contentType?: string;
+  now?: Date;
+}
+
+/**
+ * Sign an HTTP request for Cloudflare R2 or any S3-compatible object store using SigV4 and Web Crypto.
+ */
+export async function signS3Request(input: SignS3RequestInput): Promise<{ url: string; headers: Record<string, string> }> {
+  const endpointUrl = new URL(input.endpoint);
+  const region = input.region?.trim() || "auto";
+  const forcePathStyle = input.forcePathStyle ?? true;
+  const host = endpointUrl.host;
+  const basePath = endpointUrl.pathname.replace(/\/+$/, "");
+  const canonicalUri = input.key !== undefined
+    ? (() => {
+      const encodedKey = input.key.split("/").map(rfc3986Encode).join("/");
+      return forcePathStyle
+        ? `${basePath}/${rfc3986Encode(input.bucket)}/${encodedKey}`
+        : `${basePath}/${encodedKey}`;
+    })()
+    : (forcePathStyle ? `${basePath}/${rfc3986Encode(input.bucket)}` : (basePath || "/"));
+
+  const queryEntries: Array<[string, string]> = [];
+  for (const [k, v] of Object.entries(input.query ?? {})) {
+    if (v !== undefined) queryEntries.push([k, v]);
+  }
+  const encodedQuery = queryEntries
+    .map(([k, v]): [string, string] => [rfc3986Encode(k), rfc3986Encode(v)])
+    .sort((a, b) => compareCodePoints(a[0], b[0]) || compareCodePoints(a[1], b[1]));
+  const canonicalQueryString = encodedQuery.map(([k, v]) => `${k}=${v}`).join("&");
+
+  const { amzDate, dateStamp } = formatAmzDate(input.now ?? new Date());
+  const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+  const payloadHash = await sha256Hex(input.body ?? new Uint8Array());
+
+  const headerEntries: Array<[string, string]> = [
+    ["host", host.toLowerCase()],
+    ["x-amz-content-sha256", payloadHash],
+    ["x-amz-date", amzDate],
+  ];
+  if (input.contentType) headerEntries.push(["content-type", input.contentType]);
+  if (input.sessionToken) headerEntries.push(["x-amz-security-token", input.sessionToken]);
+  headerEntries.sort((a, b) => compareCodePoints(a[0], b[0]));
+
+  const canonicalHeaders = headerEntries.map(([k, v]) => `${k}:${v.trim()}\n`).join("");
+  const signedHeaders = headerEntries.map(([k]) => k).join(";");
+  const canonicalRequest = [
+    input.method.toUpperCase(),
+    canonicalUri,
+    canonicalQueryString,
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash,
+  ].join("\n");
+
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    await sha256Hex(canonicalRequest),
+  ].join("\n");
+
+  const kDate = await hmacSha256(TEXT_ENCODER.encode(`AWS4${input.secretAccessKey}`), dateStamp);
+  const kRegion = await hmacSha256(kDate, region);
+  const kService = await hmacSha256(kRegion, "s3");
+  const kSigning = await hmacSha256(kService, "aws4_request");
+  const signature = toHex(await hmacSha256(kSigning, stringToSign));
+
+  const headers: Record<string, string> = {
+    authorization: `AWS4-HMAC-SHA256 Credential=${input.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
+    "x-amz-content-sha256": payloadHash,
+    "x-amz-date": amzDate,
+  };
+  if (input.contentType) headers["content-type"] = input.contentType;
+  if (input.sessionToken) headers["x-amz-security-token"] = input.sessionToken;
+
+  const url = `${endpointUrl.protocol}//${host}${canonicalUri}${canonicalQueryString ? `?${canonicalQueryString}` : ""}`;
+  return { url, headers };
+}
+
 /**
  * Pure-Workers `ObjectStore` backed by a native Cloudflare R2 binding (`R2Bucket`).
  *
- * Zero `@aws-sdk/*` or Node-only dependencies:
  * - `put` / `get` / `delete` / `list` talk directly to the R2 binding.
- * - `host()` and `signedGet()` support either pure Web Crypto AWS SigV4 presigning
+ * - `host()` and `signedGet()` support either pure Web Crypto SigV4 presigning
  *   (when `endpoint`, `bucket`, `accessKeyId`, `secretAccessKey` are provided) or a custom
  *   public/signed URL host (`publicUrl` / `signUrl`) for `PagePictures`.
  */

@@ -27,5 +27,5 @@ export {
   type WorkerdClientSource,
   type WorkerdStorageStatus,
 } from "./workerd-store.ts";
-export { FsObjectStore, MemoryObjectStore, S3ObjectStore, type ObjectStore } from "./object-store.ts";
+export { FsObjectStore, MemoryObjectStore, S3ObjectStore, type ObjectStore, type S3ObjectStoreOptions } from "./object-store.ts";
 export { Ownership, type Claim } from "./ownership.ts";

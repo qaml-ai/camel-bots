@@ -36,7 +36,7 @@ describe("Cloudflare DO canary & cutover shard routing", () => {
           return new Response(JSON.stringify({ shardId: name, databaseSizeBytes: 4096, maxDatabaseSizeBytes: 1000, alarmAt: null }), { status: 200 });
         },
       });
-    const routed = createRoutedWorkerdClient(mkClient("aws"), mkClient("cf"), parseWorkerdShardRoutes("b38b998981b759286"));
+    const routed = createRoutedWorkerdClient(mkClient("primary"), mkClient("cf"), parseWorkerdShardRoutes("b38b998981b759286"));
 
     await routed.shardInfo("b38b998981b759286");
     await routed.shardInfo("b38b998981b759286--g999");
@@ -45,7 +45,7 @@ describe("Cloudflare DO canary & cutover shard routing", () => {
 
     assert.deepEqual(
       calls.map(c => c.target),
-      ["cf", "cf", "aws", "aws"],
+      ["cf", "cf", "primary", "primary"],
     );
   });
 });

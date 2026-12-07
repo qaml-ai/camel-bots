@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Node 22+ built-ins only. Importing this module never reads credentials or runs SQL.
-import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -12,15 +11,13 @@ Usage: node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs [option
   --tables              Run SHOW TABLES
   --account <id>        Account ID (required; else CLOUDFLARE_ACCOUNT_ID,
                         then CF_ANALYTICS_ACCOUNT_ID)
-  --via <method>        auto | env | aws (default: auto)
-  --secret <id>         AWS secret (default: camel-bots/CF_ANALYTICS_API_TOKEN)
-  --region <region>     AWS region (default: us-west-2)
+  --via <method>        auto | env (default: auto)
   --limit <n>           Display at most 1-1000 rows (default: 100)
   --timeout <ms>        Request timeout, 1-60000 ms (default: 20000)
   --format <format>     table | json | tsv (default: table)
   --help               Show help without authentication
 
-auto: CLOUDFLARE_API_TOKEN, then CF_ANALYTICS_API_TOKEN, then AWS Secrets Manager.
+auto/env: reads CLOUDFLARE_API_TOKEN, then CF_ANALYTICS_API_TOKEN from the environment.
 Use a token with Account Analytics: Read. No secrets are accepted as CLI flags.
 SQL is validated before auth; only one read-only statement is accepted. Include
 a timestamp filter and SQL LIMIT. --limit only truncates displayed rows, not scans.
@@ -41,11 +38,10 @@ const MUTATING = new Set([
 export function parseArgs(argv, env = {}) {
   const options = {
     account: env.CLOUDFLARE_ACCOUNT_ID || env.CF_ANALYTICS_ACCOUNT_ID || undefined,
-    via: 'auto', secret: 'camel-bots/CF_ANALYTICS_API_TOKEN', region: 'us-west-2',
-    limit: 100, timeout: 20000, format: 'table',
+    via: 'auto', limit: 100, timeout: 20000, format: 'table',
   };
   const booleans = new Set(['help', 'tables']);
-  const values = new Set(['sql', 'file', 'account', 'via', 'secret', 'region', 'limit', 'timeout', 'format']);
+  const values = new Set(['sql', 'file', 'account', 'via', 'limit', 'timeout', 'format']);
   const seen = new Set();
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].slice(2);
@@ -71,7 +67,7 @@ export function parseArgs(argv, env = {}) {
   }
   if (!options.help && options.account === undefined) throw new InputError('Set --account, CLOUDFLARE_ACCOUNT_ID or CF_ANALYTICS_ACCOUNT_ID to the Cloudflare account ID.');
   if (options.account !== undefined && !/^[a-f0-9]{32}$/i.test(options.account)) throw new InputError('Invalid --account: expected a 32-character hexadecimal ID.');
-  if (!['auto', 'env', 'aws'].includes(options.via)) throw new InputError('Invalid --via: use auto, env, or aws.');
+  if (!['auto', 'env'].includes(options.via)) throw new InputError('Invalid --via: use auto or env.');
   if (!['table', 'json', 'tsv'].includes(options.format)) throw new InputError('Invalid --format: use table, json, or tsv.');
   if (['sql', 'file', 'tables'].filter(key => options[key] !== undefined).length > 1) {
     throw new InputError('Choose only one of --sql, --file, or --tables.');
@@ -196,31 +192,6 @@ export function formatResponse(payload, { format = 'table', limit = 100, secrets
   return { output: lines.join('\n'), warning };
 }
 
-function readAwsSecret(options) {
-  return new Promise((resolve, reject) => {
-    execFile('aws', ['secretsmanager', 'get-secret-value', '--secret-id', options.secret,
-      '--region', options.region, '--query', 'SecretString', '--output', 'text', '--no-cli-pager'],
-    { env: { ...options.env, AWS_PAGER: '', AWS_CLI_AUTO_PROMPT: 'off' }, timeout: options.timeout,
-      maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout) => {
-      // Neither child stdout nor stderr is ever included in an error message.
-      if (error) reject(new Error('AWS secret lookup failed. Check the AWS CLI, credentials, region, and Secrets Manager read access.'));
-      else resolve(stdout);
-    });
-  });
-}
-
-function secretToken(raw) {
-  if (typeof raw !== 'string' || !raw.trim() || raw.trim() === 'None') throw new Error('AWS secret contains no API token.');
-  let token = raw.trim();
-  if (token.startsWith('{') || token.startsWith('"')) {
-    let parsed;
-    try { parsed = JSON.parse(token); } catch { throw new Error('AWS secret is not a token or supported JSON secret.'); }
-    token = typeof parsed === 'string' ? parsed : parsed?.CLOUDFLARE_API_TOKEN || parsed?.CF_ANALYTICS_API_TOKEN || parsed?.token;
-  }
-  if (typeof token !== 'string' || !token.trim() || /\s/.test(token.trim())) throw new Error('AWS secret contains no valid API token.');
-  return token.trim();
-}
-
 async function stdinText() {
   if (process.stdin.isTTY) throw new InputError('Supply --sql, --file, --tables, or pipe SQL on stdin.');
   let text = '';
@@ -245,22 +216,14 @@ export async function run(argv = process.argv.slice(2), deps = {}) {
 
     // Resolve credentials only after all input and SQL validation succeeds.
     let token;
-    if (options.via !== 'aws') {
-      for (const name of ['CLOUDFLARE_API_TOKEN', 'CF_ANALYTICS_API_TOKEN']) {
-        const value = env[name];
-        if (typeof value === 'string' && value.trim()) {
-          secrets.push(value, value.trim());
-          token ||= value.trim();
-        }
+    for (const name of ['CLOUDFLARE_API_TOKEN', 'CF_ANALYTICS_API_TOKEN']) {
+      const value = env[name];
+      if (typeof value === 'string' && value.trim()) {
+        secrets.push(value, value.trim());
+        token ||= value.trim();
       }
     }
-    if (!token && options.via === 'env') throw new Error('Set CLOUDFLARE_API_TOKEN or CF_ANALYTICS_API_TOKEN with Account Analytics: Read.');
-    if (!token) {
-      const raw = await (deps.aws ?? readAwsSecret)({ ...options, env });
-      if (typeof raw === 'string' && raw.trim()) secrets.push(raw, raw.trim());
-      token = secretToken(raw);
-      secrets.push(token);
-    }
+    if (!token) throw new Error('Set CLOUDFLARE_API_TOKEN or CF_ANALYTICS_API_TOKEN with Account Analytics: Read.');
     if (/\s/.test(token)) throw new Error('API token must not contain whitespace.');
     const response = await (deps.fetch ?? globalThis.fetch)(
       `https://api.cloudflare.com/client/v4/accounts/${options.account}/analytics_engine/sql`, {

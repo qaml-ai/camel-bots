@@ -25,7 +25,7 @@ These are observations of the #664 branch, not claims that the proposed UI alrea
 
 | Piece | Reuse | Work still needed |
 | --- | --- | --- |
-| Source and snapshots | `src/api/drafts.ts`, `docs/source-in-camelrun.md`: `/bot`, saved snapshots, pinned release snapshots | `src/api/bots.ts` file validation accepts TS/JS/JSON/Markdown, not HTML/CSS/JSX; partition browser and backend sources |
+| Source and releases | `src/api/drafts.ts` (CamelFS `/v2/repos`): default draft branch, `live` ref, `v<N>` tags | `src/api/bots.ts` file validation accepts TS/JS/JSON/Markdown, not HTML/CSS/JSX; partition browser and backend sources |
 | Build and checks | `src/runtime/build.ts`: esbuild, project-file resolver, bounded builds and typecheck workers | Browser target and asset manifest first; DOM types and JSX loader/runtime next; separate build fingerprint |
 | Runtime and persistence | `Dispatcher`, `runEvent`, v8-exec and the existing SQL/kv host | A browser-call event, method authorization, JSON result handling and request deduplication |
 | Draft preview | `Bots.preview`, `Dispatcher.preview`, `PreviewRuns`, preview SQLite/config and recorded Discord actions | A rendered page, pinned draft contract and browser testing |

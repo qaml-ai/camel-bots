@@ -64,7 +64,7 @@ const node: BotsNode = await createNode({
       retry = () => { clearTimeout(timer); callback(); };
       return timer;
     },
-    mailer: { async send(message) { if (mail.failing > 0) { mail.failing--; throw new Error("SES said no"); } sent.push(message); } },
+    mailer: { async send(message) { if (mail.failing > 0) { mail.failing--; throw new Error("mailer said no"); } sent.push(message); } },
   },
 });
 after(async () => {
@@ -228,7 +228,7 @@ test("a failed send never fails the call: it is logged, kept, tried again later,
     const failed = await row(first.value.reportId);
     assert.equal(failed.emailed_at, null);
     assert.equal(failed.email_attempts, 1);
-    assert.equal(failed.email_error, "SES said no");
+    assert.equal(failed.email_error, "mailer said no");
     assert.ok(errors.some(line => JSON.parse(line).type === "issue_report_email_failed" && JSON.parse(line).report === first.value.reportId));
 
     // Tried again once, a while later (retryMs).

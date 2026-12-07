@@ -1,5 +1,5 @@
 /**
- * The shared contract between the three parts of camel-bots (see PLAN.md): the Discord edge makes `BotEvent`s, the
+ * The shared contract between the parts of camel-bots: the Discord edge makes `BotEvent`s, the
  * runtime runs a bot's handler for one in a v8-exec process, and every `ctx.*` call the bot makes is answered by a
  * `BotHost`, which the storage and Discord parts implement pieces of.
  */

@@ -78,7 +78,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
 
   PAGES_ENABLED: processSetting(true, "Copy the page feature switch before loading the app."),
   PAGES_IMAGE_HOST: processSetting(true, "Copy the allowed page image host before loading the app."),
-  PAGES_PICTURE_BUCKET: infrastructure("Keep picture writes and cleanup off S3."),
+  PAGES_PICTURE_BUCKET: infrastructure("Keep picture writes and cleanup off object storage."),
   PAGES_PICTURE_ENDPOINT: infrastructure("Keep picture writes and cleanup off R2."),
   PAGES_PICTURE_REGION: infrastructure("Keep picture writes and cleanup off R2."),
   PAGES_PICTURE_PREFIX: infrastructure("Keep picture writes and cleanup off R2."),
@@ -172,7 +172,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   SESSION_SECRET: local("Sign local sessions."),
 
   AGENT_SANDBOX_TEST_HOOKS: off("The native sandbox launcher uses this for its test probes."),
-  AGENT_V8_JITLESS: off("The native sandbox launcher sets the v8-exec compiler mode."),
+  AGENT_V8_JITLESS: off("Legacy native sandbox launcher flag."),
   BOT_JOURNEY_ENABLED: off("The eval omits journey export."),
   BOT_JOURNEY_EXPORT_SECRET: off("The eval omits journey export authentication."),
   BOT_JOURNEY_INTERNAL_USERS: off("Internal-user filtering belongs to journey export."),
@@ -180,7 +180,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   BOT_JOURNEY_SALES_URL: off("The eval omits the sales destination."),
   CAMELRUN_DEFINITIONS_LIMIT: off("The watcher monitors the tenant's definition limit."),
   CAMELRUN_MONTHLY_CAP_USD: off("The watcher monitors the tenant's spending cap."),
-  DATABASE_HOST: off("Only production uses its RDS proxy host."),
+  DATABASE_HOST: off("Overrides DATABASE_URL host when connecting through a proxy."),
   DISCORD_INTENTS: off("Selects the shared gateway's Discord events. The eval node does not apply this mask."),
   ELEVENLABS_VOICE: off("Selects the Worker's ElevenLabs voice provider. The eval node reads VOICE_ELEVENLABS instead."),
   GATEWAY_CRON_ENABLED: off("Controls the Worker's gateway and schedule ticks. The eval node does not run this cron."),
@@ -223,8 +223,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   STRIPE_WEBHOOK_SECRET: off("Verifies production Stripe webhook signatures."),
   TEMPLATE_AUTO_UPDATES: off("Enables the live template update sweep."),
   TEMPLATE_AUTO_UPDATES_BATCH: off("Sizes the live template update sweep."),
-  TOKEN_ENCRYPTION_KEY: off("Seals bring-your-own app tokens in a local vault."),
-  TOKEN_KMS_KEY_ID: off("Identifies the production app-token vault."),
+  TOKEN_ENCRYPTION_KEY: off("Seals bring-your-own app tokens in an AES-256-GCM vault."),
   TRIAGE: off("Starts operational triage."),
   TRIAGE_ALARM_BLIP_MINUTES: off("Sets the triage threshold for alarm duration."),
   TRIAGE_ALARM_BLIP_TIMES: off("Sets the triage threshold for repeat alarms."),
@@ -319,9 +318,9 @@ function workerSecretNames(syncSecrets: string): Set<string> {
   const names = new Set<string>();
   function visit(node: SyntaxNode) {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      if (node.name.text === "awsSecretNames" && ts.isArrayLiteralExpression(node.initializer)) {
+      if (node.name.text === "allowedSecretNames" && ts.isArrayLiteralExpression(node.initializer)) {
         for (const entry of node.initializer.elements) {
-          if (!ts.isStringLiteral(entry)) throw new Error(`Expected literal names in awsSecretNames in ${syncSecretsPath}.`);
+          if (!ts.isStringLiteral(entry)) throw new Error(`Expected literal names in allowedSecretNames in ${syncSecretsPath}.`);
           names.add(entry.text);
         }
       }

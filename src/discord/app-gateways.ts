@@ -326,7 +326,7 @@ export class AppGateways {
     if (released.length) await leases!.release(released);
     if (plan) for (const id of wanted.keys()) if (!plan.hold.has(appUnit(id))) wanted.delete(id);
     // Connected after the loop, several at a time: a node draining elsewhere hands this one many apps at once, and each
-    // connect waits on KMS and Discord.
+    // connect waits on token decryption and Discord.
     const connecting: AppRecord[] = [];
     for (const app of wanted.values()) {
       if (this.#stopped) return;

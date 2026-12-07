@@ -907,7 +907,7 @@ test("voice-worker/wrangler.jsonc and Dockerfile enforce right-sized minimal con
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "voice-worker/package.json"), "utf8")) as {
     dependencies: Record<string, string>;
   };
-  for (const heavyDep of ["sharp", "esbuild", "typescript", "@aws-sdk/client-s3", "zod"]) {
+  for (const heavyDep of ["sharp", "esbuild", "typescript", "zod"]) {
     assert.equal(pkg.dependencies[heavyDep], undefined, `Runtime dependencies must exclude ${heavyDep}`);
   }
   for (const voiceDep of ["@discordjs/voice", "@snazzah/davey", "werift", "opusscript", "minimp3-wasm"]) {

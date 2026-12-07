@@ -53,7 +53,7 @@ With no variant set, the eval node runs what production runs:
 - **The same values.** Production is the Cloudflare Worker `camel-bots-worker`, deployed from main. Its settings are
   the `vars` in `cloudflare-worker/wrangler.jsonc`, and the names of its secrets are in
   `cloudflare-worker/scripts/sync-secrets.sh`. At start the harness fetches `origin/main` and reads both files from
-  it. It reads no AWS or Cloudflare account, and never a secret's value. It compares the product settings with the
+  it. It reads no cloud account, and never a secret's value. It compares the product settings with the
   recorded snapshot, `scripts/builder-eval-production.json`. If they differ, it stops and lists each difference.
   Re-record the snapshot and commit it:
 
@@ -68,10 +68,6 @@ With no variant set, the eval node runs what production runs:
   prints the settings, and `check` exits 1 on drift. The snapshot keeps product settings only: no secret values and
   no infrastructure names. A secret counts as set when sync-secrets.sh pushes it. `wrangler secret list` (it needs a
   Cloudflare token) says what the Worker really has, and the eval doesn't read it.
-
-  Until 2026-11-28 the profile read the ECS task definition. ECS ran no tasks after the 2026-11-26 move (AWS retired Dec 2026), and its
-  last task definition (camel-bots:807) is stale: evals from 11-26 to 11-28 ran the `full` prompt where the Worker runs
-  `lean`, and a GPT credit multiplier of 0.2 where the Worker has 1 (since 2026-11-28).
 - **Every setting accounted for.** `ENV_NAMES` in scripts/builder-eval-profile.ts classifies every environment name
   production reads: the node's (src/), the Worker's own code (cloudflare-worker/src/), and every var and secret the
   Worker is given. `product` names are applied to the eval node. `process` names are read inside the app, and the
@@ -369,12 +365,12 @@ runs without them.
 
 ## Running a session
 
-Needs: Node 22, a Postgres (`TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`; on the
-founder's Mac it's port 55439), workerd built (`npm run build:workerd`), `cloudflared`, a `git fetch` that reaches
-origin (for main's Worker settings), and AWS credentials that can read the eval tenant's secret.
+Needs: Node 24 (`>=22.12`), a Postgres (`TEST_DATABASE_URL`, default `postgres://postgres:test@127.0.0.1:55432/postgres`),
+workerd built (`npm run build:workerd`), `cloudflared`, a `git fetch` that reaches origin (for main's Worker settings),
+and the eval tenant JSON in `EVAL_V2_TENANT` or `~/.config/camelrun-eval/v2-tenant` (`chmod 600`).
 
 ```sh
-scripts/eval-session.sh start        # the eval tenant's key file + a quick tunnel for each of ports 18741 18742 18743
+scripts/eval-session.sh start        # validates the eval tenant file + starts a quick tunnel per port (18741 18742 18743)
 scripts/eval-session.sh status       # each tunnel's URL, and whether the key file is there
 # production's settings, the smoke task first:
 PUBLIC_URL=<the tunnel for 18741> PORT=18741 TASKS=smoke OUT=smoke.json \
@@ -382,14 +378,13 @@ PUBLIC_URL=<the tunnel for 18741> PORT=18741 TASKS=smoke OUT=smoke.json \
 # then the tasks; a variant goes on its own port, from its own checkout:
 PUBLIC_URL=<the tunnel for 18742> PORT=18742 TASKS=dicey,greeter,modbot,tickets,herald,chatty OUT=base.json PARALLEL=2 \
   node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/builder-eval.ts > base.log 2>&1
-scripts/eval-session.sh stop         # stops the tunnels and deletes the key file
+scripts/eval-session.sh stop         # stops the tunnels
 ```
 
-The eval tenant is `camel-bots-eval`, a camelRun v2 tenant of its own, never production's. Its key (`{"tenantId",
-"apiKey"}`, the shape of production's `BUILDER_V2_TENANT`) is in AWS Secrets Manager at
-`camelai/agent-runtime/v2-tenant/camel-bots-eval` (us-west-2). camelRun makes the tenant: it was asked for in
-[qaml-ai/run#1284](https://github.com/qaml-ai/run/issues/1284). `scripts/eval-session.sh` (zsh) reads that secret
-into `~/.config/camelrun-eval/v2-tenant` (0600) and never prints it. The harness reads that file (or `EVAL_V2_TENANT`),
+The eval tenant is `camel-bots-eval`, a camelRun v2 tenant of its own, never production's. Put its key JSON
+(`{"tenantId","apiKey"}`, the shape of production's `BUILDER_V2_TENANT`) in `~/.config/camelrun-eval/v2-tenant`
+(`chmod 600`) or export `EVAL_V2_TENANT` before running `scripts/eval-session.sh start` (which writes it with mode
+`0600` and never prints it). The harness reads that file (or `EVAL_V2_TENANT`),
 checks `GET /v2/me`, and refuses any tenant not named `EVAL_TENANT`. It checks again before it deletes anything. The
 script also starts one `cloudflared tunnel --url` per port and writes `port url` lines to
 `~/.config/camelrun-eval/tunnels`. Tunnel URLs aren't secret. Always `stop` at the end.
@@ -552,10 +547,9 @@ the templates reached production (#570): 13 of 13 tasks, 75 of 75 checks. The bu
   faster per build (about 25 s against 60-90 s), at about 5x the cost. We switched for cost, and build time is the
   trade-off to watch. `low` was rejected: it shipped a real bug (a chat bot answering every message). `medium` doesn't
   exist for this model (camelRun would round it up to `high`).
-- **camel-builder: `BUILDER_WEB` on by default** (#289). It is on in code. **To turn it off now, change the Worker
-  binding** (`BUILDER_WEB=off` in the app Worker's configuration) and deploy through the Deploy workflow; the old route
-  through `var.app_env` and a definition revision was the ECS deploy, which no longer serves production. The switch takes
-  effect for every builder at the next release.
+- **camel-builder: `BUILDER_WEB` on by default** (#289). It is on in code. **To turn it off, set `BUILDER_WEB=off`
+  in `cloudflare-worker/wrangler.jsonc`** and deploy through the Deploy workflow. The switch takes effect for every
+  builder at the next release.
 - **Bots: `BOT_MODEL` DeepSeek V4.1 Flash, `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`** (PR #185, live 2026-10-14).
   Bots' `ctx.ai` runs with no reasoning, on purpose: latency, and the 30 s event limit.
 - **GLM 5.3 Flash: rejected.** 6 of 18 builds looped on `create_bot`. PR #190 made that mistake's error say the fix.

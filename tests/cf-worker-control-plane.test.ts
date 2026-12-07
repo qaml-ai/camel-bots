@@ -194,8 +194,6 @@ describe("Cloudflare Workers pure control plane", () => {
 
     const alias = config.alias as Record<string, string>;
     for (const forbidden of [
-      "@aws-sdk/client-s3",
-      "@aws-sdk/client-kms",
       "sharp",
       "esbuild",
       "ws",
@@ -203,7 +201,7 @@ describe("Cloudflare Workers pure control plane", () => {
       "werift",
       "@snazzah/davey",
     ]) {
-      assert.equal(alias[forbidden], "./src/aws-empty-shim.ts", `wrangler.jsonc must alias ${forbidden}`);
+      assert.equal(alias[forbidden], "./src/empty-module.ts", `wrangler.jsonc must alias ${forbidden}`);
     }
 
     const doBindings = (config.durable_objects as { bindings: Array<{ name: string; class_name: string }> }).bindings;

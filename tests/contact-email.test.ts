@@ -47,7 +47,7 @@ discord.handler = async req => {
 // The mail sent, and how many sends fail next.
 const sent: OutgoingMail[] = [];
 const mail = { failing: 0 };
-const mailer = { async send(message: OutgoingMail) { if (mail.failing > 0) { mail.failing--; throw new Error("SES said no to someone@example.com"); } sent.push(message); } };
+const mailer = { async send(message: OutgoingMail) { if (mail.failing > 0) { mail.failing--; throw new Error("mailer said no to someone@example.com"); } sent.push(message); } };
 const { pool } = await testDatabase();
 const db = pool();
 const node: BotsNode = await createNode({
@@ -246,7 +246,7 @@ const gated = () => {
   const waiting: Array<{ code: string; pass: () => void; fail: () => void }> = [];
   const mailer = {
     send: (message: OutgoingMail) => new Promise<void>((resolve, reject) => {
-      waiting.push({ code: /(\d{6})$/.exec(message.subject)![1], pass: resolve, fail: () => reject(new Error("SES said no")) });
+      waiting.push({ code: /(\d{6})$/.exec(message.subject)![1], pass: resolve, fail: () => reject(new Error("mailer said no")) });
     }),
   };
   const emails = new ContactEmails({ db, secret: "a-session-secret-of-at-least-32-characters", mailer, from: "camel-bots@mail.example.com" });

@@ -1,4 +1,4 @@
-/** The Discord edge for the shared camel app (see PLAN.md, section 3). */
+/** The Discord edge for the shared camel app and bring-your-own apps. */
 
 export * from "./admin.ts";
 export * from "./api.ts";

@@ -2,7 +2,7 @@
  * Counts Discord's answers that count as invalid requests, and keeps this process under Discord's limit on them. Every
  * DiscordRest client in this process adds to it, the shared app's and own apps'; a node writes each minute's counts with
  * its AZ (flushDiscordRequests in src/ops/events.ts), and the watcher's discord_invalid_requests adds them up per AZ.
- * On the retired ECS deploy each AZ had one NAT gateway, so one address shared by two to five nodes; nodes without an
+ * Nodes sharing an egress group label (`az`) pool their invalid-request counts; nodes without one
  * AZ count together, as one address.
  *
  * Discord's rule (https://docs.discord.com/developers/topics/rate-limits, read 2026-10-31): IP addresses that make too
@@ -90,7 +90,7 @@ export type GuardedClass = (typeof GUARDED_CLASSES)[number];
  * Each class of traffic that isn't a bot's (guardedFetch): its refusals in the window (with its requests waiting on an
  * answer), past which it fails at once. All of them at it are 410: with the busiest process's own 10 minutes in the two
  * weeks to 2026-11-22 (526, one bot's burst of refused channel creations) and a bot's OFFENDER_MIN, 986, under
- * NODE_INVALID_SOFT. Measured over those two weeks (CloudWatch):
+ * NODE_INVALID_SOFT. Measured over two weeks of production traffic:
  * - `user-tokens` (Auth.askDiscord, people's own reads: their server lists): at most 19 refused on one process in 10
  *   minutes, almost all Discord's per-person 429s on GET /users/@me/guilds. 100 leaves room for five times that, and
  *   for the Activity's reads, which had no traffic yet.

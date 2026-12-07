@@ -56,7 +56,7 @@ export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild
 interface Job { app_id: string; guild_id: string; revision: number; claim: string; attempts: number }
 
 let lastClaim = 0;
-/** Monotonic positive 53-bit integer claim id: avoids Postgres nextval() which permanently pins RDS Proxy connections. */
+/** Monotonic positive 53-bit integer claim id: avoids Postgres nextval() which pins pooled connections. */
 function nextClaim(): number {
   const now = Date.now() * 1000;
   lastClaim = now > lastClaim ? now : lastClaim + 1;
@@ -81,7 +81,7 @@ export class ServerCommandWorker {
   }
   private async run(): Promise<number> {
     // One short statement claims the batch. No transaction is held while waiting on Discord.
-    // JS-generated monotonic bigint avoids nextval(), which pins RDS Proxy sessions.
+    // JS-generated monotonic bigint avoids nextval(), which pins pooled sessions.
     const claim = nextClaim();
     const { rows } = await this.db.query<Job>(`update server_command_syncs q
       set due_at = now() + interval '2 minutes', attempts = q.attempts + 1, claim = greatest(coalesce(q.claim, 0) + 1, $1::bigint)

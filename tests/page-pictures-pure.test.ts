@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Readable } from "node:stream";
-import { S3Client } from "@aws-sdk/client-s3";
 import { S3ObjectStore } from "../src/storage/object-store.ts";
 import { checkPictureId, newPictureId, PICTURE_ID, pictureKey, PictureCleanup, scanPicture } from "../src/api/page-pictures.ts";
 import { checkPictureInput, pictureBodyLimit, pictureContentType, pictureType, PICTURE_LIMITS, PICTURE_WORDS } from "../src/runtime/picture.ts";
@@ -76,22 +75,25 @@ test("invalid picture ids fail before a database read and name the Field", async
   }
 });
 
-test("private S3 GET links last ten minutes and use the bucket's own host", async () => {
-  const client = new S3Client({ region: "us-west-2", credentials: { accessKeyId: "test-access", secretAccessKey: "test-secret" } });
-  try {
-    const store = new S3ObjectStore(client, { bucket: "camel-bots-pictures-test" });
-    const url = new URL(await store.signedGet("p/bot/guild/pic_test.jpg", "image/jpeg", 600));
-    assert.equal(url.protocol, "https:");
-    assert.equal(url.host, "camel-bots-pictures-test.s3.us-west-2.amazonaws.com");
-    assert.equal(url.pathname, "/p/bot/guild/pic_test.jpg");
-    assert.equal(url.searchParams.get("X-Amz-Expires"), "600");
-    assert.match(url.searchParams.get("X-Amz-Credential")!, /\/us-west-2\/s3\/aws4_request$/);
-    assert.equal(url.searchParams.get("response-content-type"), "image/jpeg");
-    assert.equal(url.searchParams.get("response-content-disposition"), "inline");
-    assert.match(url.searchParams.get("X-Amz-Signature")!, /^[a-f0-9]{64}$/);
-    assert.equal(url.searchParams.get("X-Amz-SignedHeaders"), "host");
-    assert.equal(url.searchParams.get("x-amz-content-sha256") ?? url.searchParams.get("X-Amz-Content-Sha256"), "UNSIGNED-PAYLOAD");
-  } finally { client.destroy(); }
+test("private S3-compatible GET links last ten minutes and use the bucket's own host", async () => {
+  const store = new S3ObjectStore({
+    bucket: "camel-bots-pictures-test",
+    endpoint: "https://acct123.r2.cloudflarestorage.com",
+    region: "auto",
+    forcePathStyle: true,
+    accessKeyId: "test-access",
+    secretAccessKey: "test-secret",
+  });
+  const url = new URL(await store.signedGet("p/bot/guild/pic_test.jpg", "image/jpeg", 600));
+  assert.equal(url.protocol, "https:");
+  assert.equal(url.host, "acct123.r2.cloudflarestorage.com");
+  assert.equal(url.pathname, "/camel-bots-pictures-test/p/bot/guild/pic_test.jpg");
+  assert.equal(url.searchParams.get("X-Amz-Expires"), "600");
+  assert.match(url.searchParams.get("X-Amz-Credential")!, /\/auto\/s3\/aws4_request$/);
+  assert.equal(url.searchParams.get("response-content-type"), "image/jpeg");
+  assert.equal(url.searchParams.get("response-content-disposition"), "inline");
+  assert.match(url.searchParams.get("X-Amz-Signature")!, /^[a-f0-9]{64}$/);
+  assert.equal(url.searchParams.get("X-Amz-SignedHeaders"), "host");
 });
 
 test("picture cleanup runs at startup and daily, only while its lease is held, and stops on shutdown", async t => {

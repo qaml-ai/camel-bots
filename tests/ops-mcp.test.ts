@@ -160,7 +160,7 @@ await db.query(`insert into ops_events (kind, subject, detail, node) values
 await db.query(`insert into builder_dm_turns (id, owner, agent, channel, request, state) values ('t1', $1, 'agent', 'dm', 'r1', 'ended')`, [EVE.id]);
 // The triage agent's record (src/ops/triage.ts): mochi's failures (finding bot_failures:mochi) are the problem
 // bot_failures:handler, with issue #41; Eve asked for a dark mode, issue #42 (its text carrying what a body may not
-// show); an AWS alarm is open with no issue yet; and #7 was closed long ago.
+// show); an external alarm is open with no issue yet; and #7 was closed long ago.
 await db.query(`insert into triage_issues (key, dry, number, state, class, severity, title, body, labels, requesters, opened_at) values
   ('bot_failures:handler', false, 41, 'open', 'user_fault', 'warn', $1, $2, '["triage","user-code"]', '[]', now() - interval '1 day'),
   ('feature:dark-mode', false, 42, 'open', 'feature', null, 'Dark mode for the dashboard', $3, '["triage","feature-request"]', $4, now() - interval '2 days'),
@@ -996,7 +996,7 @@ test("triage_problem: one problem in full, by key or issue number, with what it 
   assert.deepEqual(theme.reports, reports.filter((report: any) => report.user_id === EVE.id));
   assert.deepEqual(theme.reports.map((report: any) => report.id), ["rpt_0123456789abcd"]);
 
-  // A problem with no issue: the alarm, with AWS's reason (redacted) and nothing to match in the errors.
+  // A problem with no issue: the alarm, with its reason (redacted) and nothing to match in the errors.
   const alarm = await problem("alarm:bots-5xx");
   assert.deepEqual([alarm.issue, alarm.next, alarm.occurrences.length, alarm.findings, alarm.errors, alarm.error_hours], [null, "upsert_issue: it has no issue yet", 1, [], [], null]);
   assert.match(alarm.occurrences[0].detail.reason, /^Threshold crossed \(/);

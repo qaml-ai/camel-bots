@@ -4,7 +4,6 @@ import { signinClientFromEnv } from "../api/discord-signin.ts";
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
-import { S3Client } from "@aws-sdk/client-s3";
 import { productOptionsFromEnv } from "./product-env.ts";
 import { mailFromEnv } from "../api/mail.ts";
 import { vaultFromEnv } from "../discord/index.ts";
@@ -71,8 +70,8 @@ const whole = (value: string | undefined) => value && /^[1-9]\d{0,5}$/.test(valu
 const triageLimits = {
   ...(whole(env.TRIAGE_USER_FAULT_BOTS) ? { userFaultBots: whole(env.TRIAGE_USER_FAULT_BOTS)! } : {}),
   ...(whole(env.TRIAGE_USER_FAULT_HOURS) ? { userFaultHours: whole(env.TRIAGE_USER_FAULT_HOURS)! } : {}),
-  // TRIAGE_ALARM_BLIP_TIMES (3) and TRIAGE_ALARM_BLIP_MINUTES (10): an alarm (recorded before AWS was retired) that
-  // cleared by itself gets an issue once it fired that many times in a day, or stayed in ALARM that long.
+  // TRIAGE_ALARM_BLIP_TIMES (3) and TRIAGE_ALARM_BLIP_MINUTES (10): legacy alarm occurrences that cleared by
+  // themselves get an issue once they fired that many times in a day, or stayed open that long.
   ...(whole(env.TRIAGE_ALARM_BLIP_TIMES) ? { alarmBlipTimes: whole(env.TRIAGE_ALARM_BLIP_TIMES)! } : {}),
   ...(whole(env.TRIAGE_ALARM_BLIP_MINUTES) ? { alarmBlipMinutes: whole(env.TRIAGE_ALARM_BLIP_MINUTES)! } : {}),
   // TRIAGE_SIGNAL_PEOPLE (3), TRIAGE_SIGNAL_HOURS (3) and TRIAGE_SIGNAL_QUIET_HOURS (24): a product signal gets an issue
@@ -141,17 +140,16 @@ function objectStoreFromEnv() {
   const bucket = env.OBJECT_STORE_BUCKET?.trim();
   if (bucket && !r2Endpoint) throw new Error("OBJECT_STORE_BUCKET needs OBJECT_STORE_ENDPOINT (an S3-compatible endpoint)");
   if (r2Endpoint && bucket) {
-    const client = new S3Client({
-      region: env.OBJECT_STORE_REGION?.trim() || "auto",
-      endpoint: r2Endpoint,
-      forcePathStyle: true,
-      credentials: {
-        accessKeyId: required("OBJECT_STORE_ACCESS_KEY_ID"),
-        secretAccessKey: required("OBJECT_STORE_SECRET_ACCESS_KEY"),
-      },
-    });
     console.log(JSON.stringify({ type: "object_store_configured", provider: "s3-compatible", bucket, endpoint: r2Endpoint }));
-    return new S3ObjectStore(client, { bucket, prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/" });
+    return new S3ObjectStore({
+      bucket,
+      endpoint: r2Endpoint,
+      region: env.OBJECT_STORE_REGION?.trim() || "auto",
+      prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/",
+      forcePathStyle: true,
+      accessKeyId: required("OBJECT_STORE_ACCESS_KEY_ID"),
+      secretAccessKey: required("OBJECT_STORE_SECRET_ACCESS_KEY"),
+    });
   }
   return new FsObjectStore(join(dir, "objects"));
 }

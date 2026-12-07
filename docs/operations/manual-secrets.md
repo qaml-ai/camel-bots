@@ -1,42 +1,37 @@
-# Adding or rotating an optional Worker secret
+# Managing Worker secrets
 
-Production reads secret bindings on `camel-bots-worker`. Operators can set a binding in Cloudflare Workers & Pages
-under the Worker's **Settings**, or use Wrangler from `cloudflare-worker/`. Wrangler's `secret put` deploys a new
-version immediately. For a credential set, use `secret bulk` to update the bindings together.
-[Cloudflare Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+Cloudflare Worker secrets on `camel-bots-worker` are the source of truth in production. Set or rotate a single binding via Wrangler or the Cloudflare dashboard, or bulk-upload from a private local env file.
+
+See [Cloudflare Workers secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
+
+## Single secret
 
 ```sh
 cd cloudflare-worker
 npx wrangler secret put OPS_READ_TOKEN
-npx wrangler secret bulk /path/to/protected-github-app-secrets.json
 npx wrangler secret list
 ```
 
-Use the Wrangler prompt for a single value. For bulk upload, use a private file with the binding names as JSON keys.
-Keep the file out of the repo and remove it after the upload. `secret list` shows binding names.
+`wrangler secret put` prompts for the value interactively and deploys a new version immediately. `wrangler secret list` prints binding names only.
 
-## Read-only ops token
+## Bulk upload (`sync-secrets.sh`)
 
-Generate the value with `openssl rand -hex 32` and store it directly in the approved secret store. The Worker
-accepts a comma-separated list for rotation. For verification, check that an unauthenticated request to
-`/api/ops/health` returns 401 and that a request with the new bearer returns 200. Pass the authorization header
-through stdin (`curl -H @-`) to keep it out of process arguments. Check for the token's hashed ID in the
-`ops_read_token` event in Workers Logs. See [token scope and rotation](observability.md#the-read-only-ops-token-ops_read_token).
+[`cloudflare-worker/scripts/sync-secrets.sh`](../../cloudflare-worker/scripts/sync-secrets.sh) bulk-uploads an allowlisted set of secrets from a local `0600` env file via `wrangler secret bulk`, without printing any secret values:
 
-## GitHub App credentials
+```sh
+CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... cloudflare-worker/scripts/sync-secrets.sh
+```
 
-Use `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY`. The app ID and installation ID are
-numeric. Keep the complete PEM, including its begin and end lines. The app is installed on `qaml-ai/camel-bots`
-with Issues read/write access. After deploying the bindings, check triage status and Workers Logs for
-`triage_off` or GitHub authentication errors. See the [triage runbook](triage-agent.md).
+- **Default file**: `~/.config/camel-bots/secrets.env` (override with a path argument or `CAMEL_BOTS_SECRETS_FILE`). The script refuses any file that is group- or world-readable (`chmod 600` required).
+- **Format**: shell-quoted `NAME='value'` lines (`#` comments and multi-line values supported). Keys outside the script's allowlist are skipped and listed by name only.
+- **Derived bindings**: automatically sets `OBJECT_STORE_ENDPOINT`, `PAGES_PICTURE_ENDPOINT`, and `CF_ANALYTICS_ACCOUNT_ID` from `CLOUDFLARE_ACCOUNT_ID`, and maps `PLANETSCALE_DATABASE_URL` to `DATABASE_URL` when `DATABASE_URL` is not set directly.
 
-## The secret store of record
+Keep the local env file outside the repository.
 
-AWS Secrets Manager (`camel-bots/<NAME>`, us-west-2) is where the team keeps the values of record. It is a secret
-store only: nothing in production reads it at runtime, and no workflow has AWS credentials. To set or rotate a value
-there, use the AWS console or `aws secretsmanager put-secret-value --secret-id camel-bots/<NAME> --secret-string
-file://<private file>` (never on the command line), then copy it to the Worker with `wrangler secret put` as above, or
-with the [bulk sync script](../../cloudflare-worker/scripts/sync-secrets.sh), which copies every value it can read
-from its allowlist into the Worker. Check the full allowlist before using it, since it can update several bindings.
-Writing a Secrets Manager value alone leaves the current Worker binding in place. (Until December 2026,
-`infra/secrets.sh` wrapped these writes; it was removed with the rest of the AWS infrastructure.)
+## Read-only ops token (`OPS_READ_TOKEN`)
+
+Generate with `openssl rand -hex 32`. The Worker accepts a comma-separated list during rotation. Verify that an unauthenticated request to `/api/ops/health` returns `401` and a request with the new bearer returns `200` (pass the header via stdin `curl -H @-` to keep it out of process arguments). See [token scope and rotation](observability.md#the-read-only-ops-token-ops_read_token).
+
+## GitHub App credentials (triage)
+
+Set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, and `GITHUB_APP_PRIVATE_KEY` (numeric IDs and the full PEM with begin/end lines; the app needs Issues read/write access on the target repository). After uploading, check Workers Logs for `triage_off` or GitHub auth errors. See the [triage runbook](triage-agent.md).

@@ -2,9 +2,9 @@
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
 // operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
 // ban, unban, repair migrations, dms pause, dms resume, picture remove and image remove.
-// The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
+// The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from CAMEL_BOTS_OPS_TOKEN or the local secrets file) and never printed.
 //
-//   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
+//   scripts/ops.ts login                       save the operator token from CAMEL_BOTS_OPS_TOKEN or ~/.config/camel-bots/secrets.env
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
 //   scripts/ops.ts bot <id|name>               one bot: manifest, bindings, app and gateway, recent events, versions and changes
 //   scripts/ops.ts public [<bot>]             public links, servers and reports; public off <bot> [--remove] [reason...] writes
@@ -94,8 +94,7 @@ import { creditsOfCostUsd } from "../src/shared/paywall.ts";
 import { TIER_LIMITS, type PaidTier } from "../src/shared/tiers.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
-const SECRET_ID = "camel-bots/OPS_TOKEN";
-const REGION = "us-west-2";
+const DEFAULT_SECRETS_FILE = join(homedir(), ".config", "camel-bots", "secrets.env");
 const base = process.env.OPS_URL ?? "https://bots.camelai.com";
 
 const args = process.argv.slice(2);
@@ -136,14 +135,63 @@ const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
 
-function login() {
-  let token: string;
-  try {
-    token = execFileSync("aws", ["secretsmanager", "get-secret-value", "--region", REGION, "--secret-id", SECRET_ID, "--query", "SecretString", "--output", "text"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch (error) {
-    die(`Couldn't read ${SECRET_ID} from Secrets Manager: ${String((error as { stderr?: string }).stderr ?? (error as Error).message).trim().split("\n")[0]}`);
+function readEnvValue(file: string, key: string): string | undefined {
+  let mode: number;
+  try { mode = statSync(file).mode & 0o777; } catch { return undefined; }
+  if (mode & 0o077) die(`${file} is readable by others (mode ${mode.toString(8)}): chmod 600 it`);
+  const text = readFileSync(file, "utf8");
+  let i = 0;
+  const n = text.length;
+  while (i < n) {
+    while (i < n && (text[i] === " " || text[i] === "\t" || text[i] === "\r" || text[i] === "\n")) i++;
+    if (i >= n) break;
+    if (text[i] === "#") { while (i < n && text[i] !== "\n") i++; continue; }
+    if (text.startsWith("export ", i) || text.startsWith("export\t", i)) {
+      i += 6;
+      while (i < n && (text[i] === " " || text[i] === "\t")) i++;
+    }
+    const start = i;
+    while (i < n && /[A-Za-z0-9_]/.test(text[i]!)) i++;
+    const name = text.slice(start, i);
+    if (!name || text[i] !== "=") { while (i < n && text[i] !== "\n") i++; continue; }
+    i++;
+    let val = "";
+    if (text[i] === "'") {
+      i++;
+      while (i < n) {
+        if (text[i] === "'") {
+          if (text.slice(i, i + 4) === "'\\''") { val += "'"; i += 4; continue; }
+          i++; break;
+        }
+        val += text[i++];
+      }
+      while (i < n && text[i] !== "\n") i++;
+    } else if (text[i] === "\"") {
+      i++;
+      while (i < n && text[i] !== "\"") {
+        if (text[i] === "\\" && i + 1 < n) {
+          const next = text[++i]!;
+          val += next === "n" ? "\n" : next === "r" ? "\r" : next === "t" ? "\t" : next;
+          i++;
+        } else { val += text[i++]; }
+      }
+      if (text[i] === "\"") i++;
+      while (i < n && text[i] !== "\n") i++;
+    } else {
+      const valStart = i;
+      while (i < n && text[i] !== "\n" && text[i] !== "\r") i++;
+      val = text.slice(valStart, i).trim();
+    }
+    if (name === key) return val.trim();
   }
-  if (token.length < 32) die(`${SECRET_ID} has no usable value yet`);
+  return undefined;
+}
+
+function login() {
+  const secretsFile = process.env.CAMEL_BOTS_SECRETS_FILE || DEFAULT_SECRETS_FILE;
+  const token = process.env.CAMEL_BOTS_OPS_TOKEN?.trim() || readEnvValue(secretsFile, "OPS_TOKEN");
+  if (!token) die(`Set CAMEL_BOTS_OPS_TOKEN or put OPS_TOKEN in ${secretsFile} (chmod 600).`);
+  if (token.length < 32) die("OPS_TOKEN has no usable value yet");
   mkdirSync(dirname(TOKEN_FILE), { recursive: true, mode: 0o700 });
   writeFileSync(TOKEN_FILE, `${token}\n`, { mode: 0o600 });
   chmodSync(TOKEN_FILE, 0o600);

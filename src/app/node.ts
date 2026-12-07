@@ -39,7 +39,6 @@ import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
 import { BUNDLE_LIMITS, LocalWorkerdExec, workerdExec, type CodeExecutor, type WorkerdClient } from "../runtime/index.ts";
 import { Ownership, S3ObjectStore, WorkerdBotStore, type BotStoreLike, type ObjectStore } from "../storage/index.ts";
-import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
 import { BotImageAssets } from "../api/image-assets.ts";
 import { PictureWorker } from "../runtime/pictures.ts";
@@ -452,7 +451,7 @@ const SENT_RETENTION_MS = 30 * 24 * 3600_000;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-/** One camel-bots node: everything in PLAN.md's architecture that runs in a process. */
+/** One camel-bots node: the shared control plane that runs in a Node process or Worker. */
 export async function createNode(config: NodeConfig): Promise<BotsNode> {
   // A boot that fails part way stops what it started (its server and Discord connections keep a process alive), so a
   // process that boots several nodes, as a test file does, can still end.
@@ -742,20 +741,14 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const pictureEndpoint = process.env.PAGES_PICTURE_ENDPOINT?.trim() || process.env.OBJECT_STORE_ENDPOINT?.trim();
     if (!pictureEndpoint) throw new Error("PAGES_PICTURE_BUCKET needs PAGES_PICTURE_ENDPOINT or OBJECT_STORE_ENDPOINT (an S3-compatible endpoint)");
     const picturePrefix = process.env.PAGES_PICTURE_PREFIX ?? "";
-    const client = new S3Client({
-          region: process.env.PAGES_PICTURE_REGION?.trim() || process.env.OBJECT_STORE_REGION?.trim() || "auto",
-          endpoint: pictureEndpoint,
-          forcePathStyle: true,
-          credentials: {
-            accessKeyId: process.env.PAGES_PICTURE_ACCESS_KEY_ID?.trim() || process.env.OBJECT_STORE_ACCESS_KEY_ID?.trim() || "",
-            secretAccessKey: process.env.PAGES_PICTURE_SECRET_ACCESS_KEY?.trim() || process.env.OBJECT_STORE_SECRET_ACCESS_KEY?.trim() || "",
-          },
-        });
-    started.push(() => client.destroy());
-    const objects = new S3ObjectStore(client, {
+    const objects = new S3ObjectStore({
       bucket: pictureBucket,
       prefix: picturePrefix,
-      endpoint: pictureEndpoint, forcePathStyle: true,
+      endpoint: pictureEndpoint,
+      region: process.env.PAGES_PICTURE_REGION?.trim() || process.env.OBJECT_STORE_REGION?.trim() || "auto",
+      forcePathStyle: true,
+      accessKeyId: process.env.PAGES_PICTURE_ACCESS_KEY_ID?.trim() || process.env.OBJECT_STORE_ACCESS_KEY_ID?.trim() || "",
+      secretAccessKey: process.env.PAGES_PICTURE_SECRET_ACCESS_KEY?.trim() || process.env.OBJECT_STORE_SECRET_ACCESS_KEY?.trim() || "",
     });
     pictureWorker = new PictureWorker();
     const worker = pictureWorker;

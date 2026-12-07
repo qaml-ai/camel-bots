@@ -28,34 +28,23 @@ This helper targets the account-scoped [WAE SQL API](https://developers.cloudfla
 
 Run examples from the repository root. Node 22+ built-ins only; no `npm install`. There is no default account: pass `--account`, or set `CLOUDFLARE_ACCOUNT_ID` or `CF_ANALYTICS_ACCOUNT_ID` (that precedence order) to the team's Cloudflare account ID. Check the selected account before querying.
 
-### 1. Environment token
+### Environment token
 
-Load `CLOUDFLARE_API_TOKEN` or `CF_ANALYTICS_API_TOKEN` through your normal secret manager. Use a token scoped to the intended account with **Account Analytics: Read** permission; this read-only permission is appropriate for teammates doing analytics. Never put token values in commands, source files, or reports. The helper reads the environment without printing the value.
-
-```bash
-node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --via env --tables
-```
-
-### 2. AWS Secrets Manager fallback
-
-With the AWS CLI and existing credentials authorized to read the secret:
+Load `CLOUDFLARE_API_TOKEN` or `CF_ANALYTICS_API_TOKEN` through your normal secret manager or local environment. Use a token scoped to the intended account with **Account Analytics: Read** permission; this read-only permission is appropriate for teammates doing analytics. Never put token values in commands, source files, or reports. The helper reads the environment without printing the value.
 
 ```bash
-node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --via aws --tables
-node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --via aws --secret team/analytics-read-token --region us-west-2 --tables
+node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --tables
 ```
-
-The default secret is `camel-bots/CF_ANALYTICS_API_TOKEN` in `us-west-2`. The helper captures its value internally; do not run commands that print `SecretString`. Default `--via auto` checks `CLOUDFLARE_API_TOKEN`, then `CF_ANALYTICS_API_TOKEN`, then AWS. Explicit `--via aws` selects AWS even when an environment token exists; `--via env` never invokes AWS. A failed query does not trigger an authentication-backend retry.
 
 ### Granting teammate access
 
 One Cloudflare API token with **Account Analytics: Read**, scoped to the team's Cloudflare account, covers the WAE datasets for **all three products: CamelRun v2, camel-bots, and camelAI**. Grant only that read permission and share the token through the team's secret manager. The teammate loads it as `CLOUDFLARE_API_TOKEN` or `CF_ANALYTICS_API_TOKEN`, then runs:
 
 ```bash
-node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --via env --tables
+node .agents/skills/cloudflare-analytics-engine/scripts/query.mjs --tables
 ```
 
-This path needs no PlanetScale login or AWS access. Never paste the token into this skill, shell arguments, or shared output.
+This path needs no PlanetScale login. Never paste the token into this skill, shell arguments, or shared output.
 
 ## Query workflow
 

@@ -129,18 +129,17 @@ jobs:
           npm --prefix web ci --prefer-offline --no-audit --no-fund
           npm --prefix cloudflare-worker ci --prefer-offline --no-audit --no-fund
           npm --prefix web run build
-      # The Node process ran `migrate` at boot; the Workers can't (no node:fs), so the deploy does, before the first
-      # `wrangler deploy`: one transaction under the migrations' advisory lock (src/db.ts), a no-op when nothing is
-      # pending, and a failure here fails the deploy with production still on the last green commit. DATABASE_URL is
-      # the `production` environment's GitHub secret: the PlanetScale URL. (Its copy of record is the team's secret
-      # store, AWS Secrets Manager `camel-bots/PLANETSCALE_DATABASE_URL`; this workflow uses no AWS credentials.)
+      # Workers have no node:fs, so Deploy applies pending Postgres migrations before the first `wrangler deploy`:
+      # one transaction under the migrations' advisory lock (src/db.ts), a no-op when nothing is pending, and a
+      # failure stops the deploy with production still on the last green commit. DATABASE_URL is stored as a GitHub
+      # secret in the `production` environment.
       - name: Run pending Postgres migrations
         if: steps.changes.outputs.skip != 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            echo "::error::No DATABASE_URL secret in the production environment (the PlanetScale URL; the team's secret store holds it as camel-bots/PLANETSCALE_DATABASE_URL). Add it under Settings > Environments > production."
+            echo "::error::No DATABASE_URL secret in the production environment. Add it under Settings > Environments > production."
             exit 1
           fi
           npm run migrate

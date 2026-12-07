@@ -1,8 +1,7 @@
 # Bring-your-own apps' token resets (2026-10-09/10)
 
 For operators. Several people's own Discord apps had their bot tokens reset by Discord minutes after they connected
-them, and their bots went `needs_token`. This records what we checked, what we ruled out, what shipped, and what is
-still open. Written 2026-10-10 from the code at a63f3bb, CloudWatch (`/ecs/camel-bots`) and read-only Postgres reads.
+them, and their bots went `needs_token`. This records what we checked, what we ruled out, and what shipped.
 
 ## What happened
 
@@ -25,7 +24,7 @@ clicks Reset Token in the Developer Portal.
 
 - **Our identifies.** Each token generation identified once, from one node, before its reset. After this work, Discord's
   own count (`app_gateway_sessions`) showed the healthy apps with 990-997 of 1000 left for the day.
-- **Our code leaking the token.** It is sealed in the vault (KMS) and only goes to Discord's REST API and gateway. It is
+- **Our code leaking the token.** It is sealed in the vault (AES-256-GCM) and only goes to Discord's REST API and gateway. It is
   never logged, never in an error, and never given to camelRun, the model, bot code or snapshots.
 - **A token pasted into a DM with camel.** None of the four owners has any builder DM turns. Spin, UMSR and UniverseBot
   were connected through the create flow or the app's settings, not the builder's token card. Glitchdark's one token
@@ -42,10 +41,7 @@ The cause. Two possibilities remain:
    its history). The web chat is not a Discord message, so Discord wouldn't find it there unless it leaked onward.
 2. The person reset the token themselves in the portal, or Discord reset it for reasons it doesn't publish.
 
-Counting token-shaped messages in the owners' camelRun histories (counts and times only) would settle the first. That
-reads user content, so it waits on Miguel's decision. The proposed read-only script `q2.js` was written for the
-retired ECS Exec path and kept outside the repo in the scratchpad for this investigation. It reported only counts,
-roles and times. Use [Worker observability](observability.md) for current gateway diagnostics.
+Use [Worker observability](observability.md) for current gateway diagnostics.
 Asking the owners whether Discord sent them a "token found" system message
 would also settle it; nobody has contacted them.
 
@@ -70,7 +66,6 @@ f61d483 and a63f3bb, on main and deployed:
 
 Search the last day of `camel-bots-worker` logs in Cloudflare Workers Observability for `app_gateway_sessions`,
 `app_gateway_identifying`, `app_gateway_closed`, `app_gateway_fatal`, `app_needs_token` and `builder_token_refused`.
-(The CloudWatch log group `/ecs/camel-bots` used in 2026-10 was retired with AWS in December 2026.)
 
 A `remaining` falling fast in `app_gateway_sessions`, or `app_gateway_identify_budget`, points at us. A 4003 on a quiet,
 READY session with one identify points at the token being reset outside camel. `builder_token_refused` shows someone
