@@ -173,6 +173,9 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
 
   AGENT_SANDBOX_TEST_HOOKS: off("The native sandbox launcher uses this for its test probes."),
   AGENT_V8_JITLESS: off("Legacy native sandbox launcher flag."),
+  AUTOCOMPLETE_API_KEY: off("Authenticates web composer browser-session requests to HyperWrite Autocomplete; the eval omits browser composer autocomplete."),
+  AUTOCOMPLETE_API_ORIGIN: off("Overrides the HyperWrite Autocomplete API origin in tests; the eval omits browser composer autocomplete."),
+  AUTOCOMPLETE_WEBSITE_ORIGIN: off("Sets the allowed browser origin for HyperWrite Autocomplete sessions; the eval omits browser composer autocomplete."),
   BOT_JOURNEY_ENABLED: off("The eval omits journey export."),
   BOT_JOURNEY_EXPORT_SECRET: off("The eval omits journey export authentication."),
   BOT_JOURNEY_INTERNAL_USERS: off("Internal-user filtering belongs to journey export."),
