@@ -289,7 +289,7 @@ test("camelBot's DM card: one a day per owner, its buttons, a reply's note for c
   await eventually(async () => (await row("b000000000000004")).hello_dm === "unreachable");
   assert.equal((await row("b000000000000004")).offered_at, null);
 
-  await assert.rejects(new AppDmStops(db, "camel").stop(340002), AppDmsStopped);
+  await assert.rejects(new AppDmStops(db, "camel").stop(20026), AppDmsStopped);
   await db.query("update first_users_owners set hello_dm_at = null where user_id=$1", [ids.di]);
   const opens = discord.find("POST", "/users/@me/channels").length;
   await live("b000000000000024", ids.di);
@@ -390,13 +390,13 @@ test("camelBot's DM card: one a day per owner, its buttons, a reply's note for c
   const previous = discord.handler;
   discord.handler = req => {
     if (req.path === cardPath && req.method === "GET") return { body: cards.get(cardId)! };
-    if (req.path === cardPath && req.method === "PATCH") return { status: 403, body: { code: 340002, message: "Denied" } };
+    if (req.path === cardPath && req.method === "PATCH") return { status: 403, body: { code: 20026, message: "Denied" } };
     return previous(req);
   };
   await hellos.record(ids.ana, "b000000000000001", "copied");
   const trigger = async () => (await db.query("select trigger from app_dm_stops where app = 'camel'")).rows[0]?.trigger;
   await eventually(async () => !!(await trigger()));
-  assert.deepEqual(await trigger(), { kind: "notice", notice: "hello", code: 340002, message: "Denied" });
+  assert.deepEqual(await trigger(), { kind: "notice", notice: "hello", code: 20026, message: "Denied" });
 });
 
 /** Users in the test's arms (firstUsersArm of each id). */

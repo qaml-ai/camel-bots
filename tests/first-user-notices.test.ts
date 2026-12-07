@@ -305,7 +305,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
 
   // A stop uses the one attempt and leaves the person reachable. Only a recipient refusal uses the email fallback.
   const stoppedBot = await goLive("di", "cloud", 3.05);
-  await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(20026), AppDmsStopped);
   const opens = discord.find("POST", "/users/@me/channels").length;
   await run();
   await resumeDmStop(node.db);

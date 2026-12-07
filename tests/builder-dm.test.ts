@@ -14,7 +14,7 @@ import { ownWords } from "../src/api/team-messages.ts";
 import { BUILDER_V2_TOOLS_PATH } from "../src/app/builder-v2.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
-import { BUILDER, MADE_WITH_LINE, WHO_FOR, dmButtonRow } from "../src/discord/index.ts";
+import { BUILDER, MADE_WITH_LINE, WHO_FOR, dmButtonRow, dmsClosed } from "../src/discord/index.ts";
 import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun, type FakeInput } from "./camelrun.ts";
@@ -29,6 +29,7 @@ import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  limited: { id: "300000000000000065", username: "limited", global_name: "Limited", avatar: null },
   brief: { id: "300000000000000064", username: "brief", global_name: "Brief", avatar: null },
   page: { id: "300000000000000063", username: "page", global_name: "Page", avatar: null },
   delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
@@ -91,7 +92,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
-  brief: "700000000000000064", page: "700000000000000063", delivery: "700000000000000062",
+  limited: "700000000000000065", brief: "700000000000000064", page: "700000000000000063", delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -1125,6 +1126,36 @@ test("routing: a DM goes to who the person talks to, a reply to camel-builder co
   closedDms.delete("bo");
 });
 
+test("/camel create points to the website for a limited greeting or a paused app, and gives DM advice only for 50007", async t => {
+  const where = { channel_id: snowflake(), guild_id: snowflake(), member: { user: USERS.bo, permissions: "0" } };
+  const failed = `I tried to DM you, but Discord didn't let the message through. Sign in on the website to build your bot: <${publicUrl}>`;
+  const unreachable = `${dmsClosed(APP)} Or build your bot on the website: <${publicUrl}>`;
+  const previous = rest.handler;
+  t.after(() => { rest.handler = previous; });
+  for (const path of [`/channels/${DMS.bo}/messages`, "/users/@me/channels"]) {
+    for (const code of [340002, 50278, 50007]) {
+      rest.handler = req => {
+        if (req.method === "POST" && req.path === path && (req.body?.content === GREETING || req.body?.recipient_id === USERS.bo.id)) {
+          return { status: 403, body: { code, message: "Denied" } };
+        }
+        return previous(req);
+      };
+      const answer = await create(where);
+      assert.equal(answer.data.content, code === 50007 ? unreachable : failed);
+      assert.equal(answer.data.flags, 64);
+    }
+  }
+  assert.equal((await node.db.query("select 1 from app_dm_stops")).rowCount, 0);
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(20026), AppDmsStopped);
+  try {
+    const opens = rest.find("POST", "/users/@me/channels").length;
+    assert.equal((await create(where)).data.content, failed);
+    assert.equal(rest.find("POST", "/users/@me/channels").length, opens);
+  } finally {
+    await resumeDmStop(node.db);
+  }
+});
+
 test("/camel create hands over the idea's delivery when asked", async () => {
   const given: Promise<void>[] = [];
   const answer = await node.builderDm!.create(USERS.cw, DMS.cw, "a coin flip bot", null, undefined, delivery => given.push(delivery));
@@ -2078,6 +2109,23 @@ test("I agree with nothing left to send (a day old, or a card whose DM was never
   assert.ok(!posts("ss").some(request => request.body.content === SEND_AGAIN));
 });
 
+test("I agree after /camel create when Discord limits their DMs (340002): nothing more goes into that DM, and camel's DMs stay on", async t => {
+  const previous = rest.handler;
+  t.after(() => { rest.handler = previous; });
+  await create({ channel_id: snowflake(), guild_id: snowflake(), member: { user: USERS.limited, permissions: "0" } });
+  await until(() => cards("limited").length === 1, 5000);
+  rest.handler = req => req.method === "POST" && req.path === `/channels/${DMS.limited}/messages` && req.body?.content === GREETING
+    ? { status: 403, body: { code: 340002, message: "Access to sending DMs has been limited for the user" } } : previous(req);
+  const click = await interact("limited", `cb:t:${TERMS_VERSION}:g`);
+  assert.equal(click.body.type, 6);
+  await until(() => posts("limited").some(request => request.body.content === GREETING), 5000);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.ok(!posts("limited").some(request => request.body.content === SEND_AGAIN));
+  assert.equal(rest.find("POST", `/webhooks/${APP}/${click.token}`).length, 0);
+  assert.equal((await db.query("select 1 from app_dm_stops")).rowCount, 0);
+  assert.equal((await db.query("select 1 from ops_events where kind = 'app_dm_limited' and detail->>'recipient' = $1", [USERS.limited.id])).rowCount, 1);
+});
+
 test("a card that couldn't be posted: the next DM posts one, rather than saying to click a card that isn't there", async () => {
   failCard.add(DMS.tt);
   dm("tt", "a quote bot");
@@ -2339,7 +2387,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
     if (req.method === "POST" && req.path === `/channels/${DMS.delivery}/messages` &&
       (mode === "stream" || req.body?.components?.length)) {
       attempts++;
-      return { status: 403, body: { code: mode === "stream" ? 50007 : 340002, message: "Cannot send" } };
+      return { status: 403, body: { code: mode === "stream" ? 50007 : 20026, message: "Cannot send" } };
     }
     return previous(req);
   };
@@ -2363,7 +2411,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
     assert.equal((await turnOf(next.requestId)).lease_until, null);
     const { rows: [paused] } = await node.db.query("select until, trigger from app_dm_stops where app = 'camel'");
     assert.equal(paused.until.getTime(), Date.UTC(9999, 11, 31));
-    assert.deepEqual(paused.trigger, { kind: "camel-builder", person: USERS.delivery.id, code: 340002, message: "Cannot send" });
+    assert.deepEqual(paused.trigger, { kind: "camel-builder", person: USERS.delivery.id, code: 20026, message: "Cannot send" });
     await node.builderDm!.tick();
     assert.equal(attempts, 2);
   } finally {
@@ -2377,7 +2425,7 @@ test("during a stop incoming builder DMs spend no AI, hold nothing for Terms and
   const log = t.mock.method(console, "log");
   const before = agentOf("delivery")?.prompts.length ?? 0;
   const newUser = { id: snowflake(), username: "new" };
-  await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(20026), AppDmsStopped);
   try {
     for (const author of [USERS.delivery, newUser]) {
       await node.builderDm!.receive({ id: snowflake(), channel_id: channel, author, content: "hello" });
