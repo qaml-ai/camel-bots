@@ -158,14 +158,24 @@ export class DiscordApiError extends Error {
   }
 }
 
-export const finalDmRefusal = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+export const finalDmRefusal = (error: unknown) => error instanceof DiscordApiError &&
+  (error.code === 50007 || error.code === 50278 || error.code === 340002);
 
 /** A stream or interactive turn gets no immediate fallback or lease retry for either refusal. */
 export const dmDeliveryRefused = (error: unknown) => finalDmRefusal(error) || error instanceof AppDmsStopped ||
   (error instanceof DiscordApiError && dmStopCode(error.code));
 
-function dmStopCode(code: number | undefined): code is number {
-  return code === 20026 || code === 340002 || code === 40004;
+function dmStopCode(code: number | undefined): code is 20026 | 40004 {
+  return code === 20026 || code === 40004;
+}
+
+function dmRecipient(options: RequestOptions, opening: boolean, path: string, route: string): string {
+  if (options.dmSource && "person" in options.dmSource && options.dmSource.person) return options.dmSource.person;
+  if (opening) {
+    const recipient = (options.body as { recipient_id?: unknown } | undefined)?.recipient_id;
+    if (typeof recipient === "string" && recipient) return recipient;
+  }
+  return /^\/channels\/([^/?]+)/.exec(path)?.[1] ?? route;
 }
 
 /** Discord doesn't know an interaction's webhook (404, 10015): its token expired, or its ack never reached Discord. */
@@ -434,7 +444,8 @@ export class DiscordRest {
 
     // An interaction's own responses; a persona's webhook (ownWebhook) is a bot's message like any other.
     const essential = (interaction && !options.ownWebhook) || options.essential === true;
-    const dm = options.dm || (method === "POST" && path === "/users/@me/channels");
+    const openingDm = method === "POST" && path === "/users/@me/channels";
+    const dm = options.dm || openingDm;
     const stops = dm ? options.dmStops ?? this.#dmStops : undefined;
     if (stops) await stops.check();
     const keys = options.who && !essential ? refusalKeys(method, path, options) : undefined;
@@ -499,10 +510,12 @@ export class DiscordRest {
 
       const code = (body as { code?: number } | null)?.code;
       if (keys && response.status === 403) { const who = options.who?.(); if (who) noteBotRefusal(who, keys, typeof code === "number" ? code : undefined); }
-      if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && dmStopCode(code)) {
+      if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && (dmStopCode(code) || code === 340002)) {
         if (stops) {
-          const message = (body as { message?: unknown })?.message;
-          await stops.stop(code, typeof message === "string" ? message : "", options.dmSource);
+          const detail = (body as { message?: unknown })?.message;
+          const message = typeof detail === "string" ? detail : "";
+          if (code === 340002) await stops.limited(dmRecipient(options, openingDm, path, route), message, options.dmSource);
+          else await stops.stop(code, message, options.dmSource);
         }
         throw refused(new DiscordApiError(method, route, response.status, body, answered));
       }

@@ -86,8 +86,10 @@ export async function sendDmPauseAlert(db: Db, mail: WatcherMail | undefined, ev
       const at = stop.stopped_at.toISOString();
       const when = `${at.slice(11, 19)} UTC on ${at.slice(0, 10)}`;
       const subject = stop.stopped_by ? `🚨 URGENT: camelBot's DMs are paused by ${stop.stopped_by}.` : discordSubject;
+      const message = stop.trigger?.message ?? "message not recorded";
       const first = stop.stopped_by ? `${stop.stopped_by} paused every DM from camelBot at ${when}. Their reason: "${stop.reason}".`
-        : `Discord refused a DM from camelBot at ${when}, with code ${stop.code}: "${stop.trigger?.message ?? "message not recorded"}".`;
+        : stop.trigger?.people ? `Discord refused camelBot's DMs to ${stop.trigger.people} different people within ${stop.trigger.minutes} minutes, with code ${stop.code}: "${message}". The last refusal was at ${when}.`
+        : `Discord refused a DM from camelBot at ${when}, with code ${stop.code}: "${message}".`;
       const impact = stop.stopped_by ? manualImpact : discordImpact;
       const source = stop.stopped_by ? null : sourceLine(stop);
       const counts = await hourCounts(sql, at);

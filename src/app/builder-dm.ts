@@ -31,7 +31,7 @@
  * Only turns started here (and their workers') stream here: the web chat shows them all.
  */
 import { AppDmsStopped } from "../discord/dm-stops.ts";
-import { dmDeliveryRefused } from "../discord/rest.ts";
+import { dmDeliveryRefused, finalDmRefusal } from "../discord/rest.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
@@ -1189,8 +1189,9 @@ export class BuilderDm {
   /**
    * `/camel create [idea]`: the person's DMs go to camel-builder from now on, and it greets them there (or, with an
    * idea, takes it as their first message). Someone who hasn't agreed to the Terms gets the card first (hold): the idea
-   * waits as a DM does, and the greeting is posted once they agree. What the command answers them, privately: where to
-   * go on, or, when camel can't DM them, how to let it, and the website instead.
+   * waits as a DM does, and the greeting is posted once they agree. The private answer links to the DM on success.
+   * If opening the DM fails, delivery is paused or Discord refuses the message, it points them to the website.
+   * Someone whose DMs are closed also gets instructions to open them.
    *
    * An account it makes comes from /camel create (signup_ref `camel-create`), in the language of their Discord app
    * (`locale`, the interaction's), and each run is kept with the server it was run in (`guild`, null in DMs), for the
@@ -1206,9 +1207,8 @@ export class BuilderDm {
     let dm: Snowflake;
     try { dm = await openDm(this.options.rest, user.id, { kind: "camel-builder", person: user.id }); }
     catch (error) {
-      if (error instanceof AppDmsStopped) return error.message;
-      console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
-      return this.unreachable();
+      if (!(error instanceof AppDmsStopped)) console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
+      return isDmsClosed(error) ? this.unreachable() : this.dmFailed();
     }
     // They talk to camel-builder from now on (switched from a bot, the switch box says so).
     if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, dm, BUILDER);
@@ -1230,8 +1230,8 @@ export class BuilderDm {
         going = null;
       } else if (!going && channel === dm) return CREATE_CARD_ABOVE;
     } catch (error) {
-      if (error instanceof AppDmsStopped) return error.message;
       if (isDmsClosed(error)) return this.unreachable();
+      if (error instanceof AppDmsStopped || finalDmRefusal(error)) return this.dmFailed();
       throw error;
     }
     // To camel-builder once the interaction is answered: the idea (and anything that waited) as the first message.
@@ -1259,11 +1259,15 @@ export class BuilderDm {
   }
 
   /**
-   * /camel create's private answer when camel can't DM them: how to let it, as Chat in DMs says it too
+   * /camel create's private answer when their DMs are closed: how to open them, as Chat in DMs says it too
    * (src/discord/dm-chat.ts), or build on the website instead.
    */
   private unreachable() {
     return `${dmsClosed(this.options.applicationId)} Or build your bot on the website: <${this.options.publicUrl}>`;
+  }
+
+  private dmFailed() {
+    return `I tried to DM you, but Discord didn't let the message through. Sign in on the website to build your bot: <${this.options.publicUrl}>`;
   }
 
   /**
