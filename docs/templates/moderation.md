@@ -1198,11 +1198,8 @@ costs a query of its own, it is read only for messages that could be a raid (ste
 ### Where each platform piece fits
 
 - **`ctx.decide`**: the AI rules' first pass (inline or `{ items }` batches of 100), the second look (a JSON state
-  with context, only the rules that passed `ask`), and Test a message. Calibrated `noul` thresholds per rule.
-- **When pre-screening ships** (docs/pre-screening.md on main: `screen: { questions }`, `event.screened`), the first
-  pass reads `event.screened` and the inline call goes; the second look stays a call. All of this lives in `ai.ts`'s
-  `judge()`, the one place to change. A server's own rules make questions per server, so screening needs per-server
-  questions or the default set only; until then the first pass stays here.
+  with context, only the rules that passed `ask`), and Test a message. Calibrated `noul` thresholds per rule; all of
+  this lives in `ai.ts`'s `judge()`.
 - **`ctx.ai`**: none, now the rules import is cut (§5.10). Nothing on the hot path. No agents.
 - **Embeds** for cards and logs (mentions inert). **Layouts** for setup, the rules panel and history.
   **Forms**: 8 manifest modals. **Pickers** with `defaults` where a value is current.
@@ -1244,8 +1241,8 @@ did") and returns done, or a refusal in the words a card gives. A card's button 
 
 ### Batching, deletes and camel's limits
 
-- Inline judging holds the turn about 0.3 s: a bot judging inline does about 3 messages a second, across all its
-  servers (docs/pre-screening.md measured it). So it is used only while the bot keeps up (lag under 1.5 s). Past
+- Inline judging holds the turn about 0.3 s: a bot judging inline does about 3 messages a second across all its
+  servers. So it is used only while the bot keeps up (lag under 1.5 s). Past
   that, messages take the cheap path and wait for the batch: 100 per call (camelRun answers at most 16 at once per
   account on a node, so a batch takes about 2 s rather than 0.3: to measure), so 50 or more messages a second.
   Code-check hits wait for the batch too (step 4). camel queues 200 events for a bot before it sheds new messages,

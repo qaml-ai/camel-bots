@@ -133,7 +133,7 @@ Discord's order (never a second list to keep in step), and everything else adds 
 - Without a global `Authorization` key, access is meant for a server owner calling the API for their own server, with
   much lower limits counted per IP and per server key at once. Serving several servers without authentication gets
   403 with code 2005, and shared hosts with many apps on one IP are not supported. **Every camel bot's `ctx.fetch`
-  leaves through the same NAT addresses**, so reliable access needs camelBots registered as the game's public
+  shares egress IPs**, so reliable access needs camelBots registered as the game's public
   application. An app that serves more than one server must use one. camel is registered (below).
 - A public application is made in the game's API dashboard. It must keep a description, a feature list, a privacy
   policy and terms up to date or risk suspension; its global key is shown once. GET requests with the global key share

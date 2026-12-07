@@ -48,12 +48,8 @@ released version has a `message` (or `messageEdited`) handler receive messages.
 | `bot_installs` (src/api/bots.ts `recordInstall`) | No: an install its owner authorized on Discord's screen, as the server's id, owner, bot, app and where the link was made. No Discord token | 90 days | Yes |
 | `roblox_links` (src/app/roblox-links.ts, [roblox.md](roblox.md)) | No: a Discord user's id and the Roblox account they linked on camel's link page (its id, name, display name), how they proved it and when. No Discord or Roblox token: neither is kept. Roblox's is revoked as soon as it said who the person is; Discord's is dropped unrevoked, since revoking it would also end their sign-in to the website | Until the person unlinks it on the page (or links another, which replaces it). Read by bots in servers they share with them | n/a (no bot owns a row) |
 | `erlc_feeds`, `erlc_servers` (src/app/erlc-feed.ts, [roblox.md](roblox.md)) | No: which bots hear which ER:LC private server (the name of the secret holding its key, never the key), the server's name, and where its log feed is (the newest second seen and that second's entries' fingerprints). The entries themselves (Roblox names and ids, commands typed in the game) go to the bots as `erlc` events, kept as other events are | While the bot hears it; a server with no bot hearing it goes at the next sync (a minute) | Yes (the feed); the server's row with its last feed |
-| CloudWatch `/ecs/camel-bots` (historical ECS logs) | No deliberate content (ids, kinds, reasons); an error message could echo text | 30 days under ECS | n/a |
 
 See [Worker observability](observability.md) for production logs.
-
-Backups: under AWS, RDS automated backups held all of the Postgres tables above for **14 days**, and the S3 snapshots
-bucket was versioned for **30 days**. Both were retired with AWS in December 2026.
 
 ## Voice recordings
 
@@ -97,9 +93,8 @@ it, is the bot owner's responsibility: the publish card says so.
   `failures` tool: grouped errors, and up to 2 inputs a group in a safe shape (src/ops/heal.ts `safeInput`): a command's
   options, a button's or form's values and fields, a schedule's name and data, files as name, type and size; a message
   as its length and attachments' metadata only, never its text; never who sent it. Raw payloads stay team only.
-- **Operators**: the database (PlanetScale Postgres; the control plane reaches it through Hyperdrive). Under AWS
-  (retired Dec 2026) it was reached through IAM only, RDS was not public, and storage was encrypted at rest (RDS, S3
-  AES256) and in transit (TLS to Discord, the load balancer, `sslmode=verify-full` to Postgres, TLS-only S3).
+- **Operators**: PlanetScale Postgres (reached by the control plane through Cloudflare Hyperdrive) and Cloudflare R2
+  buckets for snapshots and pictures, accessed over TLS with operator credentials.
 - **Model providers**, only when a bot uses `ctx.ai` (or `ctx.decide`, below) or agents, and camel-builder's conversations: the bots' model
   (`BOT_MODEL`) and camel-builder's (`BUILDER_MODEL`) through OpenRouter, and the bots' fallback on Azure OpenAI with
   `store: false`. Every definition, agent and run camel-bots makes on camelRun sets `dataCollection: "deny"`
@@ -151,13 +146,13 @@ staff" list. Discord only gives presences over the gateway, so a bot can't ask f
 
 | Where | What | Kept |
 |---|---|---|
-| The gateway node's memory (`Presences`) | Per member online now: status, custom status text, up to 5 activities (type, name, state, details, stream link, emoji), each text cut at 128 characters. No usernames, avatars, devices or timestamps | While the member stays online in a server the connection serves; dropped when they go offline, the server is removed, a new session starts, the connection moves to another node or the node stops. At most 20,000 members a connection. Never written to Postgres, S3 or logs; no history |
+| The gateway's memory (`Presences`) | Per member online now: status, custom status text, up to 5 activities (type, name, state, details, stream link, emoji), each text cut at 128 characters. No usernames, avatars, devices or timestamps | While the member stays online in a server the connection serves; dropped when they go offline, the server is removed, a new session starts, or the connection moves. At most 20,000 members a connection. Never written to Postgres, R2 or logs; no history |
 | `event_inbox`, `bot_events`, `bot_event_payloads` | A `presence` event (the member's id, their presence before and after; no name) is an event like any other: as in the table above | As above. A successful presence event's payload sample, which holds a custom status, is kept 24 hours like a message's (`MESSAGE_KINDS`); `bot_events` has its member id for 30 days and a word for the change (online, offline, status) |
 | The bot's own database | Only what the owner's code saves (a role given, say) | As above: the owner's data, deleted with the bot |
 
 A read (`ctx.discord.getPresence`) returns one member's current presence to the bot's code. When the bot runs on
-another node than the gateway's, the read goes to it over `/internal/presence` (inside the VPC, with the internal
-secret) and the answer is not stored. Where a server isn't known whole (just after a deploy), the gateway node asks
+another node than the gateway's, the read goes to it over `/internal/presence` (authenticated with the internal
+secret) and the answer is not stored. Where a server isn't known whole (just after a deploy), the gateway asks
 Discord for that one member (Request Guild Members, op 8, with `presences`).
 
 **Limits.** Events come only for a custom status change or coming online or going offline (not idle/do-not-disturb
@@ -210,7 +205,7 @@ Webhook bodies (raw bytes, base64), bounded headers and query parameters use `ev
 Successful and given-up webhook rows lose their payload immediately. Normal retries last 14 minutes;
 a held claim from an interrupted live node expires after at most 56 minutes, plus a sweep interval.
 The remaining random inbox key, bot and kind last at most 24 hours. The receiver logs no body, query,
-signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. The AWS load balancer's access logs (S3, 90 days, operators only) recorded request paths, URL tokens included; they were retired with AWS in December 2026. Self-heal samples contain metadata only.
+signature, URL token or sender address (the per-address limit keeps a keyed hash in memory for a minute). HTTP metrics use `/hooks/:bot/:name/:token`. Self-heal samples contain metadata only.
 Preview requests record only the hook name, not the test body or headers. Bot authors can still explicitly
 save payloads in their database, log them, or send them to AI; normal bot data and log retention then applies.
 

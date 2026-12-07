@@ -889,8 +889,8 @@ in Discord with /camel page.
 2. Set the entry point handler to `APP_HANDLER`. This is possible in the portal or by PATCHing the entry point command;
    slice A3 does the PATCH, but it needs the go-ahead. (Not needed: §5's D3 leaves the Launch command as Discord sets
    it.)
-3. Approve that `bots.camelai.com/activity/*` may be framed by `*.discordsays.com`/`discord.com`. No new domain, DNS or
-   Terraform is needed.
+3. Approve that `bots.camelai.com/activity/*` may be framed by `*.discordsays.com`/`discord.com`. No new domain or DNS
+   change is needed.
 4. Decide whether member methods (writes) are allowed in v1 or kept owner/admin only. Recommended: allowed with the
    warning.
 

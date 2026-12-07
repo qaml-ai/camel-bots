@@ -210,7 +210,7 @@ by its original request ID, never sent again; if the request remains absent for 
 After publication, matching failures on the new version change it to `failed`. It becomes `fixed` only after an hour
 without that signature and successful live events through every affected kind/name. No traffic leaves it `published`.
 Logs and `ops_events` include `heal_prompted`, `heal_published`, and `heal_declined`. Shadow's records and logs are
-unchanged. Changing the production mode is an operator action; this implementation does not change Terraform.
+unchanged. Changing the production mode is an operator action in `cloudflare-worker/wrangler.jsonc`.
 
 
 A declined or failed live attempt suppresses the same bot and failure kind until the live version changes or seven

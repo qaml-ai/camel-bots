@@ -107,9 +107,8 @@ The package is ready except for the demo video, the domain token and the reviewe
 2. **Identity.** Use the same OpenAI platform org as camelRun (camelQA, "Default project", already verified for app
    submission).
 3. **Reviewer account.** Use an existing password account and verify it can sign in at
-   `https://bots.camelai.com/auth/password`. The legacy reviewer wrapper (`infra/reviewer.sh`, removed with AWS in December 2026) required a
-   running ECS task. Provisioning and resets need an operator decision, and the team ops MCP currently has no
-   reviewer-account tool.
+   `https://bots.camelai.com/auth/password`, or provision/rotate one with `scripts/reviewer-account.ts` against
+   `DATABASE_URL`.
    Keep the password in the password manager. Then create the demo bot the review cases use (greeter, built and
    published), and walk the reviewers' path end to end:
    ```sh
@@ -150,11 +149,8 @@ The package is ready except for the demo video, the domain token and the reviewe
    `plugin.json` and upload the ZIP again.
 9. **Submit** for review with the attestations. Once approved, select Publish.
 
-Keep the reviewer account, its password and greeter for later reviews. **Password rotation has no tooling yet:**
-the old wrapper (`infra/reviewer.sh`) needed an ECS task and was removed with AWS in December 2026. `scripts/reviewer-account.ts`
-can still hash a password and set it where `DATABASE_URL` reaches the database. Reviewer provisioning and
-rotation are a follow-up (see [the migration audit](../../docs/operations/workers-migration-cleanup.md)); the account
-tooling added for scanners covers a different account type. After publication OpenAI rescans the server daily; tool
+Keep the reviewer account, its password and greeter for later reviews. Use `scripts/reviewer-account.ts` against
+`DATABASE_URL` to hash and rotate the password when needed. After publication OpenAI rescans the server daily; tool
 changes go live after its checks, with no new ZIP.
 
 ## Test cases

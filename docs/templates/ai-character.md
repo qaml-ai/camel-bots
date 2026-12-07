@@ -669,8 +669,7 @@ const QUESTIONS = {
 - Cost: about $0.00002 for a short message with two questions, $0.00003 for a join-in's 6 lines (camelRun's decision
   model: $0.042 per million input tokens, output free, about 100 tokens a question).
 - Time: about 0.3 s of the bot's one-at-a-time turn. With the agent send (well under a second), an answered message
-  holds the bot for about a second; batching keeps a busy conversation to one turn at a time. When pre-screening
-  (docs/pre-screening.md on main) ships, `picture`, `hush` and `to_it` move there.
+  holds the bot for about a second; batching keeps a busy conversation to one turn at a time.
 
 ### Pictures
 

@@ -5,7 +5,7 @@ camel-builder, both get 25 credits ($0.25 of charged usage). Credits use the sam
 From the founder’s decision on 2026-11-10, new grants last 30 days from when they are granted (`FREE_CREDIT_DAYS` in
 `src/shared/rewards.ts`), including those that waited for budget. Each is a camelRun lot with `expiresAt`; camelRun
 spends the soonest-expiring lots first and posts an `expiry` for what remains. The updated Free Credits Terms also
-allow existing free balances to get one end date, 30 days after [the one-off](credits-handoff.md#one-offs) runs.
+allow existing free balances to get an expiry date under the Free Credits Terms.
 Bought packs never expire; Plus months are unchanged. The code is `src/app/referrals.ts`; the records are `referral_codes` and `referrals`. Anti-farming beyond
 the limits below is deliberately left out until abuse shows up: the report below is how we'd notice.
 

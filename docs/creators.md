@@ -220,7 +220,7 @@ Between rounds, a check every minute (on the same lease) ends the limits and rol
 and sends the ended DM, so neither outlasts the date by more than a minute. A new video turns them back on at once.
 `EndUserCredits.applyAllowances(owner)` is the one place a person's allowances are written. It reads `users.ai_daily_usd`
 and the creator row and sends both buckets, so a team-set budget above the multiplied free amount stays and one below it waits underneath.
-The five-minute `credits:free-tier` round also reconciles the first-days change and missed writes (docs/credits-handoff.md).
+The five-minute `credits:free-tier` round also reconciles the first-days change and missed writes (`src/app/free-tier.ts`).
 
 ## Operations
 

@@ -1,16 +1,11 @@
 # Test channels that copy a real server
 
-**Status: being built (2026-11-03).** The founder's call, after their own welcome bot's role button sent members to a
-#roles channel their server doesn't have, about "topic" roles it doesn't have either.
-
 ## Why
 
-A bot made for one server carries a list of what it expects that server to have: a #roles channel, a Members role,
-roles it can give. Today that list hides in the bot's code, and nothing checks it. camel-builder never sees the
-person's server, so it guesses one. The test channel then tries the bot in a made-up server (#try, #general, Lounge and
-Games; Moderator and Member; Alex and Sam), so a bot written for a made-up server passes its tests.
-
-Three quarters of published bots are in exactly one server (1,884 of 2,514, 2026-11-02); 2% are in six or more.
+A bot made for one server carries a list of what it expects that server to have: a `#roles` channel, a `Members` role,
+roles it can give. Without seeing the real server, camel-builder guesses channels and roles against a made-up server
+(`#try`, `#general`, `Lounge`, `Games`; `Moderator`, `Member`; `Alex`, `Sam`). Copying a real server's structure lets
+both camel-builder and the owner test the bot against the actual channels and roles it will see when published.
 
 ## What changes
 

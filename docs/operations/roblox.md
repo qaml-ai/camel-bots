@@ -7,7 +7,7 @@ Roblox's sign-in.
 
 - **Reads** (src/app/roblox.ts): users, avatars, a user's groups and ranks, groups with their roles, games. Public
   Roblox APIs, no key. Roblox limits each IP address per minute per endpoint (users.roblox.com `/v1/users/:id` 30,
-  groups.roblox.com `/v2/groups` 60), and every bot on a node calls from the same few NAT addresses. So each node
+  groups.roblox.com `/v2/groups` 60), and bots share egress IPs. So each node
   caches reads (a user 10 minutes, their groups 1 minute, a game 1 minute, a missing one 1 minute), sends one request
   for the same read made at once, and keeps each endpoint's window from Roblox's `x-ratelimit-*` headers: a call waits
   up to 3 s for it to turn, else fails "Roblox's rate limit for … is used up: try again in N s" without asking Roblox.
@@ -99,7 +99,7 @@ Removing either binding returns the page to profile codes. Existing links stay i
   back off up to 10 minutes (`erlc_feed_failed` in the logs; `erlc_servers.last_error`). It runs only with
   ERLC_API_KEY; without it a release with an `erlc` handler is refused, saying so.
 - **Why ERLC_API_KEY**: PRC answers requests made without an application key for many servers from one address with
-  403 code 2005, and says shared addresses aren't supported. Every bot on a node shares its NAT addresses, and about
+  403 code 2005, and says shared addresses aren't supported. Bots share egress IPs, and about
   13 of our busiest bots poll ER:LC today. A **public application** (free, PRC's API dashboard) gives the key; reads
   then share one per-application limit. Its commands need each server's owner to authorize the app
   (`https://api.erlc.gg/server-owners/server/<internal id>/authorize/<app id>`, the internal id being the key's part

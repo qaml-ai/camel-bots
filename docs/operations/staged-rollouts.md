@@ -6,16 +6,12 @@ two hours. `ctx.ai` and camel-builder kept working. camelRun's request records s
 (qaml-ai/run#167). Users reported it before the team saw an alert. The response added a real post-deploy bot
 smoke, watcher checks for wide failures, team-first flags and a CI integration check against real camelRun.
 
-### The smoke bot
+### Post-deploy smoke checks
 
-The ECS deploy ran a real agent turn and a `ctx.ai` call on the team bot configured as `SMOKE_BOT`. The smoke
-switched from pippy to mochi (`b38b998981b759286`) on 2026-10-28 after deleting pippy caused otherwise healthy
-releases to fail with "This bot declares no agents". The Node smoke then started reporting an explicit skip when
-the configured bot could no longer run the check.
-
-The Worker Deploy workflow checks `/healthz?db=1` on both production hosts and the Roblox link redirect. Use a
-released team bot for a functional check on Workers. For changes to bot execution or AI, trigger a real Discord
-event, verify its response, and exercise an agent turn and `ctx.ai` on a bot that uses them.
+The Worker Deploy workflow checks `/healthz?db=1` on both production hosts and the Roblox link redirect. On a
+self-hosted Node deployment with `SMOKE_BOT` set, `src/ops/smoke.ts` also runs a real agent turn and `ctx.ai` call
+on that bot. On Workers, trigger a real Discord event on a released team bot after changes to bot execution or AI,
+verify its response, and exercise an agent turn and `ctx.ai`.
 
 ## Staged flags
 

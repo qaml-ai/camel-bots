@@ -79,7 +79,7 @@ Afterwards the server's managers use what exists: `/camel remove`, server settin
 ## 3. Abuse and cost limits
 
 **AI cost.** The same budget pays for a bot's AI in every server, as for a bot on its own app
-([credits handoff](../credits-handoff.md)).
+(see `src/shared/free-tier.ts` and `docs/paid-credits.md`).
 
 - Free accounts share one 100-credit monthly allowance across camel-builder and all their bots, however many servers
   they have. Past that, the owner's balance pays at cost +75%.

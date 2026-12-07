@@ -41,10 +41,8 @@ Since 2026-11-29 free AI comes once a month and there are three plans (`MONTHLY_
   Checkout (card, Apple Pay, Google Pay, Link or USDC). The prices are the same. Discord's Developer Policy requires
   the same final price anywhere else we sell, so the web is never cheaper.
 - **Credits**: spent once the free AI is used up, by camel-builder and every bot of the person who holds them.
-- **Earned and invite credits** (founder, 2026-11-10): new grants, including codes, last 30 days from the grant
-  (`FREE_CREDIT_DAYS` in `src/shared/rewards.ts`). They are camelRun lots; camelRun posts an `expiry` for what remains.
-  The updated Free Credits Terms also allow existing free balances to get one end date, 30 days after
-  [the one-off](credits-handoff.md#one-offs) runs.
+- **Earned and invite credits**: new grants, including codes, last 30 days from the grant
+  (`FREE_CREDIT_DAYS` in `src/shared/rewards.ts`). They are tracked as expiring lots in local Postgres.
 - **Order of spend**: AI takes the free pool first. Only when that is used does it take from the balance, the
   soonest-expiring lot first (a plan's month, welcome, earned or invite credits), then bought packs last. The one gap
   is calls running at the same moment: while one holds the last of the free pool, another is held against the
@@ -293,31 +291,23 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    | `plan` | user subscription | $9.99 a month | camelBot Plus | 1,000 monthly AI credits, up to 5 live bots, up to 5 custom Discord apps, unlimited servers per bot, High bot capacity, and no "Made with camelAI" on up to 5 bots. Credits end with the month. |
    | `pro` | user subscription, in Plus's subscription group | $19.99 a month | camelBot Pro | 2,200 monthly AI credits, up to 15 live bots, up to 15 custom Discord apps, unlimited servers, Scale bot capacity, up to 5 collaborators per bot, and no "Made with camelAI" on all bots. Credits end with the month. |
 
-   The `plan` and `pro` rows are the descriptions since the plans launch of 2026-11-29 (Plus gave 1,250 credits a
-   month before it). [stripe-and-discord-pro-setup-for-gpt.txt](operations/stripe-and-discord-pro-setup-for-gpt.txt)
-   has the Pro SKU's setup and the Stripe products.
+   The `plan` and `pro` rows reflect the current Discord SKUs and matching Stripe products.
 
    `CREDIT_SKUS` then names them: `pack500:<id>,pack1000:<id>,pack2500:<id>,plan:<id>` (the plan's type-5 SKU, not
-   the subscription group Discord makes beside it). They exist (unpublished) on the camelBot app
+   the subscription group Discord makes beside it). They exist on the camelBot app
    1556800379226951682, so the value to set is
    `CREDIT_SKUS=pack500:1565112043063746720,pack1000:1565112331611021502,pack2500:1565112515149570258,plan:1565112639636373534`.
 2. Merge and deploy. With `CREDIT_SKUS` unset nothing changes for anyone.
-3. **Credits on** (2026-10-29): the ECS rollout set `CREDIT_SKUS` before the free amounts dropped, so the team
-   could buy for real first. The free amounts were $50 of camel-builder and $5 a bot at the time.
-4. Publish the four SKUs, then add them to the store on the Developer Portal's Manage Store page
+3. **Credits on**: set `CREDIT_SKUS` in `cloudflare-worker/wrangler.jsonc` before lowering free amounts so the team
+   can test live purchases first.
+4. Publish the SKUs, then add them to the store on the Developer Portal's Manage Store page
    (`/developers/applications/<app>/storefront/`): it takes published SKUs only ("Publish SKUs to add to store"). Their
    store images: 680x240 for the packs, 250x250 for camelBot Plus. Discord shows no unpublished SKU anywhere a buyer
    can reach, Application Test Mode included, so testing waits for this.
 5. Test with Application Test Mode (Discord's settings, Developer): the team buys each pack (free in test mode) and
    camelBot Plus (free to the app's team: a live subscription that renews until cancelled). Check grants, consumes,
-   the balance and plan in the account menu, Plus's 5 places in a bot's Settings, and the `purchases` ops tool.
-   Done 2026-10-29, after the apply that set `CREDIT_SKUS` (task definitions 520): each pack landed in the balance
-   within seconds and was consumed (`unconsumed` 0). Plus granted 1,250 (its amount then) and showed in the account
-   menu. The original 3 places took the line off for free. A 4th bot cost 100 credits (from the plan's credits first),
-   and a page's stale price was refused with 409 `price_changed`. The team's Plus is a $0 live subscription that renews
-   monthly: the `purchases` tool counts it as a plan start with $9.99 gross, the price Discord lists, not what was paid.
-6. **Free amounts down**: both free allowances went to $1, so people past the free amounts saw buy buttons.
-   Code constants replaced the old Terraform defaults on 2026-11-10.
+   the balance and plan in the account menu, Plus's places in a bot's Settings, and the `purchases` ops tool.
+6. **Free amounts**: configured in `src/shared/free-tier.ts` and `src/shared/tiers.ts`.
 
 Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.
 
