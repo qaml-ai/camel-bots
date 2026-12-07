@@ -20,7 +20,7 @@ carries its owner's plan caps. The rollout and exemptions below determine whethe
 
 - `off`: caps are only observed. Hits are recorded, but nothing is refused and owners are not told.
 - `team`: caps are enforced for `pw_` test accounts and the ops team.
-- `on`: caps are enforced for bots with a resolved owner. Production is `off` (observe only) until the founder approves turning it on.
+- `on` (production): caps are enforced for bots with a resolved owner.
 
 In every mode, the founders' bots ([src/app/founders.ts](../../src/app/founders.ts)) are never enforced.
 Bots without an owner and bots whose plan lookup fails stay in observe mode, even with `on`.
