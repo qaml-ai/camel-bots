@@ -51,12 +51,6 @@ module.exports = { Client };
 `);
   }
   for (const name of executables) {
-    if (name === 'aws') executable(name, `
-const fs = require('node:fs');
-fs.appendFileSync(process.env.PS_TEST_CALLS, JSON.stringify({ backend: 'aws', args: process.argv.slice(2) }) + '\\n');
-if (process.env.PS_TEST_ERROR) { process.stderr.write(process.env.PS_TEST_ERROR); process.exitCode = 1; }
-else process.stdout.write(process.env.PS_TEST_SECRET || '');
-`);
     if (name === 'psql') executable(name, `
 const fs = require('node:fs');
 if (process.argv.includes('--version')) { process.stdout.write('psql (PostgreSQL) 17.0\\n'); process.exit(0); }
@@ -100,7 +94,7 @@ function success(result) { assert.equal(result.status, 0, result.stderr || resul
 function rows(result) { return JSON.parse(result.stdout).rows; }
 
 test('--help does not use any backend', t => {
-  const f = fixture(t, { pg: true, executables: ['aws', 'psql', 'pscale'] });
+  const f = fixture(t, { pg: true, executables: ['psql', 'pscale'] });
   const result = f.run(['--help']);
   success(result);
   for (const option of ['--via', '--tables', '--schema', '--file', '--limit', '--timeout']) assert.ok(result.stdout.includes(option));
@@ -108,7 +102,7 @@ test('--help does not use any backend', t => {
 });
 
 test('unsafe SQL is rejected before resolving credentials or connecting', t => {
-  const f = fixture(t, { pg: true, executables: ['aws', 'psql', 'pscale'] });
+  const f = fixture(t, { pg: true, executables: ['psql', 'pscale'] });
   const statements = [
     'DELETE FROM users', '/* leading /* nested */ comment */ UPDATE users SET id = 1',
     '-- comment\nINSERT INTO users VALUES (1)', 'DROP TABLE users',
@@ -179,19 +173,15 @@ test('stdin, files, and output formats work with only bundled code', t => {
   assert.match(tableResult.stdout, /name/);
 });
 
-test('AWS is the camel-bots default, while explicit env bypasses it', t => {
-  const f = fixture(t, { pg: true, executables: ['aws'] });
-  const result = f.run(['--db', 'camel-bots', '--sql', 'SELECT 1', '--format', 'json'], { env: { PS_TEST_SECRET: fakeUrl } });
-  success(result);
-  const aws = f.calls().find(call => call.backend === 'aws');
-  assert.ok(aws);
-  assert.ok(aws.args.some(arg => arg.endsWith('camel-bots/PLANETSCALE_DATABASE_URL')));
-  assert.ok(aws.args.some(arg => arg.endsWith('us-west-2')));
-  assert.ok(!result.stdout.includes(fakeUrl));
-  assert.ok(!result.stderr.includes('never-print-me'));
+test('auto uses env when present and falls back to pscale otherwise', t => {
+  const f = fixture(t, { pg: true, executables: ['psql', 'pscale'] });
   const envResult = f.run(['--db', 'camel-bots', '--env', 'TEAM_DATABASE', '--sql', 'SELECT 1'], { env: { TEAM_DATABASE: fakeUrl } });
   success(envResult);
-  assert.equal(f.calls().filter(call => call.backend === 'aws').length, 1);
+  assert.ok(f.calls().some(call => call.backend === 'pg'));
+  assert.equal(f.calls().filter(call => call.backend === 'pscale').length, 0);
+  const pscaleResult = f.run(['--db', 'camel-bots', '--sql', 'SELECT 1', '--format', 'json']);
+  success(pscaleResult);
+  assert.ok(f.calls().some(call => call.backend === 'pscale'));
 });
 
 test('errors redact PostgreSQL URLs and known passwords', t => {
@@ -257,16 +247,15 @@ test('result rows mask email and credential-like columns before rendering', t =>
 });
 
 test('explicit auth selection does not silently switch databases', t => {
-  const f = fixture(t, { pg: true, executables: ['aws', 'pscale', 'psql'] });
+  const f = fixture(t, { pg: true, executables: ['pscale', 'psql'] });
   const missing = f.run(['--via', 'env', '--env', 'MISSING_DATABASE', '--db', 'camel-bots', '--sql', 'SELECT 1']);
   assert.notEqual(missing.status, 0);
   assert.deepEqual(f.calls(), []);
-  const aws = f.run(['--via', 'aws', '--db', 'camel-bots', '--sql', 'SELECT 1'], { env: {
+  const pscale = f.run(['--via', 'pscale', '--db', 'camel-bots', '--sql', 'SELECT 1'], { env: {
     DATABASE_URL: 'postgres://ignored:ignored-secret@ignored.invalid/postgres',
-    PS_TEST_SECRET: fakeUrl,
   } });
-  success(aws);
-  assert.ok(f.calls().some(call => call.backend === 'aws'));
+  success(pscale);
+  assert.ok(f.calls().some(call => call.backend === 'pscale'));
 });
 
 test('psql errors cannot expose a URL or password', t => {

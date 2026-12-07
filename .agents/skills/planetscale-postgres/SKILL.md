@@ -19,12 +19,12 @@ Inventory supplied by the team on 2026-11-28; verify the target before querying.
 
 | Helper alias / purpose | PlanetScale org | Branch | Region | Authentication |
 | --- | --- | --- | --- | --- |
-| `camel-bots` — production control plane | `<org>` | `main` | `us-west` / AWS `us-west-2` | `pscale` CLI; AWS secret `camel-bots/PLANETSCALE_DATABASE_URL`; env var |
-| `camelrun-proto` — camelRun prototype | `<org>` | `main` | `us-east` / AWS `us-east-1` | `pscale` CLI; env var; explicit `--secret` if supplied |
-| `camel-stream-production` — Hyperdrive target | Verify actual PlanetScale org* | Verify branch* | Host in AWS `us-east-1` | Env var; `pscale` only after verifying actual database/org/branch |
-| `camel-stream-staging` — Hyperdrive target | Verify actual PlanetScale org* | Verify branch* | Host in AWS `us-east-1` | Env var; `pscale` only after verifying actual database/org/branch |
+| `camel-bots` — production control plane | `<org>` | `main` | `us-west-2` | `pscale` CLI; env var |
+| `camelrun-proto` — camelRun prototype | `<org>` | `main` | `us-east-1` | `pscale` CLI; env var |
+| `camel-stream-production` — Hyperdrive target | Verify actual PlanetScale org* | Verify branch* | `us-east-1` | Env var; `pscale` only after verifying actual database/org/branch |
+| `camel-stream-staging` — Hyperdrive target | Verify actual PlanetScale org* | Verify branch* | `us-east-1` | Env var; `pscale` only after verifying actual database/org/branch |
 
-*For stream instances, these are Hyperdrive labels, not confirmed PlanetScale database names. The helper uses the org in `PLANETSCALE_ORG` (or `--org`) and branch `main`; those defaults do not verify the target. No AWS secret is assumed for these aliases. Use an explicit env var for the verified target or supply its actual `--db`, `--org`, and `--branch` for CLI access.*
+*For stream instances, these are Hyperdrive labels, not confirmed PlanetScale database names. The helper uses the org in `PLANETSCALE_ORG` (or `--org`) and branch `main`; those defaults do not verify the target. Use an explicit env var for the verified target or supply its actual `--db`, `--org`, and `--branch` for CLI access.*
 
 | Alias | Direct host | Cloudflare Hyperdrive IDs |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Hosts alone do not uniquely identify an account or branch. Hyperdrive IDs identi
 
 Run examples from the repository root. Node 22+ is required; there is no installation step for this skill. For a direct URL, the helper resolves `pg` from the current repository or its parents (also `NODE_PATH`), then uses `psql` if available. CLI authentication uses `pscale shell`, which itself requires `psql` on `PATH`.
 
-### 1. PlanetScale CLI — recommended without AWS access
+### 1. PlanetScale CLI (recommended)
 
 ```bash
 pscale auth login
@@ -60,19 +60,7 @@ COMMIT;
 
 Do not use `pscale connect <db> main --org <org> --port 5439` for these Postgres instances: the current CLI supports `connect` only for Vitess. Postgres `shell` connects directly using `psql`. See the official [shell implementation](https://github.com/planetscale/cli/blob/main/internal/cmd/shell/shell.go) and [connect implementation](https://github.com/planetscale/cli/blob/main/internal/cmd/connect/connect.go). The helper enables noninteractive shell mode automatically; use a current CLI supporting `PSCALE_ALLOW_NONINTERACTIVE_SHELL`.
 
-### 2. AWS Secrets Manager
-
-With existing AWS credentials that can read secrets in `us-west-2`:
-
-```bash
-node .agents/skills/planetscale-postgres/scripts/query.mjs --db camel-bots --tables
-node .agents/skills/planetscale-postgres/scripts/query.mjs --via aws --db camel-bots --schema users
-node .agents/skills/planetscale-postgres/scripts/query.mjs --via aws --db custom --secret team/database-url --region us-west-2 --tables
-```
-
-`camel-bots` defaults to `camel-bots/PLANETSCALE_DATABASE_URL` in AWS `us-west-2`. The helper captures `aws secretsmanager get-secret-value` internally; never run a command that prints its `SecretString` to the terminal. Explicit `--via aws` selects AWS even if a database URL exists in the environment.
-
-### 3. Explicit environment variable
+### 2. Explicit environment variable
 
 Load a verified connection URL through your normal secret manager or local environment, preferably using a PlanetScale read-only role password. The helper does not load `.env.local` automatically and accepts no connection URL command-line argument.
 
@@ -81,7 +69,7 @@ node .agents/skills/planetscale-postgres/scripts/query.mjs --via env --db camel-
 node .agents/skills/planetscale-postgres/scripts/query.mjs --via env --env TEAM_PG_URL --db custom --tables
 ```
 
-Default lookup is `PLANETSCALE_DATABASE_URL`, then `DATABASE_URL`; `--env NAME` selects a specific variable. An alias labels the intended target but does not override a supplied URL. Check that an existing `DATABASE_URL` belongs to the requested environment. `--via auto` tries the selected environment variable(s), then AWS when the alias has a secret, then PlanetScale CLI; use an explicit backend when investigating an authentication failure or when target ambiguity matters.
+Default lookup is `PLANETSCALE_DATABASE_URL`, then `DATABASE_URL`; `--env NAME` selects a specific variable. An alias labels the intended target but does not override a supplied URL. Check that an existing `DATABASE_URL` belongs to the requested environment. `--via auto` tries the selected environment variable(s), then PlanetScale CLI; use an explicit backend when investigating an authentication failure or when target ambiguity matters.
 
 ### Granting teammate access to camel-bots
 

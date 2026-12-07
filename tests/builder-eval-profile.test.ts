@@ -71,7 +71,7 @@ function checkCopiedSettings(profile: ReturnType<typeof workerProfile>) {
 
 const fixture = {
   worker: "camel-bots-worker vars in this checkout at HEAD 000000000001", readAt: "2026-11-28",
-  wrangler: '{"vars": {}}', syncSecrets: 'const awsSecretNames = ["SESSION_SECRET"];',
+  wrangler: '{"vars": {}}', syncSecrets: 'const allowedSecretNames = ["SESSION_SECRET"];',
 };
 
 test("the checkout's Worker vars and secret names are classified", () => {
@@ -94,7 +94,7 @@ test("copy product and process vars from JSONC and only product names from the t
     },
   }`;
   const syncSecrets = `
-    const awsSecretNames = ["TWITCH_CLIENT_SECRET", "SESSION_SECRET", /* "UNUSED" */];
+    const allowedSecretNames = ["TWITCH_CLIENT_SECRET", "SESSION_SECRET", /* "UNUSED" */];
     const out = { ERLC_API_KEY: get("key"), "DATABASE_URL": get("OTHER_NAME") };
     if (present) out.ROBLOX_CLIENT_ID = value;
     out.TWITCH_CLIENT_SECRET = value;
@@ -111,7 +111,7 @@ test("unknown Worker vars and secret names require classification", () => {
     error.message === `Classify ${names} in scripts/builder-eval-profile.ts so the eval keeps running what production runs.`;
   const wrangler = '{"vars": {"UNKNOWN_VAR": "setting"}}';
   assert.throws(() => workerProfile({ ...fixture, wrangler }), unknown("UNKNOWN_VAR"));
-  for (const syncSecrets of ['const awsSecretNames = ["NEW_SECRET"];', 'const out = { NEW_SECRET: value };', 'out.NEW_SECRET = value;']) {
+  for (const syncSecrets of ['const allowedSecretNames = ["NEW_SECRET"];', 'const out = { NEW_SECRET: value };', 'out.NEW_SECRET = value;']) {
     assert.throws(() => workerProfile({ ...fixture, syncSecrets }), unknown("NEW_SECRET"));
     assert.throws(() => workerProfile({ ...fixture, wrangler, syncSecrets }), unknown("NEW_SECRET, UNKNOWN_VAR"));
   }

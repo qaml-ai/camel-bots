@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Offline only: fetch, AWS, files and stdin are injected. No live credentials are used.
+// Offline only: fetch, files and stdin are injected. No live credentials are used.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseArgs, validateSql, redact, formatResponse, run } from './query.mjs';
@@ -16,7 +16,7 @@ const payload = {
 };
 
 function fixture(options = {}) {
-  const calls = { fetch: [], aws: [], files: [], stdin: 0 };
+  const calls = { fetch: [], files: [], stdin: 0 };
   const output = [];
   const errors = [];
   const deps = {
@@ -28,11 +28,6 @@ function fixture(options = {}) {
         status: options.status ?? 200,
         headers: { 'Content-Type': options.contentType ?? 'application/json' },
       });
-    },
-    aws: async (...args) => {
-      calls.aws.push(args);
-      if (options.awsError) throw options.awsError;
-      return options.awsToken ?? 'fake-aws-token';
     },
     readFile: async path => {
       calls.files.push(path);
@@ -53,7 +48,6 @@ function allOutput(f) { return [...f.output, ...f.errors].join('\n'); }
 function parsedOutput(f) { return JSON.parse(f.output.join('')); }
 function assertNoBackend(f) {
   assert.equal(f.calls.fetch.length, 0);
-  assert.equal(f.calls.aws.length, 0);
 }
 
 test('the account comes from --account or the environment, never a default', () => {
@@ -64,8 +58,6 @@ test('argument defaults are self-contained', () => {
   const parsed = parseArgs([], accountEnv);
   assert.equal(parsed.account, account);
   assert.equal(parsed.via, 'auto');
-  assert.equal(parsed.secret, 'camel-bots/CF_ANALYTICS_API_TOKEN');
-  assert.equal(parsed.region, 'us-west-2');
   assert.equal(parsed.limit, 100);
   assert.equal(parsed.timeout, 20_000);
   assert.equal(parsed.format, 'table');
@@ -80,12 +72,10 @@ test('account environment precedence and explicit override', () => {
 });
 
 test('all valued flags parse without extra dependencies', () => {
-  const parsed = parseArgs(['--sql', sql, '--account', overrideAccount, '--via', 'aws', '--secret', 'team/read-token', '--region', 'us-east-1', '--limit', '1000', '--timeout', '60000', '--format', 'json'], {});
+  const parsed = parseArgs(['--sql', sql, '--account', overrideAccount, '--via', 'env', '--limit', '1000', '--timeout', '60000', '--format', 'json'], {});
   assert.equal(parsed.sql, sql);
   assert.equal(parsed.account, overrideAccount);
-  assert.equal(parsed.via, 'aws');
-  assert.equal(parsed.secret, 'team/read-token');
-  assert.equal(parsed.region, 'us-east-1');
+  assert.equal(parsed.via, 'env');
   assert.equal(parsed.limit, 1000);
   assert.equal(parsed.timeout, 60000);
   assert.equal(parsed.format, 'json');
@@ -141,7 +131,7 @@ test('mutations, multiple statements and malformed SQL are rejected', () => {
   for (const input of cases) assert.throws(() => validateSql(input), undefined, input);
 });
 
-test('SQL rejection happens before any environment credential lookup, AWS or network', async t => {
+test('SQL rejection happens before any environment credential lookup or network', async t => {
   for (const input of ['DROP TABLE camelrun_runs_prod', 'DELETE FROM x', 'SELECT 1; SELECT 2', "WITH x AS (DELETE FROM y RETURNING *) SELECT * FROM x"]) {
     await t.test(input, async () => {
       const env = new Proxy({}, { get: (_, key) => {
@@ -162,7 +152,7 @@ test('--help is credential-free and lists the supported flags', async () => {
   assert.equal(await f.invoke(['--help']), 0);
   assertNoBackend(f);
   assert.equal(f.calls.stdin, 0);
-  for (const flag of ['--sql', '--file', '--tables', '--account', '--via', '--secret', '--region', '--limit', '--timeout', '--format', '--help']) assert.ok(allOutput(f).includes(flag), flag);
+  for (const flag of ['--sql', '--file', '--tables', '--account', '--via', '--limit', '--timeout', '--format', '--help']) assert.ok(allOutput(f).includes(flag), flag);
 });
 
 test('empty stdin fails validation before authentication', async () => {
@@ -203,7 +193,6 @@ test('default response format is JSON without modifying query text', async () =>
   assert.equal(new Headers(init.headers).get('Authorization'), `Bearer ${token}`);
   assert.ok(init.signal instanceof AbortSignal);
   assert.deepEqual(parsedOutput(f), payload);
-  assert.equal(f.calls.aws.length, 0);
   assert.ok(!allOutput(f).includes(token));
 });
 
@@ -224,28 +213,16 @@ test('environment token order and nonempty fallback', async t => {
     const f = fixture({ env });
     assert.equal(await f.invoke(['--sql', sql]), 0, allOutput(f));
     assert.equal(new Headers(f.calls.fetch[0][1].headers).get('Authorization'), `Bearer ${expected}`);
-    assert.equal(f.calls.aws.length, 0);
   });
 });
 
-test('auto falls back to AWS and explicit AWS ignores environment token', async t => {
-  for (const [via, env] of [['auto', {}], ['aws', { CLOUDFLARE_API_TOKEN: token }]]) await t.test(via, async () => {
-    const f = fixture({ env, awsToken: 'aws-read-token' });
-    assert.equal(await f.invoke(['--sql', sql, '--via', via, '--secret', 'team/analytics-token', '--region', 'eu-west-1']), 0, allOutput(f));
-    assert.equal(f.calls.aws.length, 1);
-    const options = f.calls.aws[0][0];
-    assert.equal(options.secret, 'team/analytics-token');
-    assert.equal(options.region, 'eu-west-1');
-    assert.equal(new Headers(f.calls.fetch[0][1].headers).get('Authorization'), 'Bearer aws-read-token');
-    assert.ok(!allOutput(f).includes('aws-read-token'));
-  });
-});
-
-test('explicit env authentication never falls back to AWS', async () => {
-  const f = fixture({ env: {} });
-  assert.equal(await f.invoke(['--sql', sql, '--via', 'env']), 1, allOutput(f));
-  assertNoBackend(f);
-  assert.match(allOutput(f), /CLOUDFLARE_API_TOKEN|CF_ANALYTICS_API_TOKEN|environment/i);
+test('missing environment token fails before fetch', async () => {
+  for (const via of ['auto', 'env']) {
+    const f = fixture({ env: {} });
+    assert.equal(await f.invoke(['--sql', sql, '--via', via]), 1, allOutput(f));
+    assertNoBackend(f);
+    assert.match(allOutput(f), /CLOUDFLARE_API_TOKEN|CF_ANALYTICS_API_TOKEN|environment/i);
+  }
 });
 
 test('configured timeout aborts an outstanding request', async () => {
@@ -370,7 +347,6 @@ test('network, secret and file errors are redacted without stacks', async t => {
   const secretError = new Error(`Failed ${token} Bearer extra-secret person@example.com postgres://u:p@host/db`);
   const cases = [
     { options: { fetchError: secretError }, args: ['--sql', sql] },
-    { options: { env: {}, awsError: secretError }, args: ['--sql', sql] },
     { options: { fileError: secretError }, args: ['--file', 'query.sql'] },
   ];
   for (const { options, args } of cases) await t.test(args.join(' ') + Object.keys(options).join(','), async () => {
@@ -412,32 +388,6 @@ test('named credential fields redact short tokens even without recognizable toke
     const result = formatResponse(input, { format });
     for (const value of Object.values(row).filter(value => typeof value === 'string')) assert.ok(!result.output.includes(value), `${format}: ${value}`);
     assert.ok(result.output.includes('8'));
-  }
-});
-
-test('AWS supports raw strings and expected JSON secret shapes without echoing them', async t => {
-  for (const secret of [
-    'aws-short-secret', JSON.stringify('aws-short-secret'),
-    JSON.stringify({ CLOUDFLARE_API_TOKEN: 'aws-short-secret' }),
-    JSON.stringify({ CF_ANALYTICS_API_TOKEN: 'aws-short-secret' }),
-    JSON.stringify({ token: 'aws-short-secret' }),
-  ]) await t.test(secret.startsWith('{') ? 'object' : secret.startsWith('"') ? 'JSON string' : 'raw string', async () => {
-    const f = fixture({ env: {}, awsToken: secret });
-    assert.equal(await f.invoke(['--sql', sql]), 0, allOutput(f));
-    assert.equal(new Headers(f.calls.fetch[0][1].headers).get('Authorization'), 'Bearer aws-short-secret');
-    assert.ok(!allOutput(f).includes('aws-short-secret'));
-  });
-});
-
-test('malformed or empty AWS secrets never reach fetch', async t => {
-  for (const secret of ['', ' ', 'None', '{}', '{not json', JSON.stringify({ unrelated: 'value' }), 'contains spaces']) {
-    await t.test(JSON.stringify(secret), async () => {
-      const f = fixture({ env: {}, awsToken: secret });
-      assert.equal(await f.invoke(['--sql', sql]), 1, allOutput(f));
-      assert.equal(f.calls.fetch.length, 0);
-      assert.equal(f.calls.aws.length, 1);
-      assert.equal(f.output.length, 0);
-    });
   }
 });
 

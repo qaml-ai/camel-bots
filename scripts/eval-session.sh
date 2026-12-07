@@ -1,18 +1,18 @@
 #!/bin/zsh
-# One command for a camel-builder eval session (docs/operations/builder-eval.md): the eval key file and the public
-# tunnels the eval nodes need.
+# One command for a camel-builder eval session (docs/operations/builder-eval.md): validates the eval tenant file
+# and starts the public tunnels the eval nodes need.
 #
-#   scripts/eval-session.sh start [ports...]   key file + one cloudflared quick tunnel per port (default 18741 18742 18743);
-#                                              waits for each URL and writes them to ~/.config/camelrun-eval/tunnels
+#   scripts/eval-session.sh start [ports...]   validate/write key file + one cloudflared quick tunnel per port
+#                                              (default 18741 18742 18743); writes URLs to ~/.config/camelrun-eval/tunnels
 #   scripts/eval-session.sh status             which tunnels are running and their URLs
-#   scripts/eval-session.sh stop               stops the tunnels and deletes the key file
+#   scripts/eval-session.sh stop               stops the tunnels and clears tunnel state
 #
-# camelRun provisions the eval key in AWS Secrets Manager in us-west-2. The session writes it to a 0600 file and never prints it.
-# Tunnel URLs are public, in ~/.config/camelrun-eval/tunnels (lines "port url"). Needs cloudflared.
+# Supply the eval tenant JSON ({"tenantId","apiKey"}) via EVAL_V2_TENANT or write it to ~/.config/camelrun-eval/v2-tenant
+# (mode 0600). Never printed. Tunnel URLs are public, in ~/.config/camelrun-eval/tunnels (lines "port url"). Needs cloudflared.
 set -euo pipefail
 tenant=${EVAL_TENANT:-camel-bots-eval}
 dir=~/.config/camelrun-eval
-key=$dir/v2-tenant
+key=${EVAL_V2_TENANT_FILE:-$dir/v2-tenant}
 urls=$dir/tunnels
 logs=$dir/logs
 cmd=${1:-start}; shift || true
@@ -31,18 +31,32 @@ stop() {
       rm -f $pidfile
     done
   fi
-  rm -f $key $dir/key $urls
+  rm -f $urls
   rm -rf $logs
-  echo "key file deleted"
+  echo "eval tunnels stopped"
 }
 
 status() {
-  [[ -f $key ]] && echo "v2 tenant file present" || echo "no v2 tenant file"
+  [[ -f $key ]] && echo "v2 tenant file present ($key)" || echo "no v2 tenant file ($key)"
   [[ -f $urls ]] || { echo "no tunnels recorded"; return; }
   while read -r port url; do
     pid=$(cat $logs/$port.pid 2>/dev/null || true)
     if tunnel_running "$pid"; then echo "$port $url (running)"; else echo "$port $url (stopped)"; fi
   done < $urls
+}
+
+validate_tenant_file() {
+  node -e '
+    const fs = require("node:fs");
+    const file = process.argv[1];
+    const st = fs.statSync(file);
+    if ((st.mode & 0o077) !== 0) {
+      console.error(`${file} is group/world readable (run: chmod 600 ${file})`);
+      process.exit(1);
+    }
+    const key = JSON.parse(fs.readFileSync(file, "utf8"));
+    process.exit(["tenantId", "apiKey"].every(k => typeof key[k] === "string" && /^[\x21-\x7e]+$/.test(key[k])) ? 0 : 1);
+  ' "$1"
 }
 
 start() {
@@ -53,21 +67,24 @@ start() {
   mkdir -p $dir $logs
   chmod 700 $dir
   if [[ $tenant == camel-bots ]]; then echo "The eval cannot use the production tenant" >&2; exit 1; fi
-  if [[ $(aws configure get cli_history) == enabled ]]; then echo "AWS CLI history is enabled and would record the eval key. Disable it before starting." >&2; exit 1; fi
-  if ! (
-    umask 077
-    tmp=$(mktemp "$dir/v2-tenant.XXXXXXXX") || exit 1
-    trap 'rm -f "$tmp"' EXIT
-    aws --region us-west-2 secretsmanager get-secret-value \
-      --secret-id "camelai/agent-runtime/v2-tenant/$tenant" \
-      --query SecretString --output text > "$tmp" &&
-    node -e 'try {
-      const key = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-      process.exit(["tenantId", "apiKey"].every(k => typeof key[k] === "string" && /^[\x21-\x7e]+$/.test(key[k])) ? 0 : 1);
-    } catch { process.exit(1); }' "$tmp" &&
-    chmod 600 "$tmp" && mv "$tmp" "$key"
-  ); then
-    echo "The eval tenant's v2 key isn't readable. camelRun makes it (see docs/operations/builder-eval.md). No tunnels started." >&2
+  if [[ -n ${EVAL_V2_TENANT:-} ]]; then
+    if ! (
+      umask 077
+      tmp=$(mktemp "$dir/v2-tenant.XXXXXXXX") || exit 1
+      trap 'rm -f "$tmp"' EXIT
+      printf '%s\n' "$EVAL_V2_TENANT" > "$tmp"
+      validate_tenant_file "$tmp" && chmod 600 "$tmp" && mv "$tmp" "$key"
+    ); then
+      echo "EVAL_V2_TENANT is not valid {\"tenantId\",\"apiKey\"} JSON. No tunnels started." >&2
+      exit 1
+    fi
+  elif [[ -f $key ]]; then
+    if ! validate_tenant_file "$key"; then
+      echo "Eval tenant file ($key) is missing valid {\"tenantId\",\"apiKey\"} JSON or has unsafe permissions. No tunnels started." >&2
+      exit 1
+    fi
+  else
+    echo "Missing eval tenant file ($key). Set EVAL_V2_TENANT or write {\"tenantId\",\"apiKey\"} to $key (chmod 600). No tunnels started." >&2
     exit 1
   fi
   trap 'stop' EXIT

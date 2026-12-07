@@ -27,7 +27,7 @@ export async function loadEvalTenant(env: NodeJS.ProcessEnv = process.env) {
       value = await readFile(env.EVAL_V2_TENANT_FILE ?? join(homedir(), ".config/camelrun-eval/v2-tenant"), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      throw new Error("Missing eval tenant file. Run scripts/eval-session.sh start. camelRun makes the key in AWS Secrets Manager (camelai/agent-runtime/v2-tenant/camel-bots-eval, us-west-2).");
+      throw new Error("Missing eval tenant file. Set EVAL_V2_TENANT or write the eval tenant JSON to ~/.config/camelrun-eval/v2-tenant (chmod 600), then run scripts/eval-session.sh start.");
     }
   }
   const tenant = builderV2TenantFromEnv(value)!;
