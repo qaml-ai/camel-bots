@@ -22,7 +22,7 @@ import { splitPreviewNews } from "@/lib/preview-news";
 import { templateStartCard } from "@shared/template-starts";
 import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
 import { buildInChat, openDashboard, openServerPicker, resetChatUi, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
-import { toAutocompleteMessages } from "./autocomplete";
+import { AUTOCOMPLETE_SYSTEM_PROMPT, buildAutocompleteAdditionalContext, toAutocompleteMessages } from "./autocomplete";
 import { BoxBar } from "./announcement-bar";
 import { AnnouncementWindow } from "./announcement-window";
 import { Composer } from "./composer";
@@ -205,6 +205,10 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
   const asking = waiting ? cardPrompt(waiting, list) : null;
   const shown = panelBot({ bots: list, pinned: ui.pinned, typing: ui.draft.text, chat: about });
   const panel = list.find((bot) => bot.id === shown) ?? null;
+  const autocompleteAdditionalContext = useMemo(
+    () => buildAutocompleteAdditionalContext({ bot: panel, bots: list }),
+    [panel, list],
+  );
 
   const onMention = useCallback((bot: Bot) => buildInChat({ id: bot.id, name: bot.name }), []);
   const sent = useRef(0);
@@ -374,7 +378,10 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
             cue={ui.cue}
             userId={me.id}
             conversationId={autocompleteConversationId}
+            botId={panel?.id ?? null}
             messages={autocompleteHistory}
+            systemPrompt={AUTOCOMPLETE_SYSTEM_PROMPT}
+            additionalContext={autocompleteAdditionalContext}
             autocompleteEnabled={api.mode === "real" && me.termsAgreed}
           />
           <Working on={working} onStop={() => void chat?.stop()} />

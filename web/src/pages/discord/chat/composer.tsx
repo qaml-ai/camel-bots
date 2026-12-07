@@ -10,7 +10,7 @@ import { statusLine } from "@/lib/status";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AttachButton, StagedFiles, useStaged } from "../../bot/preview/attachments";
-import { createBuilderAutocompleteClient } from "./autocomplete";
+import { AUTOCOMPLETE_SYSTEM_PROMPT, createBuilderAutocompleteClient } from "./autocomplete";
 import type { ChatUi } from "./chat-store";
 
 import { T, useI18n } from "@/i18n";
@@ -41,7 +41,7 @@ function mirror(text: string, names: readonly string[]): ReactNode[] {
 const EMPTY_MESSAGES: readonly AutocompleteChatMessage[] = [];
 const NOOP_SUGGESTIONS = () => Promise.resolve([] as const);
 
-export function Composer({ bots, value, onChange, onSend, cue, userId, conversationId, messages = EMPTY_MESSAGES, autocompleteEnabled = false, autocompleteClient }: {
+export function Composer({ bots, value, onChange, onSend, cue, userId, conversationId, botId, messages = EMPTY_MESSAGES, systemPrompt = AUTOCOMPLETE_SYSTEM_PROMPT, additionalContext, autocompleteEnabled = false, autocompleteClient }: {
   bots: readonly Bot[];
   value: string;
   onChange: (text: string) => void;
@@ -51,8 +51,14 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
   userId?: string;
   /** Conversation identifier: changes contextKey across chat switches. */
   conversationId?: string;
+  /** Currently focused bot ID: changes contextKey when switching bots. */
+  botId?: string | null;
   /** Recent completed turns for HyperWrite Autocomplete (draft stays in `value`). */
   messages?: readonly AutocompleteChatMessage[];
+  /** Product-level writing guidance for HyperWrite Autocomplete (`system_prompt`). */
+  systemPrompt?: string;
+  /** Labeled, PII-free bot/channel reference context (`additional_context`). */
+  additionalContext?: string;
   /** Enable inline predictive text when the user is signed in and eligible. */
   autocompleteEnabled?: boolean;
   /** Optional injected client for deterministic tests. */
@@ -120,7 +126,7 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
   const current = Math.min(active, Math.max(0, matches.length - 1));
   useEffect(() => setActive(0), [typed?.query]);
   const tooLong = value.length > MAX_MESSAGE;
-  const autocompleteContextKey = `${userId ?? "anonymous"}:${conversationId ?? "builder"}`;
+  const autocompleteContextKey = `${userId ?? "anonymous"}:${conversationId ?? "builder"}:${botId ?? "none"}`;
   const activeAutocomplete = eligible && !open && !tooLong && value.length > 0;
   const handleAutocompleteChange = useCallback((next: string) => {
     onChange(next);
@@ -205,6 +211,8 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
             value={value}
             onValueChange={handleAutocompleteChange}
             messages={messages}
+            systemPrompt={systemPrompt}
+            additionalContext={additionalContext}
             contextKey={autocompleteContextKey}
             getSuggestions={client ? client.getSuggestions : NOOP_SUGGESTIONS}
             getAvailability={client?.getAvailability}

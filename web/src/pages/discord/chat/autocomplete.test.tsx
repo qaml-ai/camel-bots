@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatMessage as BuilderChatMessage } from "@camelai/run/chat";
 import { AutocompleteError, type AutocompleteClient, type CompletionRequest, type SuggestionInput } from "@hyperwrite/autocomplete";
 import type { Bot } from "@/api";
-import { toAutocompleteMessages } from "./autocomplete";
+import { AUTOCOMPLETE_SYSTEM_PROMPT, buildAutocompleteAdditionalContext, toAutocompleteMessages } from "./autocomplete";
 import { Composer } from "./composer";
 
 vi.mock("@/api", () => ({
@@ -31,6 +31,10 @@ function mountComposer(options: {
   bots?: readonly Bot[];
   userId?: string;
   conversationId?: string;
+  botId?: string | null;
+  messages?: readonly { role: "user" | "assistant"; content: string }[];
+  systemPrompt?: string;
+  additionalContext?: string;
   autocompleteEnabled?: boolean;
   client: AutocompleteClient;
   onSend?: (text: string) => void;
@@ -38,7 +42,16 @@ function mountComposer(options: {
   const sent: string[] = [];
   let latestValue = options.initialValue ?? "";
 
-  function Harness(props: { userId?: string; conversationId?: string; enabled?: boolean; client: AutocompleteClient }) {
+  function Harness(props: {
+    userId?: string;
+    conversationId?: string;
+    botId?: string | null;
+    messages?: readonly { role: "user" | "assistant"; content: string }[];
+    systemPrompt?: string;
+    additionalContext?: string;
+    enabled?: boolean;
+    client: AutocompleteClient;
+  }) {
     const [value, setValue] = useState(options.initialValue ?? "");
     latestValue = value;
     return (
@@ -54,6 +67,10 @@ function mountComposer(options: {
         cue={{ tick: 0, caret: null, glow: false }}
         userId={props.userId}
         conversationId={props.conversationId}
+        botId={props.botId}
+        messages={props.messages}
+        systemPrompt={props.systemPrompt}
+        additionalContext={props.additionalContext}
         autocompleteEnabled={props.enabled ?? true}
         autocompleteClient={props.client}
       />
@@ -68,12 +85,25 @@ function mountComposer(options: {
     host.remove();
   });
 
-  const renderProps = (props: { userId?: string; conversationId?: string; enabled?: boolean; client?: AutocompleteClient }) => {
+  const renderProps = (props: {
+    userId?: string;
+    conversationId?: string;
+    botId?: string | null;
+    messages?: readonly { role: "user" | "assistant"; content: string }[];
+    systemPrompt?: string;
+    additionalContext?: string;
+    enabled?: boolean;
+    client?: AutocompleteClient;
+  }) => {
     flushSync(() => {
       root.render(
         <Harness
           userId={props.userId ?? options.userId ?? "user-1"}
           conversationId={props.conversationId ?? options.conversationId ?? "agent-1"}
+          botId={props.botId !== undefined ? props.botId : (options.botId ?? "bot-1")}
+          messages={props.messages ?? options.messages}
+          systemPrompt={props.systemPrompt ?? options.systemPrompt}
+          additionalContext={props.additionalContext ?? options.additionalContext}
           enabled={props.enabled ?? options.autocompleteEnabled ?? true}
           client={props.client ?? options.client}
         />,
@@ -177,6 +207,36 @@ describe("toAutocompleteMessages", () => {
   });
 });
 
+describe("buildAutocompleteAdditionalContext", () => {
+  it("builds concise, PII-free bot and channel context without IDs", () => {
+    const mochi = {
+      id: "b_secret_id_1",
+      name: "mochi",
+      description: "Greets new members and assigns roles",
+      status: "live",
+      bindings: [
+        { guildId: "100000000000000001", guildName: "Private Guild", channelId: "200000000000000001", channelName: "welcome" },
+        { guildId: "100000000000000001", guildName: "Private Guild", channelId: "200000000000000002", channelName: "general" },
+      ],
+    } as unknown as Bot;
+    const penny = { id: "b_secret_id_2", name: "penny", description: "", status: "draft", bindings: [] } as unknown as Bot;
+
+    const context = buildAutocompleteAdditionalContext({ bot: mochi, bots: [mochi, penny] });
+    expect(context).toContain("Current bot: @mochi (status: live)");
+    expect(context).toContain("Test channel: #try-mochi");
+    expect(context).toContain("Bot description: Greets new members and assigns roles");
+    expect(context).toContain("Discord channels: #welcome, #general");
+    expect(context).toContain("Other bots: @penny");
+    // Must not expose internal/Discord IDs or server names.
+    expect(context).not.toContain("b_secret_id_1");
+    expect(context).not.toContain("100000000000000001");
+    expect(context).not.toContain("200000000000000001");
+    expect(context).not.toContain("Private Guild");
+    expect(AUTOCOMPLETE_SYSTEM_PROMPT.length).toBeLessThan(2000);
+    expect(buildAutocompleteAdditionalContext({ bot: null, bots: [] })).toBeUndefined();
+  });
+});
+
 describe("Composer HyperWrite Autocomplete integration", () => {
   it("shows a visible gray suggestion after a word + space and accepts one word on Tab", async () => {
     const mock = makeMockClient({
@@ -251,26 +311,45 @@ describe("Composer HyperWrite Autocomplete integration", () => {
     expect(view.getValue()).toBe("@mochi ");
   });
 
-  it("resets session on unmount/user switch without calling dispose and updates contextKey on chat switch", async () => {
+  it("passes product systemPrompt, bot additionalContext, recent messages, and updates contextKey on chat/bot switch", async () => {
     const mock1 = makeMockClient({
       getSuggestions: async () => [{ id: "s1", text: "there" }],
     });
     const mock2 = makeMockClient({
       getSuggestions: async () => [{ id: "s2", text: "again" }],
     });
+    const history = [
+      { role: "user" as const, content: "Make a welcome bot" },
+      { role: "assistant" as const, content: "I built @mochi for you." },
+    ];
 
-    const view = mountComposer({ userId: "user-1", conversationId: "chat-a", client: mock1.client });
+    const view = mountComposer({
+      userId: "user-1",
+      conversationId: "chat-a",
+      botId: "bot-a",
+      messages: history,
+      additionalContext: "Current bot: @mochi (status: draft)\nTest channel: #try-mochi",
+      client: mock1.client,
+    });
     view.typeText("Hello ");
     await vi.waitFor(() => expect(mock1.requests.length).toBeGreaterThan(0));
-    expect(mock1.requests[0]!.contextKey).toBe("user-1:chat-a");
+    expect(mock1.requests[0]!.contextKey).toBe("user-1:chat-a:bot-a");
+    expect(mock1.requests[0]!.systemPrompt).toBe(AUTOCOMPLETE_SYSTEM_PROMPT);
+    expect(mock1.requests[0]!.additionalContext).toContain("Current bot: @mochi");
+    expect(mock1.requests[0]!.messages).toEqual(history);
+
+    // Bot switch updates contextKey.
+    view.renderProps({ userId: "user-1", conversationId: "chat-a", botId: "bot-b", client: mock1.client });
+    view.typeText("Hello bot ");
+    await vi.waitFor(() => expect(mock1.requests.some((r) => r.contextKey === "user-1:chat-a:bot-b")).toBe(true));
 
     // Conversation switch updates contextKey.
-    view.renderProps({ userId: "user-1", conversationId: "chat-b", client: mock1.client });
+    view.renderProps({ userId: "user-1", conversationId: "chat-b", botId: "bot-b", client: mock1.client });
     view.typeText("Hello world ");
-    await vi.waitFor(() => expect(mock1.requests.some((r) => r.contextKey === "user-1:chat-b")).toBe(true));
+    await vi.waitFor(() => expect(mock1.requests.some((r) => r.contextKey === "user-1:chat-b:bot-b")).toBe(true));
 
     // User switch resets the previous client's session (not dispose).
-    view.renderProps({ userId: "user-2", conversationId: "chat-c", client: mock2.client });
+    view.renderProps({ userId: "user-2", conversationId: "chat-c", botId: "bot-c", client: mock2.client });
     expect(mock1.resetSession).toHaveBeenCalledTimes(1);
     expect(mock1.dispose).not.toHaveBeenCalled();
 
