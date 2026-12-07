@@ -4,7 +4,7 @@ import { sendDmPauseAlert } from "../ops/dm-pause-email.ts";
 import type { WatcherMail } from "../ops/watcher.ts";
 
 export type DmSource =
-  | { kind: "bot"; bot: string; guild: string | null; name?: string; owner?: string }
+  | { kind: "bot"; bot: string; guild: string | null; name?: string; owner?: string; person?: string }
   | { kind: "camel-builder"; person: string }
   | { kind: "notice"; notice: string; person?: string };
 export const LIMITED_STOP_PEOPLE = 3;
@@ -84,7 +84,12 @@ export class AppDmStops {
     return this.#stopped(result);
   }
 
-  async limited(recipient: string, message = "", source?: DmSource): Promise<void> {
+  /**
+   * Discord's 340002 for one recipient: that person's delivery ends (the caller throws their refusal). The app pauses
+   * only once LIMITED_STOP_PEOPLE different people got it within LIMITED_STOP_MINUTES, counted since the last resume;
+   * then later DMs fail on check(). Whether this one paused the app.
+   */
+  async limited(recipient: string, message = "", source?: DmSource): Promise<boolean> {
     const trigger = { ...source, code: 340002, message: scrub(message, 1000) };
     const result = await transaction(this.db, async sql => {
       // Concurrent refusals on different nodes must see each other's committed recipients.
@@ -93,11 +98,12 @@ export class AppDmStops {
         [this.app, { ...trigger, recipient }]);
       // Since an operator's resume only: a refusal from before it can't pause the app again on the next one.
       const { rows: [{ people }] } = await sql.query<{ people: number }>(`select count(distinct detail->>'recipient')::int as people
-        from ops_events where kind = 'app_dm_limited' and subject = $1 and at > greatest(now() - interval '${LIMITED_STOP_MINUTES} minutes',
+        from ops_events where kind = 'app_dm_limited' and subject = $1 and at > greatest(clock_timestamp() - interval '${LIMITED_STOP_MINUTES} minutes',
           coalesce((select max(at) from ops_events where kind = 'app_dms_resumed' and subject = $1), '-infinity'))`, [this.app]);
       if (people >= LIMITED_STOP_PEOPLE) return this.#pause(sql, { ...trigger, people, minutes: LIMITED_STOP_MINUTES }, null, null);
     });
-    if (result) this.#stopped(result);
+    if (result) this.#afterPause(result);
+    return !!result;
   }
 
   #stopped(result: PauseResult): never {
@@ -146,6 +152,8 @@ export class AppDmStops {
 
   async resume(note: string | undefined, operator: DmOperator) {
     const changed = await transaction(this.db, async sql => {
+      // limited() counts under this lock: a refusal in flight now either counts before the resume or after it.
+      await sql.query("select pg_advisory_xact_lock(hashtextextended('app_dm_limited:' || $1, 0))", [this.app]);
       const { rows: [removed] } = await sql.query(`delete from app_dm_stops where app = $1 returning ${active} as active`, [this.app]);
       const changed = removed?.active === true;
       await sql.query("insert into ops_events (kind, subject, detail, node) values ($1,$2,$3,$4)",

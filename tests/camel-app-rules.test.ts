@@ -470,11 +470,11 @@ for (const key of ["camel", app]) test(`three people limited concurrently on ${k
   fake.handler = () => ({ status: 403, body: { code: 340002, message: "Limited" } });
   const outcomes = await Promise.allSettled([owner, ana, serverOwner].map((person, i) =>
     client(i === 0 ? db : peer, key).post("/users/@me/channels", { dmSource: { kind: "camel-builder", person }, body: { recipient_id: person } })));
-  assert.equal(outcomes.filter(r => r.status === "rejected" && limited(r.reason)).length, 2);
-  const last = outcomes.findIndex(r => r.status === "rejected" && r.reason instanceof AppDmsStopped && r.reason.code === 340002);
-  assert.notEqual(last, -1);
-  const person = [owner, ana, serverOwner][last];
+  // Each is that person's own refusal; the pause applies to the DMs after them.
+  assert.equal(outcomes.filter(r => r.status === "rejected" && limited(r.reason)).length, 3);
   const [stop] = await activeDmStops(db);
+  const person = stop.trigger!.person!;
+  assert.ok([owner, ana, serverOwner].includes(person));
   assert.equal(stop.app, key);
   assert.deepEqual(stop.trigger, { kind: "camel-builder", person, code: 340002, message: "Limited", people: 3, minutes: 15 });
   assert.equal((await db.query("select 1 from ops_events where kind = 'app_dm_limited'")).rowCount, 3);
@@ -536,7 +536,7 @@ test("a stop aborts the action and fails even a best-effort ephemeral reply; the
   assert.equal((await db.query("select * from discord_actions")).rowCount, 0);
   const { rows: [row] } = await db.query("select trigger from app_dm_stops where app = 'camel'");
   await until(() => alerts.length > 0);
-  assert.deepEqual(row.trigger, { kind: "bot", bot: "shared", name: "shared", owner, guild, code: 40004, message: "" });
+  assert.deepEqual(row.trigger, { kind: "bot", bot: "shared", name: "shared", owner, guild, person: ana, code: 40004, message: "" });
   assert.ok(alerts[0].text.includes(`What set it off: a DM from the bot "shared" (shared), owned by ${owner}, in server ${guild}`));
   const warnings: string[] = [];
   const responder = host(first, reaction, { log: (message, level) => { if (level === "warn") warnings.push(message); } });

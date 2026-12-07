@@ -1540,6 +1540,8 @@ export class BuilderDm {
   component(interaction: RawInteraction, background?: (work: Promise<unknown>) => void): Response {
     const work = this.click(interaction).catch(error => {
       console.error(JSON.stringify({ type: "builder_dm_click_failed", error: (error as Error).message }));
+      // Discord refused their DM (or camel's DMs are paused): nothing more is sent into it.
+      if (dmDeliveryRefused(error)) return;
       return this.followUp(interaction, "Something went wrong. Try again in a moment.");
     });
     // A Cloudflare Worker closes its database when the request ends: it keeps the request open until the click is done.
@@ -2234,7 +2236,7 @@ export class BuilderDm {
     catch (error) {
       // Taken from the wait, but not passed on: theirs to send again.
       console.error(JSON.stringify({ type: "builder_dm_waited_failed", owner: user.id, error: (error as Error).message }));
-      await this.say(user.id, channel, SEND_AGAIN);
+      if (!dmDeliveryRefused(error)) await this.say(user.id, channel, SEND_AGAIN);
     }
   }
 

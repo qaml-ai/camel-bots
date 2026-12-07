@@ -29,6 +29,7 @@ import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  limited: { id: "300000000000000065", username: "limited", global_name: "Limited", avatar: null },
   brief: { id: "300000000000000064", username: "brief", global_name: "Brief", avatar: null },
   page: { id: "300000000000000063", username: "page", global_name: "Page", avatar: null },
   delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
@@ -91,7 +92,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
-  brief: "700000000000000064", page: "700000000000000063", delivery: "700000000000000062",
+  limited: "700000000000000065", brief: "700000000000000064", page: "700000000000000063", delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -2106,6 +2107,23 @@ test("I agree with nothing left to send (a day old, or a card whose DM was never
   assert.deepEqual(await agree("ss", TERMS_VERSION, true), agreedCard);
   await until(() => posts("ss").some(request => request.body.content === GREETING), 5000);
   assert.ok(!posts("ss").some(request => request.body.content === SEND_AGAIN));
+});
+
+test("I agree after /camel create when Discord limits their DMs (340002): nothing more goes into that DM, and camel's DMs stay on", async t => {
+  const previous = rest.handler;
+  t.after(() => { rest.handler = previous; });
+  await create({ channel_id: snowflake(), guild_id: snowflake(), member: { user: USERS.limited, permissions: "0" } });
+  await until(() => cards("limited").length === 1, 5000);
+  rest.handler = req => req.method === "POST" && req.path === `/channels/${DMS.limited}/messages` && req.body?.content === GREETING
+    ? { status: 403, body: { code: 340002, message: "Access to sending DMs has been limited for the user" } } : previous(req);
+  const click = await interact("limited", `cb:t:${TERMS_VERSION}:g`);
+  assert.equal(click.body.type, 6);
+  await until(() => posts("limited").some(request => request.body.content === GREETING), 5000);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.ok(!posts("limited").some(request => request.body.content === SEND_AGAIN));
+  assert.equal(rest.find("POST", `/webhooks/${APP}/${click.token}`).length, 0);
+  assert.equal((await db.query("select 1 from app_dm_stops")).rowCount, 0);
+  assert.equal((await db.query("select 1 from ops_events where kind = 'app_dm_limited' and detail->>'recipient' = $1", [USERS.limited.id])).rowCount, 1);
 });
 
 test("a card that couldn't be posted: the next DM posts one, rather than saying to click a card that isn't there", async () => {
