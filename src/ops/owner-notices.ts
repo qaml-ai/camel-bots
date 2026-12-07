@@ -1914,9 +1914,8 @@ export class OwnerNotices {
 }
 
 /**
- * Whether Discord won't let camel DM them, which trying again doesn't change: 50007 (their DMs are closed to camel) or
- * 50278 (they share no server with camel and haven't added it to their apps: the usual case for an own app's owner,
- * whose bot runs in their server without camel). Recorded as `unreachable`, never retried.
+ * Discord refused delivery to this person. Their DMs are closed to camel (50007), they share no server with camel
+ * and haven't added it to their apps (50278), or Discord limited DMs to them (340002). Recorded as `unreachable`.
  */
 export const dmUnreachable = finalDmRefusal;
 

@@ -58,9 +58,16 @@ including a persona webhook, it routes by channel and does not count as a choice
 
 ## When Discord refuses an app's DMs
 
-When Discord refuses a DM open or send with 20026, 340002 or 40004, Camel's app pauses every DM until an operator
-resumes it. The node emails `OPS_ALERT_TO` (default support@camelai.com) immediately with the refusal, the sender and
-the previous hour's recorded sends. The watcher keeps a critical `app_dms_stopped` finding. Before running its checks,
+Discord codes 20026 and 40004 pause the app's DMs immediately on a refused DM open, send or edit. Code 340002 ends
+delivery to that person. It pauses the app only when Discord refuses DMs to 3 different people on that app within
+15 minutes, counted since the last resume. On 2026-12-07 at 19:48:40 UTC, a single 340002 on camel-builder's greeting
+after `/camel create` paused all of camelBot's DMs. DM volume was normal, Discord had given no 20026, and the same person
+had received camel-builder's Terms card 8 seconds earlier. During the November quarantine, 20026 came first.
+`/camel create` tells someone whose DM failed (other than closed DMs) to sign in on the website instead.
+
+Camel's app stays paused until an operator resumes it. The node immediately emails `OPS_ALERT_TO` (default
+support@camelai.com) with the refusal, the sender and the previous hour's recorded sends.
+The watcher keeps a critical `app_dms_stopped` finding. Before running its checks,
 it retries a failed email or one left in progress for five minutes. A lost acknowledgment can mean a second email.
 An own app's Discord stop ends after one hour. An operator can make it indefinite with a manual pause.
 The alert lists the ten busiest bots from confirmed DM actions and the recorded Camel sends. Some notices keep only
@@ -73,7 +80,7 @@ and `dm_pause`. Both writes record who acted. Repeating a pause keeps its origin
 
 The change takes effect on the operator’s node immediately. Other nodes refresh their cache within 10 seconds. Bot DMs, DM replies, streams and notices fail before calling Discord. A one-shot
 notice spends its attempt. camel-builder skips incoming DMs during the pause and spends no AI. Held messages follow
-the usual sweep. Server activity continues. Codes 50007 and 50278 end only that person's delivery.
+the usual sweep. Server activity continues. Codes 50007, 50278 and 340002 end only that person's delivery.
 Never send camelBot's messages through another app while it is paused.
 
 ## Changing the rules

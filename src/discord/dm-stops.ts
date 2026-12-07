@@ -1,13 +1,15 @@
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { scrub } from "../ops/events.ts";
 import { sendDmPauseAlert } from "../ops/dm-pause-email.ts";
 import type { WatcherMail } from "../ops/watcher.ts";
 
 export type DmSource =
-  | { kind: "bot"; bot: string; guild: string | null; name?: string; owner?: string }
+  | { kind: "bot"; bot: string; guild: string | null; name?: string; owner?: string; person?: string }
   | { kind: "camel-builder"; person: string }
   | { kind: "notice"; notice: string; person?: string };
-export type DmTrigger = { code: number; message: string } & Partial<DmSource>;
+export const LIMITED_STOP_PEOPLE = 3;
+export const LIMITED_STOP_MINUTES = 15;
+export type DmTrigger = { code: number; message: string; people?: number; minutes?: number } & Partial<DmSource>;
 
 export interface DmStop {
   app: string; code: number | null; until: Date | null; stopped_at: Date; stopped_by: string | null;
@@ -34,6 +36,7 @@ export class AppDmsStopped extends Error {
   }
 }
 
+type PauseResult = { stop: DmStop; changed: boolean; event?: string };
 type Cached = { expires: number; stop?: Pick<DmStop, "code" | "until"> };
 const caches = new WeakMap<Db, Map<string, Cached>>();
 const settings = new WeakMap<Db, { camelIds: string[]; mail?: WatcherMail }>();
@@ -76,50 +79,81 @@ export class AppDmStops {
   }
 
   async stop(code: number, message = "", source?: DmSource): Promise<never> {
-    const { stop } = await this.#pause({ ...source, code, message: scrub(message, 1000) }, null, null);
-    throw new AppDmsStopped(this.app, stop.code, stop.until);
+    const trigger = { ...source, code, message: scrub(message, 1000) };
+    const result = await transaction(this.db, sql => this.#pause(sql, trigger, null, null));
+    return this.#stopped(result);
+  }
+
+  /**
+   * Discord's 340002 for one recipient: that person's delivery ends (the caller throws their refusal). The app pauses
+   * only once LIMITED_STOP_PEOPLE different people got it within LIMITED_STOP_MINUTES, counted since the last resume;
+   * then later DMs fail on check(). Whether this one paused the app.
+   */
+  async limited(recipient: string, message = "", source?: DmSource): Promise<boolean> {
+    const trigger = { ...source, code: 340002, message: scrub(message, 1000) };
+    const result = await transaction(this.db, async sql => {
+      // Concurrent refusals on different nodes must see each other's committed recipients.
+      await sql.query("select pg_advisory_xact_lock(hashtextextended('app_dm_limited:' || $1, 0))", [this.app]);
+      await sql.query("insert into ops_events (kind, subject, detail) values ('app_dm_limited', $1, $2)",
+        [this.app, { ...trigger, recipient }]);
+      // Since an operator's resume only: a refusal from before it can't pause the app again on the next one.
+      const { rows: [{ people }] } = await sql.query<{ people: number }>(`select count(distinct detail->>'recipient')::int as people
+        from ops_events where kind = 'app_dm_limited' and subject = $1 and at > greatest(clock_timestamp() - interval '${LIMITED_STOP_MINUTES} minutes',
+          coalesce((select max(at) from ops_events where kind = 'app_dms_resumed' and subject = $1), '-infinity'))`, [this.app]);
+      if (people >= LIMITED_STOP_PEOPLE) return this.#pause(sql, { ...trigger, people, minutes: LIMITED_STOP_MINUTES }, null, null);
+    });
+    if (result) this.#afterPause(result);
+    return !!result;
+  }
+
+  #stopped(result: PauseResult): never {
+    this.#afterPause(result);
+    throw new AppDmsStopped(this.app, result.stop.code, result.stop.until);
   }
 
   async pause(reason: string, operator: DmOperator) {
-    const { changed } = await this.#pause(null, scrub(reason, 1000), operator);
-    return { app: this.app, paused: true, changed };
+    const result = await transaction(this.db, sql => this.#pause(sql, null, scrub(reason, 1000), operator));
+    this.#afterPause(result);
+    return { app: this.app, paused: true, changed: result.changed };
   }
 
-  async #pause(trigger: DmTrigger | null, reason: string | null, operator: DmOperator | null) {
-    const result = await transaction(this.db, async sql => {
-      if (trigger?.kind === "bot") {
-        const { rows: [bot] } = await sql.query("select d.name, b.owner from discord_bots d left join app_bots b using(bot) where d.bot = $1", [trigger.bot]);
-        if (bot) Object.assign(trigger, { name: scrub(bot.name), owner: bot.owner });
-      }
-      const { rows: [created] } = await sql.query<DmStop>(`insert into app_dm_stops (app, code, until, stopped_by, reason, trigger)
-        values ($1, $2, case when $1 = 'camel' or $3::text is not null then ${UNTIL_RESUMED} else now() + interval '1 hour' end, $3, $4, $5)
-        on conflict (app) do update set code = excluded.code, until = excluded.until, stopped_at = excluded.stopped_at,
-          stopped_by = excluded.stopped_by, reason = excluded.reason, trigger = excluded.trigger
-        where app_dm_stops.app <> 'camel' and (app_dm_stops.until <= now() or
-          (excluded.stopped_by is not null and app_dm_stops.until <> ${UNTIL_RESUMED}))
-        returning ${columns}`, [this.app, trigger?.code ?? null, operator?.by ?? null, reason ?? trigger?.message ?? null, trigger]);
-      let event: string | undefined;
-      if (created || operator) {
-        const kind = created ? "app_dms_stopped" : "ops_dm_pause";
-        const { rows: [audit] } = await sql.query("insert into ops_events (kind, subject, detail, node) values ($1,$2,$3,$4) returning id",
-          [kind, this.app, { code: created?.code, until: created?.until, trigger, reason, ...operator, changed: !!created,
-            ...(created && this.app === "camel" ? { alert: "pending" } : {}) }, operator?.node ?? null]);
-        event = audit.id;
-      }
-      const stop = created ?? (await sql.query<DmStop>(`select ${columns} from app_dm_stops where app = $1`, [this.app])).rows[0]!;
-      return { stop, changed: !!created, event };
-    });
+  async #pause(sql: Sql, trigger: DmTrigger | null, reason: string | null, operator: DmOperator | null): Promise<PauseResult> {
+    if (trigger?.kind === "bot") {
+      const { rows: [bot] } = await sql.query("select d.name, b.owner from discord_bots d left join app_bots b using(bot) where d.bot = $1", [trigger.bot]);
+      if (bot) Object.assign(trigger, { name: scrub(bot.name), owner: bot.owner });
+    }
+    const { rows: [created] } = await sql.query<DmStop>(`insert into app_dm_stops (app, code, until, stopped_by, reason, trigger)
+      values ($1, $2, case when $1 = 'camel' or $3::text is not null then ${UNTIL_RESUMED} else now() + interval '1 hour' end, $3, $4, $5)
+      on conflict (app) do update set code = excluded.code, until = excluded.until, stopped_at = excluded.stopped_at,
+        stopped_by = excluded.stopped_by, reason = excluded.reason, trigger = excluded.trigger
+      where app_dm_stops.app <> 'camel' and (app_dm_stops.until <= now() or
+        (excluded.stopped_by is not null and app_dm_stops.until <> ${UNTIL_RESUMED}))
+      returning ${columns}`, [this.app, trigger?.code ?? null, operator?.by ?? null, reason ?? trigger?.message ?? null, trigger]);
+    let event: string | undefined;
+    if (created || operator) {
+      const kind = created ? "app_dms_stopped" : "ops_dm_pause";
+      const { rows: [audit] } = await sql.query("insert into ops_events (kind, subject, detail, node) values ($1,$2,$3,$4) returning id",
+        [kind, this.app, { code: created?.code, until: created?.until, trigger, reason, ...operator, changed: !!created,
+          ...(created && this.app === "camel" ? { alert: "pending" } : {}) }, operator?.node ?? null]);
+      event = audit.id;
+    }
+    const stop = created ?? (await sql.query<DmStop>(`select ${columns} from app_dm_stops where app = $1`, [this.app])).rows[0]!;
+    return { stop, changed: !!created, event };
+  }
+
+  #afterPause(result: PauseResult) {
     this.#cache.set(this.app, { expires: 0 });
     if (result.changed) {
       console.log(JSON.stringify({ type: "metric", name: "app_dms_stopped", app: this.app, code: result.stop.code }));
       // The sender logs failures. The committed event is available to the watcher even if this process exits.
       if (this.app === "camel") void sendDmPauseAlert(this.db, settings.get(this.db)?.mail, result.event);
     }
-    return result;
   }
 
   async resume(note: string | undefined, operator: DmOperator) {
     const changed = await transaction(this.db, async sql => {
+      // limited() counts under this lock: a refusal in flight now either counts before the resume or after it.
+      await sql.query("select pg_advisory_xact_lock(hashtextextended('app_dm_limited:' || $1, 0))", [this.app]);
       const { rows: [removed] } = await sql.query(`delete from app_dm_stops where app = $1 returning ${active} as active`, [this.app]);
       const changed = removed?.active === true;
       await sql.query("insert into ops_events (kind, subject, detail, node) values ($1,$2,$3,$4)",
