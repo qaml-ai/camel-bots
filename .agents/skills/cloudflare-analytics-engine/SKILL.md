@@ -75,6 +75,7 @@ Dataset inventory and the CamelRun/camel-bots/live app-usage layouts below were 
 | --- | --- |
 | `camelrun_runs_prod` | CamelRun v2 production; `index1 = tenantId` |
 | `camel_bots_events` | Production bot execution events (~1M/day at the supplied snapshot); `index1 = bot` |
+| `camel_bots_shard_sql` | BotShardDO SQL rows per event that wrote rows (or read 10k+); `index1 = shard` |
 | `chiridion_app_usage_prod`, `chiridion_app_usage_staging` | camelAI dynamic app usage and quota trips; `index1 = app slug` |
 | `chiridion_observability_prod`, `chiridion_errors_prod` | camelAI operational events and errors; index follows event sampling key |
 | `camel_stream_inference`, `camelrun_pilot` | Other known datasets; inspect their emitter/schema before assuming column meanings |
@@ -112,6 +113,16 @@ For run counts, cost, tokens, and latency, select terminal run events only. A `m
 | `double6`, `double7` | `version`, `at_ms` |
 
 Exclude `cpu_ms = -1` from CPU latency calculations; it is missing data, not negative elapsed time. Event failures and failed agent turns are different denominators: use `blob2 = 'agent'` when the question specifically concerns agent events.
+
+### camel-bots: `camel_bots_shard_sql`
+
+| Columns | Meaning |
+| --- | --- |
+| `index1`, `blob1` | Shard (the BotShardDO name) |
+| `double1`, `double2`, `double3` | Rows written: committed, dry-run (staged statements replayed and rolled back inside `ctx.sql.transaction()`), delivery receipts |
+| `double4`, `double5` | Rows read, statements |
+
+Compare `SUM(_sample_interval * (double1 + double2 + double3))` per day with BotShardDO's billed rows written (GraphQL `durableObjectsPeriodicGroups`) to see whether dry-run rows are billed.
 
 ### camelAI: `chiridion_*`
 

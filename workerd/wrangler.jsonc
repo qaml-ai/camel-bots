@@ -29,6 +29,10 @@
     {
       "binding": "BOT_EVENTS_AE",
       "dataset": "camel_bots_events"
+    },
+    {
+      "binding": "SHARD_SQL_AE",
+      "dataset": "camel_bots_shard_sql"
     }
   ],
   "r2_buckets": [
