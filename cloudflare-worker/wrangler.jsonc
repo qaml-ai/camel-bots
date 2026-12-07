@@ -25,20 +25,19 @@
     "__dirname": "\"/worker\""
   },
 
-  // Alias unused AWS SDK / native Node / voice packages out of the pure Cloudflare Workers bundle:
+  // Alias unused native Node / voice packages out of the pure Cloudflare Workers bundle:
   "alias": {
-    "@aws-sdk/client-s3": "./src/aws-empty-shim.ts",
-    "sharp": "./src/aws-empty-shim.ts",
-    "esbuild": "./src/aws-empty-shim.ts",
-    "ws": "./src/aws-empty-shim.ts",
-    "@discordjs/voice": "./src/aws-empty-shim.ts",
-    "werift": "./src/aws-empty-shim.ts",
-    "@snazzah/davey": "./src/aws-empty-shim.ts",
-    "minimp3-wasm": "./src/aws-empty-shim.ts",
-    "opusscript": "./src/aws-empty-shim.ts",
-    "node:child_process": "./src/aws-empty-shim.ts",
-    "node:sqlite": "./src/aws-empty-shim.ts",
-    "node:fs": "./src/aws-empty-shim.ts"
+    "sharp": "./src/empty-module.ts",
+    "esbuild": "./src/empty-module.ts",
+    "ws": "./src/empty-module.ts",
+    "@discordjs/voice": "./src/empty-module.ts",
+    "werift": "./src/empty-module.ts",
+    "@snazzah/davey": "./src/empty-module.ts",
+    "minimp3-wasm": "./src/empty-module.ts",
+    "opusscript": "./src/empty-module.ts",
+    "node:child_process": "./src/empty-module.ts",
+    "node:sqlite": "./src/empty-module.ts",
+    "node:fs": "./src/empty-module.ts"
   },
 
   // Zero containers: 100% pure Cloudflare Workers + Durable Objects control plane.
@@ -49,7 +48,7 @@
     { "pattern": "bots-next.camelai.com", "custom_domain": true }
   ],
 
-  // Postgres 17 (PlanetScale, AWS us-west-2) via Cloudflare Hyperdrive:
+  // Postgres 17 (PlanetScale, us-west-2) via Cloudflare Hyperdrive:
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
@@ -57,7 +56,7 @@
     }
   ],
 
-  // Native R2 bindings (zero @aws-sdk/client-s3):
+  // Native R2 bindings:
   "r2_buckets": [
     {
       "binding": "BLOBS",

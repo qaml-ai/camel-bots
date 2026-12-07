@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classify } from "../src/storage/sql-text.ts";
-import { NoSuchKey, type S3Client } from "@aws-sdk/client-s3";
 import { DEFAULT_LIMITS, FsObjectStore, MemoryObjectStore, S3ObjectStore, SqlRefused } from "../src/storage/index.ts";
 import { tempDir } from "./storage-helpers.ts";
 
@@ -46,26 +45,59 @@ test("filesystem object store keeps keys inside its root", async () => {
   await assert.rejects(store.put("../escape", new Uint8Array([1])), /outside the store/);
 });
 
-test("S3 object store: prefixed keys, and a missing key reads as undefined", async () => {
+test("S3 object store: prefixed keys, SigV4 headers, pagination, and missing key reads as undefined", async () => {
   const objects = new Map<string, Uint8Array>();
-  const client = {
-    async send(command: { constructor: { name: string }; input: { Bucket: string; Key: string; Body?: Uint8Array; Prefix?: string; ContinuationToken?: string } }) {
-      assert.equal(command.input.Bucket, "bots");
-      const { Key } = command.input;
-      if (command.constructor.name === "ListObjectsV2Command") {
-        // One key per page, to walk the continuation.
-        const keys = [...objects.keys()].filter(key => key.startsWith(command.input.Prefix!)).sort();
-        const index = Number(command.input.ContinuationToken ?? 0);
-        return { Contents: keys.slice(index, index + 1).map(key => ({ Key: key, LastModified: new Date(0) })), IsTruncated: index + 1 < keys.length, NextContinuationToken: String(index + 1) };
-      }
-      if (command.constructor.name === "PutObjectCommand") { objects.set(Key, command.input.Body!); return {}; }
-      if (command.constructor.name === "DeleteObjectCommand") { objects.delete(Key); return {}; }
-      const body = objects.get(Key);
-      if (!body) throw new NoSuchKey({ message: "missing", $metadata: {} });
-      return { Body: { transformToByteArray: async () => body } };
-    },
-  };
-  const store = new S3ObjectStore(client as unknown as S3Client, { bucket: "bots", prefix: "prod/" });
+  const requests: Array<{ method: string; url: string; auth: string | null }> = [];
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers = new Headers(init?.headers);
+    requests.push({ method, url: url.toString(), auth: headers.get("authorization") });
+    assert.match(headers.get("authorization") ?? "", /^AWS4-HMAC-SHA256 Credential=test-key\/\d{8}\/auto\/s3\/aws4_request,/);
+    assert.ok(headers.get("x-amz-date"));
+    assert.ok(headers.get("x-amz-content-sha256"));
+    if (method === "GET" && url.searchParams.get("list-type") === "2") {
+      assert.equal(url.pathname, "/bots");
+      const prefix = url.searchParams.get("prefix") ?? "";
+      // One key per page, to walk the continuation.
+      const keys = [...objects.keys()].filter(key => key.startsWith(prefix)).sort();
+      const index = Number(url.searchParams.get("continuation-token") ?? 0);
+      const slice = keys.slice(index, index + 1);
+      const truncated = index + 1 < keys.length;
+      const xml = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        "<ListBucketResult>",
+        ...slice.map(key => `<Contents><Key>${key}</Key><LastModified>1970-01-01T00:00:00.000Z</LastModified></Contents>`),
+        `<IsTruncated>${truncated}</IsTruncated>`,
+        ...(truncated ? [`<NextContinuationToken>${index + 1}</NextContinuationToken>`] : []),
+        "</ListBucketResult>",
+      ].join("");
+      return new Response(xml, { status: 200, headers: { "content-type": "application/xml" } });
+    }
+    assert.ok(url.pathname.startsWith("/bots/"));
+    const key = url.pathname.slice("/bots/".length).split("/").map(decodeURIComponent).join("/");
+    if (method === "PUT") {
+      const body = init?.body instanceof Uint8Array ? new Uint8Array(init.body) : new Uint8Array(await new Response(init?.body).arrayBuffer());
+      objects.set(key, body);
+      return new Response(null, { status: 200 });
+    }
+    if (method === "DELETE") {
+      objects.delete(key);
+      return new Response(null, { status: 204 });
+    }
+    const body = objects.get(key);
+    if (!body) return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+    return new Response(new Uint8Array(body), { status: 200 });
+  }) as typeof globalThis.fetch;
+
+  const store = new S3ObjectStore({
+    bucket: "bots",
+    endpoint: "https://acct123.r2.cloudflarestorage.com",
+    accessKeyId: "test-key",
+    secretAccessKey: "test-secret",
+    prefix: "prod/",
+    fetch: fakeFetch,
+  });
   await store.put("snapshots/a/1-1.sqlite.gz", new Uint8Array([9]));
   assert.deepEqual([...objects.keys()], ["prod/snapshots/a/1-1.sqlite.gz"]);
   assert.deepEqual(await store.get("snapshots/a/1-1.sqlite.gz"), new Uint8Array([9]));
@@ -75,6 +107,26 @@ test("S3 object store: prefixed keys, and a missing key reads as undefined", asy
   assert.deepEqual(listed, ["snapshots/a/1-1.sqlite.gz", "snapshots/b/2-1.sqlite.gz"]);
   await store.delete("snapshots/a/1-1.sqlite.gz");
   assert.equal(await store.get("snapshots/a/1-1.sqlite.gz"), undefined);
+});
+
+test("S3ObjectStore with R2 endpoint uses custom host and path-style SigV4 presigned GET", async () => {
+  const store = new S3ObjectStore({
+    bucket: "camel-bots-pictures",
+    endpoint: "https://acct123.r2.cloudflarestorage.com",
+    region: "auto",
+    forcePathStyle: true,
+    accessKeyId: "r2-key",
+    secretAccessKey: "r2-secret",
+  });
+  assert.equal(await store.host(), "acct123.r2.cloudflarestorage.com");
+  const url = new URL(await store.signedGet("p/bot/guild/pic_test.jpg", "image/jpeg", 600));
+  assert.equal(url.protocol, "https:");
+  assert.equal(url.host, "acct123.r2.cloudflarestorage.com");
+  assert.equal(url.pathname, "/camel-bots-pictures/p/bot/guild/pic_test.jpg");
+  assert.equal(url.searchParams.get("X-Amz-Expires"), "600");
+  assert.equal(url.searchParams.get("response-content-type"), "image/jpeg");
+  assert.equal(url.searchParams.get("response-content-disposition"), "inline");
+  assert.match(url.searchParams.get("X-Amz-Signature")!, /^[a-f0-9]{64}$/);
 });
 
 test("the default database cap is 400 MiB", () => {

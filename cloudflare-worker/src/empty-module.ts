@@ -1,5 +1,5 @@
 /**
- * Compile-time shim for Node-only / AWS SDK / native voice packages and virtual in-memory
+ * Compile-time shim for Node-only / native voice packages and virtual in-memory
  * read-only assets (`prelude.js`, `bot-sdk.d.ts`, `docs/*.md`, `templates/catalog/*.json`)
  * for the pure Cloudflare Workers bundle.
  *
@@ -25,20 +25,7 @@ function unavailable(name: string): never {
 
 class UnsupportedStub {
   constructor() {
-    unavailable("Node/AWS/native client");
-  }
-}
-
-// @aws-sdk/client-s3
-export class S3Client extends UnsupportedStub {}
-export class DeleteObjectCommand extends UnsupportedStub {}
-export class GetObjectCommand extends UnsupportedStub {}
-export class ListObjectsV2Command extends UnsupportedStub {}
-export class PutObjectCommand extends UnsupportedStub {}
-export class NoSuchKey extends Error {
-  constructor(message = "NoSuchKey") {
-    super(message);
-    this.name = "NoSuchKey";
+    unavailable("Node/native module");
   }
 }
 

@@ -65,7 +65,7 @@ class FakeR2Bucket implements R2BucketLike {
   }
 }
 
-/** Independent Node `node:crypto` AWS SigV4 reference verifier. */
+/** Independent Node `node:crypto` SigV4 reference verifier. */
 function computeReferenceSigV4(params: {
   url: string;
   secretAccessKey: string;
@@ -527,13 +527,11 @@ test("CfWorkerdExec & CfWorkerdClient: zero-ws WebSocket upgrade via Service Bin
   client.close();
 });
 
-test("Pure Workers adapters have zero @aws-sdk, ws, or top-level node:dgram imports", () => {
+test("Pure Workers adapters have zero Node-only, ws, or top-level node:dgram imports", () => {
   const r2Src = readFileSync(new URL("../src/storage/r2-object-store.ts", import.meta.url), "utf8");
   const cfClientSrc = readFileSync(new URL("../src/runtime/cf-workerd-client.ts", import.meta.url), "utf8");
   const gamesStatusSrc = readFileSync(new URL("../src/games/status.ts", import.meta.url), "utf8");
 
-  assert.doesNotMatch(r2Src, /from\s+["']@aws-sdk\//);
-  assert.doesNotMatch(r2Src, /import\s*\(\s*["']@aws-sdk\//);
   assert.doesNotMatch(r2Src, /from\s+["']node:/);
   assert.doesNotMatch(cfClientSrc, /from\s+["']ws["']/);
   assert.doesNotMatch(cfClientSrc, /from\s+["']node:/);

@@ -10,7 +10,6 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import { S3Client } from "@aws-sdk/client-s3";
 import { bundleBot, workerdExec } from "../src/runtime/index.ts";
 import { INTERNAL_SECRET_HEADER, migrate, Versions } from "../src/app/index.ts";
 import { S3ObjectStore } from "../src/storage/index.ts";
@@ -36,10 +35,15 @@ const db = new pg.Pool({ connectionString: env.DATABASE_URL });
 await migrate(db);
 // The node's S3-compatible object store (R2, MinIO, ...), when it has one (src/app/main.ts objectStoreFromEnv).
 const objects = env.OBJECT_STORE_BUCKET && env.OBJECT_STORE_ENDPOINT
-  ? new S3ObjectStore(new S3Client({
-    region: env.OBJECT_STORE_REGION?.trim() || "auto", endpoint: env.OBJECT_STORE_ENDPOINT.trim(), forcePathStyle: true,
-    credentials: { accessKeyId: env.OBJECT_STORE_ACCESS_KEY_ID ?? "", secretAccessKey: env.OBJECT_STORE_SECRET_ACCESS_KEY ?? "" },
-  }), { bucket: env.OBJECT_STORE_BUCKET.trim(), prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/" })
+  ? new S3ObjectStore({
+    bucket: env.OBJECT_STORE_BUCKET.trim(),
+    endpoint: env.OBJECT_STORE_ENDPOINT.trim(),
+    region: env.OBJECT_STORE_REGION?.trim() || "auto",
+    prefix: env.OBJECT_STORE_PREFIX ?? "snapshots/",
+    forcePathStyle: true,
+    accessKeyId: env.OBJECT_STORE_ACCESS_KEY_ID ?? "",
+    secretAccessKey: env.OBJECT_STORE_SECRET_ACCESS_KEY ?? "",
+  })
   : undefined;
 // Its source stays in the folder: a bot's recorded sources are its camelRun project's (the builder's), which this has none of.
 const version = await new Versions(db, { ...(objects ? { objects } : {}), s3Only: env.BOT_VERSIONS_S3_ONLY === "true" }).create(values.bot, script, manifest, { handlers, sourceMap });

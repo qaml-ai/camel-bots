@@ -7,7 +7,7 @@ import { test } from "node:test";
 // Generate exactly the assets Wrangler bundles, then give the template readers the same node:fs alias.
 // This file runs in its own test process; removing the hook after imports leaves other imports alone.
 await import("../scripts/generate-worker-assets.ts");
-const shimUrl = new URL("../cloudflare-worker/src/aws-empty-shim.ts", import.meta.url).href;
+const shimUrl = new URL("../cloudflare-worker/src/empty-module.ts", import.meta.url).href;
 const templateModulesUrl = new URL("../src/templates/", import.meta.url).href;
 const aliasedReaders = new Set<string>();
 const hooks = registerHooks({
