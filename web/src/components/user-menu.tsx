@@ -5,6 +5,7 @@ import { keys } from "@/api/queries";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { resetBuilderChats } from "@/pages/discord/chat/builder-chat-store";
+import { resetChatUi } from "@/pages/discord/chat/chat-store";
 
 import { useI18n } from "@/i18n";
 export function UserAvatar({ me, className, initialClassName }: { me: Me; className?: string; initialClassName?: string }) {
@@ -27,6 +28,7 @@ export function useSignOut() {
   return async () => {
     await api.signOut();
     resetBuilderChats();
+    resetChatUi();
     client.setQueryData(keys.me, null);
     client.removeQueries({ queryKey: keys.bots });
     void navigate({ to: "/", ignoreBlocker: true });

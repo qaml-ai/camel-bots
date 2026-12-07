@@ -81,6 +81,7 @@ import { GuildAccess } from "../api/guild-access.ts";
 import { pruneTransferLimits } from "./transfer-schema.ts";
 import { sweepActivities } from "../api/activity.ts";
 import { createApi } from "../api/api.ts";
+import type { AutocompleteConfig } from "../api/autocomplete.ts";
 import { CreditLedger } from "./credit-ledger.ts";
 import { BotJourney } from "../journey/journey.ts";
 import { Ideas } from "../api/ideas.ts";
@@ -223,6 +224,8 @@ export interface NodeConfig {
     staticDir?: string;
     /** How long an MCP tool waits for camel-builder's turn (src/api/mcp.ts; 40 s): tests shorten it. */
     mcpTurnWaitMs?: number;
+    /** Server-only HyperWrite Autocomplete configuration (AUTOCOMPLETE_API_KEY, AUTOCOMPLETE_WEBSITE_ORIGIN). */
+    autocomplete?: AutocompleteConfig;
   };
   /**
    * Bring-your-own Discord apps (src/discord/apps.ts): bots under their owners' own Discord applications. Off without
@@ -1226,7 +1229,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const pageImageHost = process.env.PAGES_IMAGE_HOST;
     // Discord Activities (src/api/activity.ts): their sessions seal people's Discord tokens with the own apps' vault.
     const activity = config.apps ? { db, vault: config.apps.vault, secret: config.web.sessionSecret, rest: async (app: string) => app === config.discord.applicationId ? rest : (await apps!.client(app)).rest } : undefined;
-    api = createApi({ tierGates, activity, sharedActivity: activityLaunch.sharedKnown, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    api = createApi({ tierGates, activity, sharedActivity: activityLaunch.sharedKnown, publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), ...(config.web.autocomplete ? { autocomplete: config.web.autocomplete } : {}), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.

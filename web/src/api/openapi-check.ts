@@ -7,7 +7,7 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
   creatorMeSchema, creatorCodeCheckSchema, creditsTodaySchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
-  activitySchema, botHistorySchema, botSharingSchema, botTransferSchema, transferCheckSchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, autocompleteSessionSchema, botHistorySchema, botSharingSchema, botTransferSchema, transferCheckSchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   botChangesSchema, testSettingsSchema, templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, secretAskSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
@@ -64,6 +64,7 @@ export type Contract = [
   Check<Fits<S["BotEvent"], z.input<typeof activitySchema>>>,
   Check<Fits<S["BotLog"], z.input<typeof logSchema>>>,
   Check<Fits<S["BuilderSession"], z.input<typeof builderSessionSchema>>>,
+  Check<Fits<S["AutocompleteSession"], z.input<typeof autocompleteSessionSchema>>>,
   Check<Fits<S["BuilderState"], z.input<typeof builderStateSchema>>>,
   Check<Fits<S["BuilderBudget"], z.input<typeof builderBudgetSchema>>>,
   Check<Fits<S["DiscordApp"], z.input<typeof discordAppSchema>>>,

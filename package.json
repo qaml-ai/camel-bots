@@ -24,7 +24,7 @@
     "pretest": "test -f workerd/dist/worker.js || npm run build:workerd",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/test-runner.ts",
     "build:web": "npm --prefix web ci && npm --prefix web run build",
-    "dev:web-api": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/dev-web.ts"
+    "dev:web-api": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env.local scripts/dev-web.ts"
   },
   "dependencies": {
     "@camelai/run": "^0.23.1",

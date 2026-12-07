@@ -17,3 +17,9 @@ web/playwright-report/
 email-preview/
 web/replay-shots/
 !.env.example
+/.autocomplete/setup-session.json
+/.autocomplete/setup-report.lock
+/.autocomplete/setup-report-staging/
+/.autocomplete/setup-queue.json
+/.env.local
+/.env.local.autocomplete-pending

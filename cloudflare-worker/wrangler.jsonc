@@ -251,6 +251,7 @@
   "vars": {
     "PUBLIC_URL": "https://bots.camelai.com",
     "PUBLIC_ALIASES": "https://bots-next.camelai.com",
+    "AUTOCOMPLETE_WEBSITE_ORIGIN": "https://bots.camelai.com",
     "BOT_JOURNEY_ENABLED": "true",
     "BOT_JOURNEY_SALES_URL": "https://camelai.com",
     "CAMELRUN_URL": "https://run.camelai.com",

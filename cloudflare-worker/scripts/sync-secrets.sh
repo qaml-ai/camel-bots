@@ -135,6 +135,7 @@ const allowedSecretNames = [
   "TWITCH_EVENTSUB_SECRET",
   "BOT_JOURNEY_SALES_SECRET",
   "BOT_JOURNEY_EXPORT_SECRET",
+  "AUTOCOMPLETE_API_KEY",
 ];
 const allowed = new Set(allowedSecretNames);
 const parsed = parseEnvFile(fs.readFileSync(file, "utf8"));

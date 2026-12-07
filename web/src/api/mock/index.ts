@@ -1530,6 +1530,9 @@ export const mockApi: Api = {
   },
   exportUrl: (id) => `data:application/json,${encodeURIComponent(JSON.stringify({ bot: id, testData: find(id).testData }))}`,
 
+  async autocompleteSession() {
+    throw new ApiError(503, "autocomplete_unavailable", "Autocomplete is not enabled in mock mode.");
+  },
   async builder() {
     await latency();
     // The person's one chat, about all their bots: the same one each time the page opens it (until a reload), as the

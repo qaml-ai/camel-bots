@@ -14,6 +14,7 @@ import { mkdtempSync } from "node:fs";
 import { testRuntime } from "@camelai/run/testing";
 import pg from "pg";
 import { createNode } from "../src/app/index.ts";
+import { autocompleteConfigFromEnv } from "../src/api/autocomplete.ts";
 import { logMailer } from "../src/api/mail.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeRest, ed25519 } from "../tests/discord/fakes.ts";
@@ -79,7 +80,13 @@ const node = await createNode({
     url: camelRunUrl, apiKey: "dev-key",
     fetch: (input, init) => new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? runtime.fetch(input, init) : fetch(input, init),
   },
-  web: { publicUrl: PUBLIC_URL, clientSecret: "dev-client-secret", sessionSecret: "a-dev-session-secret-of-at-least-32-characters", oauthBase: discord.url.replace(/\/api\/v10$/, "") },
+  web: {
+    publicUrl: PUBLIC_URL,
+    clientSecret: "dev-client-secret",
+    sessionSecret: "a-dev-session-secret-of-at-least-32-characters",
+    oauthBase: discord.url.replace(/\/api\/v10$/, ""),
+    ...(autocompleteConfigFromEnv({ ...process.env, PUBLIC_URL }) ? { autocomplete: autocompleteConfigFromEnv({ ...process.env, PUBLIC_URL }) } : {}),
+  },
   // Email is logged, never sent (mail_logged: an email code is in its subject).
   issueReports: { from: "camel-bots@mail.camelai.com", mailer: logMailer() },
 });
