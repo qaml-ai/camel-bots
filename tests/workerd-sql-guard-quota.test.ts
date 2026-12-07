@@ -39,6 +39,7 @@ interface BotShardDoExports {
       trusted?: boolean;
       maxStorageBytes?: number;
       directWrites?: boolean;
+      compactDeliveries?: boolean;
       quota?: ShardQuotaTracker;
     },
   ) => {
@@ -50,7 +51,10 @@ interface BotShardDoExports {
     begin(): Promise<number>;
     commit(depth?: number): Promise<null>;
     rollback(depth?: number): Promise<null>;
-    commitEvent(options?: { delivery?: string }): { wrote: boolean; deliveryRecorded: boolean };
+    commitEvent(options?: { delivery?: string; deliveriesReady?: boolean; pruneDeliveries?: boolean }): {
+      wrote: boolean;
+      deliveryRecorded: boolean;
+    };
     hasCommittedWrites(): boolean;
     abortAll(): void;
     stats(): {
@@ -618,5 +622,129 @@ describe("BotShardDO failed handler delivery recording (staged vs directWrites)"
       storage.sql.exec("SELECT id FROM _camel_deliveries WHERE id = 'del-direct-abort'").toArray().map((r) => ({ ...r })),
       [{ id: "del-direct-abort" }],
     );
+  });
+});
+
+describe("BotShardDO compact delivery receipts (WORKERD_COMPACT_DELIVERIES)", () => {
+  const DAY = 24 * 3600_000;
+  const shape = (storage: FakeDoStorage) => ({
+    sql: String(
+      storage.sql.exec("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = '_camel_deliveries'").toArray()[0]
+        ?.sql ?? "",
+    ),
+    indexes: storage.sql
+      .exec("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = '_camel_deliveries' AND sql IS NOT NULL")
+      .toArray()
+      .map((r) => String(r.name)),
+  });
+  const ids = (storage: FakeDoStorage) =>
+    storage.sql.exec("SELECT id FROM _camel_deliveries ORDER BY id").toArray().map((r) => String(r.id));
+
+  it("creates the WITHOUT ROWID table with no at index, and a receipt costs one row", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const sess = new NativeSqlSession(storage, { directWrites: true, compactDeliveries: true });
+    await sess.exec("INSERT INTO items (id, val) VALUES (1, 'a')");
+    assert.deepEqual(sess.commitEvent({ delivery: "d1" }), { wrote: true, deliveryRecorded: true });
+    const s = shape(storage);
+    assert.match(s.sql, /without rowid/i);
+    assert.deepEqual(s.indexes, []);
+    assert.deepEqual(ids(storage), ["d1"]);
+
+    // With the table ready, the receipt itself is the only delivery row written (the fake counts table rows).
+    const again = new NativeSqlSession(storage, { directWrites: true, compactDeliveries: true });
+    await again.exec("INSERT INTO items (id, val) VALUES (2, 'b')");
+    again.commitEvent({ delivery: "d2", deliveriesReady: true, pruneDeliveries: false });
+    assert.equal(again.stats().deliveryRowsWritten, 1);
+    assert.deepEqual(ids(storage), ["d1", "d2"]);
+  });
+
+  it("converts an existing rowid table: unexpired receipts kept, expired ones and the at index dropped", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    storage.sql.exec("CREATE TABLE _camel_deliveries (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)");
+    storage.sql.exec("CREATE INDEX _camel_deliveries_at ON _camel_deliveries (at)");
+    storage.sql.exec("INSERT INTO _camel_deliveries (id, at) VALUES ('old', ?), ('recent', ?)", Date.now() - 3 * DAY, Date.now() - 60_000);
+
+    const sess = new NativeSqlSession(storage, { directWrites: true, compactDeliveries: true });
+    await sess.exec("INSERT INTO items (id, val) VALUES (1, 'a')");
+    sess.commitEvent({ delivery: "new" });
+
+    const s = shape(storage);
+    assert.match(s.sql, /without rowid/i);
+    assert.deepEqual(s.indexes, []);
+    assert.deepEqual(ids(storage), ["new", "recent"]);
+    assert.equal(
+      storage.sql.exec("SELECT 1 FROM sqlite_schema WHERE name = '_camel_deliveries_compact'").toArray().length,
+      0,
+      "the staging table takes the old name",
+    );
+
+    // A second conversion pass is a no-op; an index a pre-compact writer added back is dropped.
+    storage.sql.exec("CREATE INDEX _camel_deliveries_at ON _camel_deliveries (at)");
+    const next = new NativeSqlSession(storage, { directWrites: true, compactDeliveries: true });
+    await next.exec("INSERT INTO items (id, val) VALUES (2, 'b')");
+    next.commitEvent({ delivery: "newer" });
+    assert.deepEqual(shape(storage).indexes, []);
+    assert.deepEqual(ids(storage), ["new", "newer", "recent"]);
+  });
+
+  it("prunes expired receipts from the compact table and keeps the legacy shape when the flag is off", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const first = new NativeSqlSession(storage, { directWrites: true, compactDeliveries: true });
+    await first.exec("INSERT INTO items (id, val) VALUES (1, 'a')");
+    first.commitEvent({ delivery: "fresh" });
+    storage.sql.exec("INSERT INTO _camel_deliveries (id, at) VALUES ('stale', ?)", Date.now() - 3 * DAY);
+    const second = new NativeSqlSession(storage, { directWrites: true, compactDeliveries: true });
+    await second.exec("INSERT INTO items (id, val) VALUES (2, 'b')");
+    second.commitEvent({ delivery: "fresher", deliveriesReady: true, pruneDeliveries: true });
+    assert.deepEqual(ids(storage), ["fresh", "fresher"]);
+
+    const legacy = makeSqliteStorage().storage;
+    legacy.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    const off = new NativeSqlSession(legacy, { directWrites: true });
+    await off.exec("INSERT INTO items (id, val) VALUES (1, 'a')");
+    off.commitEvent({ delivery: "d" });
+    const s = shape(legacy);
+    assert.doesNotMatch(s.sql, /without rowid/i);
+    assert.deepEqual(s.indexes, ["_camel_deliveries_at"]);
+    legacy.sql.exec("INSERT INTO _camel_deliveries (id, at) VALUES ('stale', ?)", Date.now() - 3 * DAY);
+    const off2 = new NativeSqlSession(legacy, { directWrites: true });
+    await off2.exec("INSERT INTO items (id, val) VALUES (2, 'b')");
+    off2.commitEvent({ delivery: "d2", deliveriesReady: true, pruneDeliveries: true });
+    assert.deepEqual(ids(legacy), ["d", "d2"], "the shape-agnostic prune also works on the rowid table");
+  });
+
+  it("a duplicate delivery still short-circuits under the DO turn lock with compact receipts", async () => {
+    const { storage } = makeSqliteStorage();
+    storage.sql.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)");
+    storage.sql.exec("CREATE TABLE _camel_deliveries (id TEXT PRIMARY KEY NOT NULL, at INTEGER NOT NULL)");
+    storage.sql.exec("INSERT INTO _camel_deliveries (id, at) VALUES ('before-conversion', ?)", Date.now());
+    const shard = new BotShardDO({ storage }, { WORKERD_COMPACT_DELIVERIES: "1" });
+    const ac = new AbortController();
+    const open = (delivery: string) =>
+      shard.createExecSession({ nativeSql: true, readOnly: false, maxStorageBytes: 1024 * 1024, delivery, directWrites: true });
+
+    const first = open("del-compact");
+    assert.equal(await first.onBeforeExecute!(ac.signal, () => {}), undefined);
+    await first.interceptTool!("sql_exec", { sql: "INSERT INTO items (id, val) VALUES (1, 'committed')" });
+    const result: Record<string, unknown> = {
+      output: [JSON.stringify({ ok: false, error: "handler boom" })],
+      truncated: false,
+      returned: { index: 0, json: true, truncated: false },
+      cpuMs: 1,
+    };
+    await first.onAfterExecute!({ ok: true, result });
+    assert.equal(result.deliveryRecorded, true);
+    await first.onCleanup!();
+    assert.match(shape(storage).sql, /without rowid/i);
+
+    for (const delivery of ["del-compact", "before-conversion"]) {
+      const dup = open(delivery);
+      const shortCircuit = await dup.onBeforeExecute!(ac.signal, () => {});
+      await dup.onCleanup!();
+      assert.equal(shortCircuit?.alreadyDelivered, true, `${delivery} must be seen as delivered`);
+    }
   });
 });

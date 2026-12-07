@@ -61,10 +61,11 @@ export function isPreviewShard(id: string): boolean {
 }
 
 const MAX_TRANSACTIONS = 16;
+// BotShardDO owns this table's shape: with WORKERD_COMPACT_DELIVERIES it is WITHOUT ROWID and has no `at` index, so
+// this side neither adds the index nor prunes by rowid (`id in (...)` works on both shapes).
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
-const DELIVERIES_INDEX = "create index if not exists _camel_deliveries_at on _camel_deliveries (at)";
 const DELIVERIES_KEPT_MS = 7 * 24 * 3600_000;
-const DELIVERIES_PRUNE = "delete from _camel_deliveries where rowid in (select rowid from _camel_deliveries where at < ? limit 250)";
+const DELIVERIES_PRUNE = "delete from _camel_deliveries where id in (select id from _camel_deliveries where at < ? limit 250)";
 const PAGE_CALLS_TABLE =
   "create table if not exists _camel_page_calls (id text primary key not null, args text not null, state text not null, result text, at integer not null)";
 const PAGE_CALLS_INDEX = "create index if not exists _camel_page_calls_at on _camel_page_calls (at)";
@@ -329,7 +330,6 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       if (options.delivery !== undefined) {
         if (!this.hasDeliveriesTable) {
           hostOps.push({ sql: DELIVERIES_TABLE });
-          hostOps.push({ sql: DELIVERIES_INDEX });
         }
         hostOps.push({
           sql: "insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing",
