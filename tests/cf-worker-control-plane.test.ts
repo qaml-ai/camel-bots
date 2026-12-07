@@ -195,7 +195,6 @@ describe("Cloudflare Workers pure control plane", () => {
     const alias = config.alias as Record<string, string>;
     for (const forbidden of [
       "@aws-sdk/client-s3",
-      "@aws-sdk/client-kms",
       "sharp",
       "esbuild",
       "ws",

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { S3Client } from "@aws-sdk/client-s3";
 import { S3ObjectStore } from "../src/storage/object-store.ts";
-import { CompositeTokenVault, KmsTokenVault, LocalTokenVault, VaultError, vaultFromEnv } from "../src/discord/vault.ts";
 import { cloudflareEmailMailer, mailFromEnv, type OutgoingMail } from "../src/api/mail.ts";
 
 test("S3ObjectStore with R2 endpoint uses custom host and path-style SigV4 presigned GET", async () => {
@@ -29,39 +28,6 @@ test("S3ObjectStore with R2 endpoint uses custom host and path-style SigV4 presi
   } finally {
     client.destroy();
   }
-});
-
-test("CompositeTokenVault seals with AES and opens both AES and legacy KMS ciphertexts", async () => {
-  const aes = new LocalTokenVault("ab".repeat(32));
-  const fakeKms = new KmsTokenVault({
-    keyId: "alias/test",
-    client: {
-      send: async (cmd: any) => {
-        if (cmd.constructor.name === "EncryptCommand") {
-          return { CiphertextBlob: Buffer.from(`enc:${cmd.input.EncryptionContext.application}:${Buffer.from(cmd.input.Plaintext).toString("utf8")}`) };
-        }
-        const raw = Buffer.from(cmd.input.CiphertextBlob).toString("utf8");
-        const prefix = `enc:${cmd.input.EncryptionContext.application}:`;
-        if (!raw.startsWith(prefix)) throw new Error("context mismatch");
-        return { Plaintext: Buffer.from(raw.slice(prefix.length), "utf8") };
-      },
-    } as any,
-  });
-
-  const composite = new CompositeTokenVault(aes, fakeKms);
-  const sealedAes = await composite.seal("app-1", "secret-token-1");
-  assert.ok(sealedAes.startsWith("aes:"));
-  assert.equal(await composite.open("app-1", sealedAes), "secret-token-1");
-
-  const legacyKms = await fakeKms.seal("app-2", "legacy-token-2");
-  assert.ok(legacyKms.startsWith("kms:"));
-  assert.equal(await composite.open("app-2", legacyKms), "legacy-token-2");
-
-  await assert.rejects(composite.open("app-3", "other:xyz"), VaultError);
-
-  assert.ok(vaultFromEnv({ TOKEN_ENCRYPTION_KEY: "ab".repeat(32), TOKEN_KMS_KEY_ID: "alias/x" }) instanceof CompositeTokenVault);
-  assert.ok(vaultFromEnv({ TOKEN_KMS_KEY_ID: "alias/x" }) instanceof KmsTokenVault);
-  assert.ok(vaultFromEnv({ TOKEN_ENCRYPTION_KEY: "ab".repeat(32) }) instanceof LocalTokenVault);
 });
 
 test("cloudflareEmailMailer posts to Cloudflare Email Sending API and MAIL=log still overrides", async () => {

@@ -42,11 +42,6 @@ export class NoSuchKey extends Error {
   }
 }
 
-// @aws-sdk/client-kms
-export class KMSClient extends UnsupportedStub {}
-export class EncryptCommand extends UnsupportedStub {}
-export class DecryptCommand extends UnsupportedStub {}
-
 // esbuild
 export function context(): never {
   unavailable("esbuild.context (use WorkerBuilds)");
