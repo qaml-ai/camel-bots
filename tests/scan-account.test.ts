@@ -10,6 +10,7 @@ import { OAuthCounts } from "../src/api/oauth-counts.ts";
 import { MIGRATIONS, migrate, transaction } from "../src/db.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const SCAN_ACCOUNT_URL = "http://bots.test/ops/scan-account";
 const TOKEN = randomBytes(32).toString("base64url");
@@ -35,7 +36,7 @@ test("scan migrations can run while the live auth tables are being written", asy
 test("scan accounts are managed by name through the operator API", async t => {
   const { pool } = await testDatabase();
   const db = pool();
-  const ops = opsHandler({ db, token: TOKEN, node: "scan-account-test" });
+  const ops = opsHandler({ db, token: TOKEN, operator: tokenOperator(TOKEN), node: "scan-account-test" });
   const post = async (body: unknown, token: string | null = TOKEN) => {
     const response = await ops(new Request(SCAN_ACCOUNT_URL, {
       method: "POST",

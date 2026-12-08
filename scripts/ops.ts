@@ -205,9 +205,20 @@ function token(): string {
   return readFileSync(TOKEN_FILE, "utf8").trim();
 }
 
+/**
+ * Writes are not served to the operator token (it only reads): they need a team operator's own ops OAuth access token
+ * (the sign-in the camelBots ops MCP uses), given in CAMEL_BOTS_OPS_OAUTH_TOKEN for that one command.
+ */
+function writeToken(): string {
+  const given = process.env.CAMEL_BOTS_OPS_OAUTH_TOKEN?.trim();
+  if (!given) die("Changes need your own ops sign-in: set CAMEL_BOTS_OPS_OAUTH_TOKEN to an ops OAuth access token, or use the camelBots ops MCP's tool for this change. The operator token only reads.");
+  return given;
+}
+
 async function get(path: string, init: { method: string; body: unknown } | null = null, timeoutMs = 60_000): Promise<any> {
+  const bearer = init && init.method !== "GET" ? writeToken() : token();
   const response = await fetch(new URL(`/ops/${path}`, base), {
-    headers: { authorization: `Bearer ${token()}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs),
+    headers: { authorization: `Bearer ${bearer}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs),
     ...(init ? { method: init.method, body: JSON.stringify(init.body) } : {}),
   });
   const body = await response.json().catch(() => null) as any;

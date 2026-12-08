@@ -16,6 +16,7 @@ import { PRIVACY_URL } from "../src/shared/legal.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import type { BotManifest } from "../src/types.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const OWNER = "300000000000000001", EDITOR = "300000000000000002", STRANGER = "300000000000000003";
 const APP = "500000000000000001", BOT = "private-bot-id", GUILD = "100000000000000001";
@@ -533,7 +534,7 @@ test("removal clears other servers after a move to an own app, including the ope
     await directory.bind(BOT, GUILD, "all");
     await db.query("insert into bot_public_servers (bot, guild, added_by) values ($1, $2, $3)", [BOT, GUILD, STRANGER]);
     await directory.setApp(BOT, APP);
-    const ops = opsHandler({ db, token: "test", publicLinks: links });
+    const ops = opsHandler({ db, token: "test", operator: tokenOperator("test"), publicLinks: links });
     const operate = (verb: string, body = {}) => ops(new Request(`${origin}/ops/public-links/${BOT}/${verb}`, {
       method: "POST", headers: { authorization: "Bearer test", "content-type": "application/json" }, body: JSON.stringify(body),
     }));

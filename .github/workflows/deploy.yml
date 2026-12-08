@@ -35,18 +35,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
+    # Secrets are set per step, only where a step needs them: never on a step that installs packages (their
+    # lifecycle scripts run there), and never at job level.
     env:
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: "${{ env.SHA }}"
           fetch-depth: 0
       - name: Require tested tree for manual deploy
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const reuse = require('./scripts/ci-reuse.cjs');
@@ -55,7 +56,7 @@ jobs:
             }
       - name: Find last successful deployment
         id: deployed
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             for await (const { data } of github.paginate.iterator(github.rest.actions.listWorkflowRuns, {
@@ -117,17 +118,22 @@ jobs:
           if [ "$DEPLOY_VOICE" = "true" ] || grep -qE '^(voice-worker/|src/app/voice-v2/)' <<< "$CHANGED"; then
             echo "voice=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: steps.changes.outputs.skip != 'true'
         with:
           node-version: "24"
           cache: npm
       - name: Install dependencies and build web SPA assets
         if: steps.changes.outputs.skip != 'true'
+        env:
+          DEPLOY_WORKERD: ${{ steps.changes.outputs.workerd }}
+          DEPLOY_VOICE: ${{ steps.changes.outputs.voice }}
         run: |
           npm ci --prefer-offline --no-audit --no-fund
           npm --prefix web ci --prefer-offline --no-audit --no-fund
           npm --prefix cloudflare-worker ci --prefer-offline --no-audit --no-fund
+          if [ "$DEPLOY_WORKERD" = "true" ]; then npm --prefix workerd ci --prefer-offline --no-audit --no-fund; fi
+          if [ "$DEPLOY_VOICE" = "true" ]; then npm --prefix voice-worker ci --prefer-offline --no-audit --no-fund; fi
           npm --prefix web run build
       # Workers have no node:fs, so Deploy applies pending Postgres migrations before the first `wrangler deploy`:
       # one transaction under the migrations' advisory lock (src/db.ts), a no-op when nothing is pending, and a
@@ -146,17 +152,19 @@ jobs:
       - name: Deploy camel-bots-workerd (BotShardDO)
         if: steps.changes.outputs.skip != 'true' && steps.changes.outputs.workerd == 'true'
         working-directory: workerd
-        run: |
-          npm ci --prefer-offline --no-audit --no-fund
-          npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy
       - name: Deploy camel-bots-voice (isolated Discord Voice container)
         if: steps.changes.outputs.skip != 'true' && steps.changes.outputs.voice == 'true'
         working-directory: voice-worker
-        run: |
-          npm ci --prefer-offline --no-audit --no-fund
-          npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy
       - name: Upload templates bundle
         if: steps.changes.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.deploy_templates)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npm run templates:bundle
       - name: Generate embedded Worker assets
         if: steps.changes.outputs.skip != 'true'
@@ -164,6 +172,8 @@ jobs:
       - name: Deploy camel-bots-worker (pure Workers + DOs control plane)
         if: steps.changes.outputs.skip != 'true'
         working-directory: cloudflare-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         # RELEASE_SHA: the commit this version runs, which the ops tick records as node_started (the health tool's
         # nodes and last_deploy; src/ops/tick.ts).
         run: npx wrangler deploy --var "RELEASE_SHA:${{ steps.changes.outputs.deployed_sha }}"
@@ -185,7 +195,7 @@ jobs:
         run: |
           mkdir -p /tmp/deployed-sha
           printf '%s\n' "${{ steps.changes.outputs.deployed_sha }}" > /tmp/deployed-sha/sha
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: deployed-sha-${{ steps.changes.outputs.deployed_sha }}
           path: /tmp/deployed-sha/sha

@@ -30,6 +30,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const { pool } = await testDatabase(), db = pool();
 const camelRun = await fakeCamelRun();
@@ -202,7 +203,7 @@ test("concurrent applications cannot claim the same code, including reward code 
   const results = await Promise.allSettled([f.apply(), f.service.apply(other, input)]);
   assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
   assert.equal((results.find(r => r.status === "rejected") as PromiseRejectedResult).reason.code, "code_taken");
-  const ops = opsHandler({ db, token: "test-token", creators: f.service });
+  const ops = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), creators: f.service });
   const res = await ops(new Request("https://test/ops/reward/code/new", { method: "POST", headers: { authorization: "Bearer test-token" }, body: JSON.stringify({ code: "SKY" }) }));
   assert.equal(res?.status, 409);
 });
@@ -656,7 +657,7 @@ test("a creator can keep using the builder past the standard dollar without an a
 
 test("operator budgets retain creator allowances, higher personal budgets and reset both buckets", async () => {
   const f = await fixture(); await f.approve();
-  const handle = opsHandler({ db, token: "test-token", credits, aiDailyUsd: 1, creators: f.service });
+  const handle = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), credits, aiDailyUsd: 1, creators: f.service });
   for (const [usd, daily] of [[2, 5], [8, 8], [null, 5]]) {
     const response = await handle(new Request("https://test/ops/budget", { method: "POST", headers: { authorization: "Bearer test-token" },
       body: JSON.stringify({ user: f.user, usd, author: "Miguel" }) }));
@@ -671,7 +672,7 @@ test("operator budgets retain creator allowances, higher personal budgets and re
 test("the operator budget reports the monthly pool for free accounts, creators and paid plans", async () => {
   const monthly = new EndUserCredits({ ...credits.options, monthlyFreeTier: "on" });
   const f = await fixture({ credits: monthly });
-  const handle = opsHandler({ db, token: "test-token", credits: monthly, aiDailyUsd: 1 });
+  const handle = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), credits: monthly, aiDailyUsd: 1 });
   const budget = async (usd?: number | null) => {
     const headers = { authorization: "Bearer test-token" };
     const response = usd === undefined
@@ -717,7 +718,7 @@ test("operator budget reset records creator limits after a failed post, and a fa
   await f.approve();
   assert.equal((await creatorRow(f.user)).limits_on, false);
   assert.equal((await creatorRow(f.user)).limits_dirty, true);
-  const handle = opsHandler({ db, token: "test-token", credits, aiDailyUsd: 1 });
+  const handle = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), credits, aiDailyUsd: 1 });
   const budget = (usd: number | null) => handle(new Request("https://test/ops/budget", { method: "POST",
     headers: { authorization: "Bearer test-token" }, body: JSON.stringify({ user: f.user, usd, author: "Miguel" }) }));
   assert.equal((await budget(8))?.status, 502);
@@ -959,7 +960,7 @@ test("video and withdrawal routes enforce auth, separate rates and team rejectio
   const rejected = await api.call(`/api/ops/creators/${f.user}`, { action: "reject_video", video: state.videos[0].id, reason: "not_new" });
   assert.equal(rejected.status, 200); assert.equal((await rejected.json()).videos[0].reason, "not_new");
   assert.equal((await api.call(`/api/ops/creators/${f.user}`, { action: "reject_video" })).status, 400);
-  const ops = opsHandler({ db, token: "test-token", creators: f.service });
+  const ops = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), creators: f.service });
   const decision = await ops(new Request("https://test/ops/creators", { method: "POST", headers: { authorization: "Bearer test-token" },
     body: JSON.stringify({ user: f.user, action: "reject_video", video: state.videos[1].id, author: "Operator" }) }));
   assert.equal(decision?.status, 200); assert.equal((await decision!.json()).status, "ended");
@@ -1471,7 +1472,7 @@ test("both ops APIs accept missing_basics for applications and weekly videos and
   assert.deepEqual(VIDEO_REASONS, [...DECLINE_REASONS, "not_new", "not_yours"]);
   const words = "It's missing some of the basics every video needs. Your creator page lists them.";
   assert.equal(DECLINE_WORDS.missing_basics, words);
-  const f = await fixture(), api = apiFor(f), ops = opsHandler({ db, token: "test-token", creators: f.service });
+  const f = await fixture(), api = apiFor(f), ops = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), creators: f.service });
   const operator = async (body: object) => (await ops(new Request("https://test/ops/creators", { method: "POST", headers: { authorization: "Bearer test-token" },
     body: JSON.stringify({ user: f.user, author: "Operator", ...body }) })))!;
   const web = (body: object) => api.call(`/api/ops/creators/${f.user}`, body);
@@ -1620,7 +1621,7 @@ test("team emails include escaped Discord identities and weekly comparisons, and
 });
 
 test("both ops APIs accept video approval and decision notes and reject missing ids or oversized notes", async () => {
-  const f = await fixture(), api = apiFor(f), ops = opsHandler({ db, token: "test-token", creators: f.service });
+  const f = await fixture(), api = apiFor(f), ops = opsHandler({ db, token: "test-token", operator: tokenOperator("test-token"), creators: f.service });
   const operator = async (body: object) => (await ops(new Request("https://test/ops/creators", { method: "POST", headers: { authorization: "Bearer test-token" },
     body: JSON.stringify({ user: f.user, author: "Operator", ...body }) })))!;
   const web = (body: object) => api.call(`/api/ops/creators/${f.user}`, body);

@@ -2,6 +2,7 @@
   "name": "camel-bots-workerd",
   "main": "src/index.ts",
   "workers_dev": false,
+  "preview_urls": false,
   "compatibility_date": "2026-04-01",
   "observability": {
     "enabled": true,

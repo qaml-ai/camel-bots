@@ -14,6 +14,8 @@ import { DiscordApiError } from "../src/discord/rest.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { readManagerAnswer } from "../src/shared/manager-answer.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const config = {
   owner: "300000000000000001", tenantId: "test", agentId: "agt_v2", apiKey: "test-v2-key",
@@ -597,6 +599,25 @@ test("the v2 browser bridge omits builder_run_failed on spend-limit stops and re
   const genericInitial = await v2Generic.events(null, 0);
   assert.deepEqual(genericInitial.events.map(({ data }) => data.event?.type ?? data.type), ["snapshot", "builder_run_failed", "response"]);
   assert.deepEqual(genericInitial.events[1]?.data.event, { type: "builder_run_failed", requestId: "cm_generic" });
+});
+
+test("BuilderV2.answer records an accepted approval for its person before camelRun has it, and no decline", async () => {
+  const order: string[] = [];
+  const recorded: Array<[string, string, string]> = [];
+  const approvals = { record: async (owner: string, agent: string, input: string) => { order.push("record"); recorded.push([owner, agent, input]); } };
+  const v2 = new BuilderV2(config, async (input, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    order.push(`camelrun:${body.approved}`);
+    return Response.json({
+      id: "run_a", agentId: config.agentId, actor: config.owner, idempotencyKey: "a", startedAt: 1000, status: "running",
+      text: "", output: null, batchedInto: null, usage: { costUsd: 0 }, error: null,
+      inputs: [{ id: "in_rec", toolCallId: "tc", kind: "approval", prompt: { tool: "bot__publish_bot", args: {} }, status: body.approved ? "answered" : "denied", expiresAt: Date.now() + 60_000 }],
+    });
+  }, undefined, approvals);
+  await v2.answer("in_rec", { action: "accept" });
+  await v2.answer("in_rec", { action: "decline" });
+  assert.deepEqual(order, ["record", "camelrun:true", "camelrun:false"]);
+  assert.deepEqual(recorded, [[config.owner, config.agentId, "in_rec"]]);
 });
 
 test("BuilderV2.answer sends owner actor, sendManagerNotice opts out of superseding, and input_expired suppresses builder_run_failed", async () => {
@@ -1303,7 +1324,7 @@ test("v2 builder tools omit version on publish_bot and tolerate strict-mode null
   assert.equal(allowsNull(byName.get("preview_transcript")!.before), true);
 
   // publish_bot with blank label "" and with null label/summary both release saved code (version: undefined, label: undefined).
-  const approval = { approval: { input: "in_pub", by: { id: config.owner }, at: Date.now() } };
+  const approval = { approval: { input: await relayedApproval(db, config.owner, "in_pub"), by: { id: config.owner }, at: Date.now() } };
   const pubBlank = await rpc("tools/call", { name: "publish_bot", arguments: { bot, summary: "Fix commands", label: "" }, _meta: { "agent-runtime/idempotencyKey": "pub-blank" } }, approval);
   assert.notEqual(pubBlank.result?.isError, true, JSON.stringify(pubBlank));
   const pubNull = await rpc("tools/call", { name: "publish_bot", arguments: { bot, summary: null, label: null }, _meta: { "agent-runtime/idempotencyKey": "pub-null" } }, approval);
@@ -1312,6 +1333,17 @@ test("v2 builder tools omit version on publish_bot and tolerate strict-mode null
     { bot, version: undefined, user: config.owner, label: undefined },
     { bot, version: undefined, user: config.owner, label: undefined },
   ]);
+  // An approval camelRun signed for the person that camel-bots never relayed for them (an answer sent to camelRun
+  // with the tenant key alone) approves nothing.
+  const unrelayed = { approval: { input: "in_not_relayed", by: { id: config.owner }, at: Date.now() } };
+  const pubUnrelayed = await rpc("tools/call", { name: "publish_bot", arguments: { bot, summary: "Sneak" }, _meta: { "agent-runtime/idempotencyKey": "pub-unrelayed" } }, unrelayed);
+  assert.equal(pubUnrelayed.result?.isError, true, JSON.stringify(pubUnrelayed));
+  assert.match(pubUnrelayed.result!.content![0]!.text, /own approval/);
+  // Relayed for someone else: still not this person's approval.
+  const othersInput = await relayedApproval(db, "someone-else", "in_someone_else");
+  const pubOthers = await rpc("tools/call", { name: "publish_bot", arguments: { bot, summary: "Sneak" }, _meta: { "agent-runtime/idempotencyKey": "pub-others" } }, { approval: { input: othersInput, by: { id: config.owner }, at: Date.now() } });
+  assert.equal(pubOthers.result?.isError, true, JSON.stringify(pubOthers));
+  assert.equal(released.length, 2);
 
   // list_channels with guild: "" or guild: null lists servers cleanly instead of failing.
   for (const guild of ["", null]) {
@@ -1727,7 +1759,7 @@ test("v2 publish_bot hides owner webhooks from collaborators and waits while man
     opts: { key?: string; req?: string; approved?: boolean } = {},
   ) => {
     const claims: Record<string, unknown> = { req: opts.req ?? "run_user" };
-    if (opts.approved) claims.approval = { input: "in_ok", by: { id: who.owner }, at: Date.now() };
+    if (opts.approved) claims.approval = { input: await relayedApproval(db, who.owner), by: { id: who.owner }, at: Date.now() };
     const token = await runtime.token({
       agent: who.agent, subject: who.owner, actor: who.owner,
       tenant: config.tenantId, context: { builder: "user" },
@@ -1904,7 +1936,7 @@ test("syncV2AgentDefinition skips superseded userAgentKey, commitV1HistoryRestor
 
   // 3. POST /ops/builder-v1/restore { mode: "retire" } guards & succeeds
   const opsToken = "ops-secret-test-token";
-  const handleOps = opsHandler({ db, token: opsToken, builder });
+  const handleOps = opsHandler({ db, token: opsToken, operator: tokenOperator(opsToken), builder });
   const callRetire = (agentId: string) =>
     handleOps(
       new Request(`${publicUrl}/ops/builder-v1/restore`, {

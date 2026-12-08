@@ -54,7 +54,7 @@ let seq = 1;
 /** One forwarded gateway dispatch, as the gateway Durable Objects post it. */
 async function dispatch(envelope: Partial<GatewayDispatchEnvelope> & Pick<GatewayDispatchEnvelope, "type" | "data">): Promise<{ dedupKey: string; routedEvents: number }> {
   const res = await handleWorkerRequest(
-    new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+    new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-secret": "gw-routing" },
       body: JSON.stringify({ source: "shared", shardId: 0, totalShards: 1, receivedAt: Date.now(), meta: { session: "sess-1", seq: seq++ }, ...envelope }),

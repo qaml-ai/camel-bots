@@ -25,7 +25,6 @@ import {
 export interface SchedulerDoEnv {
   INTERNAL_SECRET?: string;
   DISPATCH_SERVICE?: FetcherLike;
-  WORKER_ORIGIN?: string;
 }
 
 const MIN_COALESCED_DELAY_MS = 7_500;
@@ -51,19 +50,17 @@ export class SchedulerDO {
   readonly #ctx: DurableObjectStateLike;
   readonly #env: SchedulerDoEnv;
   readonly #now: () => number;
-  readonly #fetchImpl: typeof globalThis.fetch;
   readonly #recentSetAlarms: number[] = [];
   #armedAt: number | null | undefined = undefined;
 
   constructor(
     ctx: DurableObjectStateLike,
     env: SchedulerDoEnv,
-    options: { now?: () => number; fetch?: typeof globalThis.fetch } = {},
+    options: { now?: () => number } = {},
   ) {
     this.#ctx = ctx;
     this.#env = env;
     this.#now = options.now ?? Date.now;
-    this.#fetchImpl = options.fetch ?? globalThis.fetch;
   }
 
   #pruneRecent(now: number): void {
@@ -155,15 +152,12 @@ export class SchedulerDO {
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (this.#env.INTERNAL_SECRET) headers["x-internal-secret"] = this.#env.INTERNAL_SECRET;
     try {
-      const res = this.#env.DISPATCH_SERVICE
-        ? await this.#env.DISPATCH_SERVICE.fetch("https://internal/_internal/scheduler/tick", {
-            method: "POST",
-            headers,
-          })
-        : await this.#fetchImpl(
-            `${(this.#env.WORKER_ORIGIN ?? "https://bots.camelai.com").replace(/\/$/, "")}/_internal/scheduler/tick`,
-            { method: "POST", headers },
-          );
+      // `/_internal/*` is served only through the service binding, never on the public hostname.
+      if (!this.#env.DISPATCH_SERVICE) throw new Error("DISPATCH_SERVICE binding missing");
+      const res = await this.#env.DISPATCH_SERVICE.fetch("https://internal/_internal/scheduler/tick", {
+        method: "POST",
+        headers,
+      });
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         throw new Error(`HTTP ${res.status}: ${text.slice(0, 120)}`);

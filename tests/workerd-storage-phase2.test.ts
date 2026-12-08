@@ -246,9 +246,9 @@ test("Stage 2.2: WorkerdBotStore sole storage backend, zero bot_owners rows, des
   const statusBody = (await statusRes!.json()) as { backend: string; shards: number };
   assert.deepEqual(statusBody, { backend: "workerd", shards: 3 });
 
-  // Removed legacy migration endpoints return 405
+  // Removed legacy migration endpoints: the operator token can't POST at all (401), nor reach them
   const migrateRes = await ops(new Request("http://localhost/ops/storage/migrate", { method: "POST", headers: authHeaders }));
-  assert.equal(migrateRes?.status, 405);
+  assert.equal(migrateRes?.status, 401);
 
   // Concurrent opens share the same WorkerdBotDatabase and serialize turns
   const handles = await Promise.all([store.open(botId), store.open(botId), store.open(botId)]);

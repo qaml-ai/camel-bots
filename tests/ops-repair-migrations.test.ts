@@ -9,6 +9,7 @@ import type { MigrationRepair, RepairView } from "../src/app/migration-repair.ts
 import { opsHandler } from "../src/ops/api.ts";
 import { createOpsMcp } from "../src/ops/mcp.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
@@ -39,11 +40,11 @@ const one = async (sql: string, params: unknown[] = []) => (await db.query(sql, 
 
 test("the operator API: 503 without the repair, POST only, a bot unless it's a dry run, and an applied repair recorded", async () => {
   const token = "ops-test-token-for-repairs";
-  const call = (method: string, body?: unknown, handle = opsHandler({ db, token, migrationRepair: repair }), path = "repair/migrations") => handle(new Request(`https://bots.example/ops/${path}`, {
+  const call = (method: string, body?: unknown, handle = opsHandler({ db, token: token, operator: tokenOperator(token), migrationRepair: repair }), path = "repair/migrations") => handle(new Request(`https://bots.example/ops/${path}`, {
     method, headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
   })).then(async response => ({ status: response!.status, body: await response!.json() }));
 
-  assert.deepEqual(await call("POST", { dryRun: true }, opsHandler({ db, token })), { status: 503, body: { error: "the migration repair is off on this node" } });
+  assert.deepEqual(await call("POST", { dryRun: true }, opsHandler({ db, token: token, operator: tokenOperator(token) })), { status: 503, body: { error: "the migration repair is off on this node" } });
   assert.equal((await call("GET")).status, 405);
   assert.equal((await call("POST", { dryRun: true }, undefined, "repair/other")).status, 404);
   for (const body of [{}, { dryRun: false }, { bot: "  " }, { bot: 5, dryRun: true }, { bot: "stepsbot", dryRun: "yes" }, { bot: "stepsbot", reason: "x".repeat(1001) }, [1]]) {
@@ -140,7 +141,7 @@ test("the ops MCP's repair_migrations: only the operators ban is for, a reason r
 
 test("given steps: the operator API passes them through for one bot byte for byte, refuses a bad list or steps without a bot, and records the counts", async () => {
   const token = "ops-test-token-for-repairs";
-  const call = (body: unknown) => opsHandler({ db, token, migrationRepair: repair })(new Request("https://bots.example/ops/repair/migrations", {
+  const call = (body: unknown) => opsHandler({ db, token: token, operator: tokenOperator(token), migrationRepair: repair })(new Request("https://bots.example/ops/repair/migrations", {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
   })).then(async response => ({ status: response!.status, body: await response!.json() }));
   const [askedBefore, scansBefore] = [asked.length, scans];

@@ -6,6 +6,7 @@ import { AGENT_FILE_PATH, CamelRunError, type EventFrame, type RequestRecord } f
 import { BuilderReadUnavailable, readBuilder } from "./builder-read.ts";
 import { BUILDER_BUCKET, LocalCreditError, creditError, type EndUserCredits } from "./credits.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import type { BuilderApprovals } from "./builder-approvals.ts";
 
 /** Default per-agent compaction threshold in input tokens for CamelRun v2 builder/worker agents. */
 export const V2_COMPACT_THRESHOLD_TOKENS = 36_000;
@@ -426,16 +427,18 @@ export class BuilderV2 {
   private readonly baseUrl: string;
   private readonly fetcher: typeof fetch;
   private readonly credits?: EndUserCredits;
+  private readonly approvals?: Pick<BuilderApprovals, "record">;
   private readonly agentPath: string;
   private readonly runKeys = new Map<string, string>();
   private repo?: { repoId: string; branch: string };
 
-  constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch, credits?: EndUserCredits) {
+  constructor(config: BuilderV2Config, fetcher: typeof fetch = fetch, credits?: EndUserCredits, approvals?: Pick<BuilderApprovals, "record">) {
     this.config = config;
     this.publicAgentId = config.legacyAgentId ?? config.agentId;
     this.baseUrl = v2RuntimeUrl(config);
     this.fetcher = fetcher;
     this.credits = credits;
+    this.approvals = approvals;
     this.agentPath = "/agents/" + encodeURIComponent(config.agentId);
   }
 
@@ -655,6 +658,8 @@ export class BuilderV2 {
         content = (content.answers as Record<string, unknown>)[question];
       }
     }
+    // Recorded first: the approved tool call checks it (BuilderApprovals), and may run as soon as camelRun has the answer.
+    if (answer.action === "accept") await this.approvals?.record(this.config.owner, this.config.agentId, id);
     const run = await this.call<V2Run>(this.agentPath + "/inputs/" + encodeURIComponent(id), {
       approved: answer.action === "accept", answer: content, actor: this.config.owner, wait: false,
     }, signal);

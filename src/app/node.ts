@@ -107,7 +107,7 @@ import { publicTextPreview } from "./public-text-preview.ts";
 import { recordCapObserved, setCapObservedSink } from "../storage/cap-observed.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, registerOpsAnalyticsSink, routeOf } from "../ops/events.ts";
 import { AnalyticsSink, CfAnalyticsClient, ClickHouseClient, ensureClickHouseSchema, registerClickHouseReader, safeClickHouseUrl, type CfAnalyticsConfig, type ClickHouseConfig } from "../analytics/index.ts";
-import { opsHandler } from "../ops/api.ts";
+import { oauthOperator, opsHandler } from "../ops/api.ts";
 import { Bans } from "./bans.ts";
 import { MigrationRepair } from "./migration-repair.ts";
 import { AlarmRepair } from "./alarm-repair.ts";
@@ -260,9 +260,10 @@ export interface NodeConfig {
    * `mcpSupportUsers` (OPS_MCP_SUPPORT_USERS) allows support replies and verified purchase repair: off by default.
    * `adminToken` (OPS_ADMIN_TOKEN) serves the separate write-capable MCP endpoint at /ops/admin/mcp.
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
-   * each (src/ops/read-tokens.ts).
+   * each (src/ops/read-tokens.ts). `token` only reads: writes need `operator`, a team operator's ops OAuth sign-in,
+   * which defaults to the OAuth server's (src/ops/api.ts `oauthOperator`; tests give their own).
    */
-  ops?: { token?: string; adminToken?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  ops?: { token?: string; operator?: (authorization: string | null) => Promise<string | null>; adminToken?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
   /**
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
@@ -1000,6 +1001,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let scanLogin: ReturnType<typeof createScanLogin>;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
+  let opsOperator: ((authorization: string | null) => Promise<string | null>) | undefined;
   // With the web API: what the team reads a bot's code with (src/ops/bot-code.ts).
   let publicLinks: PublicLinks | undefined;
   // The team's bans (src/app/bans.ts), for the operator API and the ops MCP's `ban` tool.
@@ -1190,6 +1192,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (config.web.scanLogin) scanLogin = createScanLogin(db, auth, config.web.scanLogin, team, config.node);
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
+    opsOperator = oauthOperator(oauth);
     opsMcp = createOpsMcp({ db, oauth, team, gptCostMultiplier: credits.gptCostMultiplier, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
@@ -1277,7 +1280,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...config.promptCategories,
     })
     : undefined;
-  const ops = opsHandler({ db, pictures: pagePictures, ...(imageAssets ? { imageAssets } : {}), ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(alarmRepair ? { alarmRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, ...(builder ? { builder } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(imageAssets ? { imageAssets } : {}), ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), ...(migrationRepair ? { migrationRepair } : {}), ...(alarmRepair ? { alarmRepair } : {}), ...(sourceRepair ? { sourceRepair } : {}), storage: workerdStore, ...(builder ? { builder } : {}), token: config.ops?.token, ...(config.ops?.operator ?? opsOperator ? { operator: config.ops?.operator ?? opsOperator } : {}), camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     adminToken: config.ops?.adminToken, readTokens: config.ops?.readTokens, scanLogin: config.web?.scanLogin,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}) });
   const route = async (request: Request): Promise<Response> => {

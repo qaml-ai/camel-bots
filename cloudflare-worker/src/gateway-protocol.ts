@@ -741,113 +741,70 @@ export class BoundedDispatchQueue {
   }
 }
 
+/**
+ * The gateway reaches the control plane only through the `DISPATCH_SERVICE` self-binding: `/_internal/*` is not
+ * served on public hostnames. Without the binding the reporters do nothing and the apps fetcher is absent.
+ */
 export interface GatewayReporterEnv {
   INTERNAL_SECRET?: string;
-  WORKER_ORIGIN?: string;
-  DISPATCH_URL?: string;
-  APP_STATUS_URL?: string;
-  APPS_RECONCILE_URL?: string;
   DISPATCH_SERVICE?: FetcherLike;
 }
 
-export function createStatusReporter(
-  env: GatewayReporterEnv,
-  fetchImpl: typeof fetch = fetch,
-): (event: SharedGatewayStatusEvent) => Promise<void> {
+function internalHeaders(env: GatewayReporterEnv, json: boolean): Record<string, string> {
+  const headers: Record<string, string> = json ? { "content-type": "application/json" } : {};
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+  return headers;
+}
+
+export function createStatusReporter(env: GatewayReporterEnv): (event: SharedGatewayStatusEvent) => Promise<void> {
   return async (event) => {
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+    if (!env.DISPATCH_SERVICE) return;
     const body = JSON.stringify({ event: "shared", ...event });
-    if (env.DISPATCH_SERVICE) {
-      const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", { method: "POST", headers, body });
-      await res.arrayBuffer().catch(() => {});
-      if (!res.ok) throw new GatewayForwardError(`DISPATCH_SERVICE rejected shared status ${event.kind} (${res.status})`, res.status);
-      return;
-    }
-    const endpoint =
-      env.APP_STATUS_URL ||
-      (env.WORKER_ORIGIN ? `${env.WORKER_ORIGIN.replace(/\/+$/, "")}/_internal/gateway/app-status` : null);
-    if (!endpoint) return;
-    const res = await fetchImpl(endpoint, { method: "POST", headers, body });
+    const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", {
+      method: "POST", headers: internalHeaders(env, true), body,
+    });
     await res.arrayBuffer().catch(() => {});
-    if (!res.ok) throw new GatewayForwardError(`App status endpoint ${endpoint} rejected shared status ${event.kind} (${res.status})`, res.status);
+    if (!res.ok) throw new GatewayForwardError(`DISPATCH_SERVICE rejected shared status ${event.kind} (${res.status})`, res.status);
   };
 }
 
-export function createAppStatusReporter(
-  env: GatewayReporterEnv,
-  fetchImpl: typeof fetch = fetch,
-): (payload: Record<string, unknown>) => Promise<void> {
+export function createAppStatusReporter(env: GatewayReporterEnv): (payload: Record<string, unknown>) => Promise<void> {
   return async (payload) => {
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
-    const body = JSON.stringify(payload);
-    if (env.DISPATCH_SERVICE) {
-      const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", { method: "POST", headers, body });
-      await res.arrayBuffer().catch(() => {});
-      if (!res.ok) throw new GatewayForwardError(`DISPATCH_SERVICE rejected app-status (${res.status})`, res.status);
-      return;
-    }
-    const endpoint =
-      env.APP_STATUS_URL ||
-      (env.WORKER_ORIGIN ? `${env.WORKER_ORIGIN.replace(/\/+$/, "")}/_internal/gateway/app-status` : null);
-    if (!endpoint) return;
-    const res = await fetchImpl(endpoint, { method: "POST", headers, body });
+    if (!env.DISPATCH_SERVICE) return;
+    const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/app-status", {
+      method: "POST", headers: internalHeaders(env, true), body: JSON.stringify(payload),
+    });
     await res.arrayBuffer().catch(() => {});
-    if (!res.ok) throw new GatewayForwardError(`App status endpoint ${endpoint} rejected update (${res.status})`, res.status);
+    if (!res.ok) throw new GatewayForwardError(`DISPATCH_SERVICE rejected app-status (${res.status})`, res.status);
   };
 }
 
-export function createDispatchForwarder(
-  env: GatewayReporterEnv,
-  fetchImpl: typeof fetch = fetch,
-): (envelope: GatewayDispatchEnvelope) => Promise<void> {
+export function createDispatchForwarder(env: GatewayReporterEnv): (envelope: GatewayDispatchEnvelope) => Promise<void> {
   return async (envelope) => {
     if (!FORWARDED_GATEWAY_EVENTS.has(envelope.type)) return;
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
-    const body = JSON.stringify(trimGatewayEnvelope(envelope));
-
-    if (env.DISPATCH_SERVICE) {
-      const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/dispatch", {
-        method: "POST",
-        headers,
-        body,
-      });
-      await res.arrayBuffer().catch(() => {});
-      if (!res.ok) {
-        throw new GatewayForwardError(`DISPATCH_SERVICE rejected ${envelope.type} (${res.status})`, res.status);
-      }
-      return;
-    }
-
-    const endpoint =
-      env.DISPATCH_URL ||
-      (env.WORKER_ORIGIN ? `${env.WORKER_ORIGIN.replace(/\/+$/, "")}/_internal/gateway/dispatch` : null);
-    if (!endpoint) return;
-
-    const res = await fetchImpl(endpoint, { method: "POST", headers, body });
+    if (!env.DISPATCH_SERVICE) return;
+    const res = await env.DISPATCH_SERVICE.fetch("https://internal/_internal/gateway/dispatch", {
+      method: "POST",
+      headers: internalHeaders(env, true),
+      body: JSON.stringify(trimGatewayEnvelope(envelope)),
+    });
     await res.arrayBuffer().catch(() => {});
     if (!res.ok) {
-      throw new GatewayForwardError(`Dispatch endpoint ${endpoint} rejected ${envelope.type} (${res.status})`, res.status);
+      throw new GatewayForwardError(`DISPATCH_SERVICE rejected ${envelope.type} (${res.status})`, res.status);
     }
   };
 }
 
 export function createAppsFetcher(
   env: GatewayReporterEnv,
-  fetchImpl: typeof fetch = fetch,
 ): ((bucketIndex: number, bucketCount: number) => Promise<PoolAppsSnapshot>) | undefined {
-  if (!env.DISPATCH_SERVICE && !env.APPS_RECONCILE_URL) return undefined;
+  const service = env.DISPATCH_SERVICE;
+  if (!service) return undefined;
   return async (bucketIndex, bucketCount) => {
-    const headers: Record<string, string> = {};
-    if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
     const query = `pool=${bucketIndex}&poolCount=${bucketCount}`;
-
-    const res = env.DISPATCH_SERVICE
-      ? await env.DISPATCH_SERVICE.fetch(`https://internal/_internal/gateway/apps?${query}`, { method: "GET", headers })
-      : await fetchImpl(`${env.APPS_RECONCILE_URL!}?${query}`, { method: "GET", headers });
-
+    const res = await service.fetch(`https://internal/_internal/gateway/apps?${query}`, {
+      method: "GET", headers: internalHeaders(env, false),
+    });
     if (!res.ok) throw new Error(`Failed to fetch apps for bucket ${bucketIndex} (${res.status})`);
     const body = (await res.json()) as PoolAppSpec[] | PoolAppsSnapshot;
     if (Array.isArray(body)) return { apps: body, unresolved: [], complete: false };

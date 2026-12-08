@@ -11,8 +11,9 @@
  *    It is a guardrail for honest mistakes (a pasted migration, a stray `delete`), not a parser: never rely on it alone.
  *
  * Rows are fetched through a portal capped at max_rows + 1, so a `select *` of a big table never loads into memory, and
- * the answer is cut at ~256 KB. Secret-looking columns are redacted whole; every other string goes through
- * `redactSecrets`. The audit (ops_events `ops_sql`) is the caller's, on the main read-write pool: this login can't write it.
+ * the answer is cut at ~256 KB. Secret-looking columns are redacted whole, by the output name and by the table column a
+ * result column is read from (so `select token as t` is redacted too); every other string goes through `redactSecrets`.
+ * A value computed from a secret column (`token || ''`) has no source column: only the login's grants can stop that. The audit (ops_events `ops_sql`) is the caller's, on the main read-write pool: this login can't write it.
  */
 
 import pg from "pg";
@@ -24,6 +25,8 @@ import { redactSecrets } from "./events.ts";
 const READING = new Set(["select", "with", "explain", "table", "values", "show"]);
 /** Column (and JSON key) names whose values are never shown. */
 export const SECRET_COLUMN = /(token|secret|password|passwd|api_?key|private|cipher|encrypted|session|cookie|credential|refresh|access_key|signature|hash)/i;
+/** Table columns whose values are secret although their names aren't (`table.column`): a session row's id is its cookie. */
+export const SECRET_SOURCE_COLUMNS: ReadonlySet<string> = new Set(["sessions.id"]);
 /** The answer's cap, in JSON characters: trailing rows past it are dropped (truncated). */
 export const SQL_RESULT_CHARS = 256 * 1024;
 /** One value's cap, so a single huge text or bytea can't take the whole answer. */
@@ -138,6 +141,22 @@ class CappedQuery extends pg.Query {
   }
 }
 
+/**
+ * The table column each result field is read from, by the field's table and column OIDs (undefined for a computed
+ * one). Looked up in the same read-only transaction, after the rows: an alias can rename a column, not change these.
+ */
+async function sourceColumns(client: pg.PoolClient, fields: readonly pg.FieldDef[]): Promise<Array<{ table: string; column: string } | undefined>> {
+  const read = fields.map(field => field.tableID > 0 && field.columnID > 0);
+  if (!read.some(Boolean)) return fields.map(() => undefined);
+  const tables = fields.map(field => field.tableID), columns = fields.map(field => field.columnID);
+  const { rows } = await client.query<{ t: string; c: number; relname: string; attname: string }>(
+    `select a.attrelid::int8::text as t, a.attnum::int as c, r.relname, a.attname
+       from pg_catalog.pg_attribute a join pg_catalog.pg_class r on r.oid = a.attrelid
+       join unnest($1::int8[], $2::int4[]) as f(t, c) on a.attrelid = f.t::oid and a.attnum = f.c`, [tables, columns]);
+  const named = new Map(rows.map(row => [`${row.t}:${row.c}`, { table: row.relname, column: row.attname }]));
+  return fields.map((field, index) => read[index] ? named.get(`${field.tableID}:${field.columnID}`) : undefined);
+}
+
 export interface SqlResult extends Record<string, unknown> {
   columns: string[];
   rows: Record<string, unknown>[];
@@ -177,7 +196,12 @@ export async function runReadOnlySql(db: Db, query: string, maxRows: number): Pr
       seen.set(field.name, times);
       return times === 1 ? field.name : `${field.name}_${times}`;
     });
-    const secret = fields.map(field => SECRET_COLUMN.test(field.name));
+    const sources = await sourceColumns(client, fields);
+    const secret = fields.map((field, index) => {
+      if (SECRET_COLUMN.test(field.name)) return true;
+      const source = sources[index];
+      return source !== undefined && (SECRET_COLUMN.test(source.column) || SECRET_SOURCE_COLUMNS.has(`${source.table}.${source.column}`));
+    });
     const rows: Record<string, unknown>[] = [];
     let truncated = capped.suspended || (result?.rows?.length ?? 0) > maxRows;
     let chars = JSON.stringify(columns).length + 200;

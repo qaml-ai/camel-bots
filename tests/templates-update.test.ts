@@ -22,6 +22,7 @@ import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
 import { formsModule, PLAIN } from "./templates-pages-rig.ts";
 import { currentRelease } from "../scripts/templates-released.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 const pool = new LocalWorkerdExec();
@@ -635,7 +636,7 @@ test("dryRun and the ops route page three bots two at a time without writes or l
   t.after(() => { w.db.query = query; });
   // The dry run reads each bot as apply does (load, then fit's bundle for one that would move).
   const plans = t.mock.method(w.service as unknown as { load(bot: string, mode: string): Promise<unknown> }, "load");
-  const handler = opsHandler({ db: w.db, token: "test-ops", templateUpdates: w.service });
+  const handler = opsHandler({ db: w.db, token: "test-ops", operator: tokenOperator("test-ops"), templateUpdates: w.service });
   const page = async (params: string) => {
     const response = await handler(new Request(`https://bots.example/ops/template-updates?${params}`, { headers: { authorization: "Bearer test-ops" } }));
     assert.equal(response!.status, 200);

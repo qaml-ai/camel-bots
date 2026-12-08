@@ -12,6 +12,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const APP = "500000000000000001";
 const REDIRECT = "https://claude.ai/api/mcp/auth_callback";
@@ -48,7 +49,7 @@ const node: BotsNode = await createNode({
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  ops: { watch: false, mcpUsers: [MIGUEL.id], token: OPERATOR, readTokens: [READ] },
+  ops: { watch: false, mcpUsers: [MIGUEL.id], token: OPERATOR, operator: tokenOperator(OPERATOR), readTokens: [READ] },
 });
 after(async () => {
   await node.crash().catch(() => {});

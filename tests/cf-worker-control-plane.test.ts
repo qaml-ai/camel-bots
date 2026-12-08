@@ -876,6 +876,50 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(await res.json(), { type: 1 });
   });
 
+  it("serves /_internal/* only on the service-binding hostname, even with the right secret", async () => {
+    const queries: string[] = [];
+    const db = makeMockDb((sql) => { queries.push(sql); return { rows: [] }; });
+    const env: WorkerEnv = { INTERNAL_SECRET: "gate-secret", TOKEN_ENCRYPTION_KEY: "a".repeat(64), GATEWAY_APP_BUCKETS: "1" };
+    const headers = { "x-internal-secret": "gate-secret", "content-type": "application/json" };
+    const paths: Array<[string, string]> = [
+      ["GET", "/_internal/gateway/apps?pool=0&poolCount=1"],
+      ["GET", "/_internal/gateway/status"],
+      ["POST", "/_internal/gateway/dispatch"],
+      ["POST", "/_internal/gateway/app-status"],
+      ["POST", "/_internal/gateway/shared/reconnect"],
+      ["POST", "/_internal/schedule/dispatch"],
+      ["POST", "/_internal/schedules/claim"],
+      ["POST", "/_internal/scheduler/tick"],
+      ["POST", "/_internal/ops/refresh-spend"],
+      ["POST", "/_internal/voice/join"],
+    ];
+    for (const host of ["bots.camelai.com", "bots-next.camelai.com", "camel-bots-worker.example.workers.dev", "internal.camelai.com"]) {
+      for (const [method, path] of paths) {
+        const res = await handleWorkerRequest(
+          new Request(`https://${host}${path}`, { method, headers, ...(method === "POST" ? { body: "{}" } : {}) }),
+          env, undefined, { db },
+        );
+        assert.equal(res.status, 404, `${method} ${host}${path}`);
+      }
+    }
+    assert.deepEqual(queries, [], "a public /_internal request must not reach the database");
+
+    // The voice Worker and its containers post lost/ended callbacks over the public hostname: still secret-gated.
+    const noSecret = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/voice/callback", { method: "POST", body: "{}" }), env, undefined, { db },
+    );
+    assert.equal(noSecret.status, 403);
+    const callback = await handleWorkerRequest(
+      new Request("https://bots.camelai.com/_internal/voice/callback", { method: "POST", headers, body: "{}" }), env, undefined, { db },
+    );
+    assert.notEqual(callback.status, 403);
+    assert.notEqual(callback.status, 404);
+
+    // Through the binding the same secret still gates every route.
+    const internalDenied = await handleWorkerRequest(new Request("https://internal/_internal/gateway/status"), env);
+    assert.equal(internalDenied.status, 403);
+  });
+
   it("enforces x-internal-secret on /_internal/gateway/* and queries GatewayControlDO statuses + dispatches events", async () => {
     const controlDo = makeMockDoNamespace(async (name) => {
       if (name.startsWith("shared-shard-")) {
@@ -896,12 +940,12 @@ describe("Cloudflare Workers pure control plane", () => {
     };
 
     // Unauthenticated -> 403
-    const denied = await handleWorkerRequest(new Request("https://bots.camelai.com/_internal/gateway/status"), env);
+    const denied = await handleWorkerRequest(new Request("https://internal/_internal/gateway/status"), env);
     assert.equal(denied.status, 403);
 
     // Authenticated GET /_internal/gateway/status
     const statusRes = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/status", {
+      new Request("https://internal/_internal/gateway/status", {
         headers: { "x-internal-secret": "super-secret-internal" },
       }),
       env,
@@ -922,7 +966,7 @@ describe("Cloudflare Workers pure control plane", () => {
 
     // Authenticated POST /_internal/gateway/dispatch
     const dispatchRes = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+      new Request("https://internal/_internal/gateway/dispatch", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -972,7 +1016,7 @@ describe("Cloudflare Workers pure control plane", () => {
     };
 
     const voiceRes = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/voice/join", {
+      new Request("https://internal/_internal/voice/join", {
         method: "POST",
         headers: { "x-internal-secret": "int-sec", "content-type": "application/json" },
         body: JSON.stringify({ guildId: "123", channelId: "456" }),
@@ -990,7 +1034,7 @@ describe("Cloudflare Workers pure control plane", () => {
 
     // When VOICE_SERVICE is absent -> 503
     const noVoiceRes = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/voice/join", {
+      new Request("https://internal/_internal/voice/join", {
         method: "POST",
         headers: { "x-internal-secret": "int-sec" },
       }),
@@ -1118,7 +1162,7 @@ describe("Cloudflare Workers pure control plane", () => {
     // The pull route fails as it does on a database error (the Worker answers 500), so the pool's pull changes nothing.
     await assert.rejects(
       handleWorkerRequest(
-        new Request("https://bots.camelai.com/_internal/gateway/apps?pool=0&poolCount=4", { headers: { "x-internal-secret": "cron-secret" } }),
+        new Request("https://internal/_internal/gateway/apps?pool=0&poolCount=4", { headers: { "x-internal-secret": "cron-secret" } }),
         env,
         undefined,
         { db },
@@ -1144,7 +1188,7 @@ describe("Cloudflare Workers pure control plane", () => {
     const headers = { "content-type": "application/json", "x-internal-secret": "s" };
 
     const refused = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/app-status", {
+      new Request("https://internal/_internal/gateway/app-status", {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -1168,7 +1212,7 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.deepEqual(writes[0]!.params, ["100000000000000001", "Refused intent GUILD_PRESENCES (4014)", (1 << 12) | (1 << 13)]);
 
     const plain = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/shared/reconnect", {
+      new Request("https://internal/_internal/gateway/shared/reconnect", {
         method: "POST",
         headers,
         body: JSON.stringify({ shardId: 0 }),
@@ -1177,7 +1221,7 @@ describe("Cloudflare Workers pure control plane", () => {
     );
     assert.equal(plain.status, 409);
     const fresh = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/shared/reconnect", {
+      new Request("https://internal/_internal/gateway/shared/reconnect", {
         method: "POST",
         headers,
         body: JSON.stringify({ shardId: 0, fresh: true }),
@@ -1194,7 +1238,7 @@ describe("Cloudflare Workers pure control plane", () => {
       ],
     );
     const denied = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/shared/reconnect", { method: "POST", body: "{}" }),
+      new Request("https://internal/_internal/gateway/shared/reconnect", { method: "POST", body: "{}" }),
       env,
     );
     assert.equal(denied.status, 403);
@@ -1210,7 +1254,7 @@ describe("Cloudflare Workers pure control plane", () => {
     const env: WorkerEnv = { INTERNAL_SECRET: "s", TOKEN_ENCRYPTION_KEY: "a".repeat(64), DISCORD_APPLICATION_ID: "123456789012345678", DISCORD_TOKEN: "t" };
     const headers = { "content-type": "application/json", "x-internal-secret": "s" };
     const post = (body: unknown) =>
-      handleWorkerRequest(new Request("https://bots.camelai.com/_internal/gateway/app-status", { method: "POST", headers, body: JSON.stringify(body) }), env, undefined, { db });
+      handleWorkerRequest(new Request("https://internal/_internal/gateway/app-status", { method: "POST", headers, body: JSON.stringify(body) }), env, undefined, { db });
 
     // An app's pool says it reconnected: DiscordApps.setGateway (gateway_state, since on change) and one app_gateway event.
     const gateway = await post({ event: "gateway", applicationId: "100000000000000001", generation: 2, state: "reconnecting", detail: "Discord closed the connection (1006)" });
@@ -1407,6 +1451,19 @@ describe("Cloudflare Workers pure control plane", () => {
     }
     assert.equal(sharedDo.calls.length, 2);
     assert.notEqual(sharedDo.calls[0]!.name, sharedDo.calls[1]!.name);
+  });
+
+  it("OPS_TOKEN only reads the operator API on Workers: every write is refused before any handler runs", async () => {
+    const queries: string[] = [];
+    const db = makeMockDb((sql) => { queries.push(sql); return { rows: [] }; });
+    const env: WorkerEnv = { OPS_TOKEN: "ops-secret", SESSION_SECRET: "test-session-secret-0123456789abcdef", PUBLIC_URL: "https://bots.camelai.com" };
+    for (const path of ["reply", "budget", "ban", "repair/sources", "repair/migrations", "reward/code/new", "dms/pause", "scan-account"]) {
+      const res = await handleWorkerRequest(new Request(`https://bots.camelai.com/ops/${path}`, {
+        method: "POST", headers: { authorization: "Bearer ops-secret", "content-type": "application/json" }, body: "{}",
+      }), env, undefined, { db });
+      assert.ok(res.status === 401 || res.status === 404, `${path}: ${res.status}`);
+    }
+    assert.ok(!queries.some(sql => /insert|update|delete/i.test(sql)), queries.join("\n"));
   });
 
   it("pure-Workers build & typecheck API works with zero native esbuild / child_process", async () => {
@@ -2088,7 +2145,7 @@ describe("Cloudflare Workers pure control plane", () => {
     };
 
     const mkReq = (type: string) =>
-      new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+      new Request("https://internal/_internal/gateway/dispatch", {
         method: "POST",
         headers: { "content-type": "application/json", "x-internal-secret": "gw-voice-sec" },
         body: JSON.stringify({
@@ -2143,7 +2200,7 @@ describe("Cloudflare Workers pure control plane", () => {
       content: "make me a bot",
       attachments: [],
     };
-    const req = new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+    const req = new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-secret": "gw-dm-sec" },
       body: JSON.stringify({ source: "shared", shardId: 0, type: "MESSAGE_CREATE", receivedAt: Date.now(), data: message }),

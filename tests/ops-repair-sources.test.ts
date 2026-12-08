@@ -6,6 +6,7 @@ import { botHistory, recordChange } from "../src/api/bot-changes.ts";
 import { MAX_SOURCE_PATCH_BYTES, MAX_SOURCE_PATCH_FILES, SourceRepair, validateSourcePatch, type SourceRepairDeps } from "../src/app/source-repair.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
@@ -118,7 +119,7 @@ function makeHarness(overrides: {
   };
 
   const sourceRepair = new SourceRepair(deps);
-  const handle = opsHandler({ db, token, sourceRepair, node: "source-repair-test" });
+  const handle = opsHandler({ db, token: token, operator: tokenOperator(token), sourceRepair, node: "source-repair-test" });
   const call = (body: unknown, method = "POST", path = "repair/sources", handler = handle) =>
     handler(new Request(`https://bots.example/ops/${path}`, {
       method,
@@ -160,7 +161,7 @@ test("POST /ops/repair/sources validates inputs, auth, service availability, and
   const { call } = makeHarness();
 
   // 503 when sourceRepair is not wired
-  const noService = await call({ bot: BOT, expectedVersion: 3, patch: { "lib/render.ts": "x" }, reason: "test" }, "POST", "repair/sources", opsHandler({ db, token }));
+  const noService = await call({ bot: BOT, expectedVersion: 3, patch: { "lib/render.ts": "x" }, reason: "test" }, "POST", "repair/sources", opsHandler({ db, token: token, operator: tokenOperator(token) }));
   assert.equal(noService.status, 503);
 
   // 405 on GET

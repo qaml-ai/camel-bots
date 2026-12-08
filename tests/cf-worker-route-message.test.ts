@@ -43,7 +43,7 @@ test("a shared-gateway message in a thread of a bound channel, or mentioning the
     const dispatched: BotEvent[] = [];
     const dispatch = async (raw: RawMessage) => {
       const res = await handleWorkerRequest(
-        new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+        new Request("https://internal/_internal/gateway/dispatch", {
           method: "POST",
           headers: { "content-type": "application/json", "x-internal-secret": "gw-sec" },
           body: JSON.stringify({ source: "shared", shardId: 0, type: "MESSAGE_CREATE", receivedAt: Date.now(), data: raw }),

@@ -5,6 +5,7 @@ import { opsTools } from "../src/ops/mcp.ts";
 import { announcements } from "../src/ops/queries.ts";
 import { DASHBOARDS_ANNOUNCEMENT, VOICE_ANNOUNCEMENT } from "../src/shared/announcements.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 test("announcement readout counts people, excludes the team, and measures each showing's seven days", async () => {
   const { pool } = await testDatabase();
@@ -53,7 +54,7 @@ test("announcement readout counts people, excludes the team, and measures each s
   const tool = opsTools(db, ["team"]).find(tool => tool.name === "announcements")!;
   assert.deepEqual(await tool.run(tool.input.parse({})), { rows });
   assert.deepEqual(await tool.run(tool.input.parse({ team: "true" })), { rows: await announcements(db, ["team"], true) });
-  const handle = opsHandler({ db, token: "test-ops", team: ["team"] });
+  const handle = opsHandler({ db, token: "test-ops", operator: tokenOperator("test-ops"), team: ["team"] });
   const request = (query = "") => new Request(`https://bots.example/ops/announcements${query}`, { headers: { authorization: "Bearer test-ops" } });
   const response = (await handle(request()))!;
   assert.equal(response.status, 200);

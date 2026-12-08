@@ -25,6 +25,7 @@ import type { MessageEvent } from "../src/types.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import { pictureModeration } from "./fixtures/picture-moderation.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const G = "100000000000000001", H = "100000000000000002", C = "200000000000000001", D = "200000000000000002";
 const U = "300000000000000001", APP = "500000000000000001";
@@ -246,7 +247,7 @@ test("preview pictures attach to recorded messages and reuse signed test-channel
 });
 
 test("operator pictures lists rows only; remove deletes storage and audits the row; no block commands", async () => {
-  const w = await fixture(), id = await w.seed(), handler = opsHandler({ db: w.db, pictures: w.pictures, token: "operator-test" });
+  const w = await fixture(), id = await w.seed(), handler = opsHandler({ db: w.db, pictures: w.pictures, token: "operator-test", operator: tokenOperator("operator-test") });
   const request = (path: string, body?: unknown, token = "operator-test") => handler(new Request(`https://bots.example/ops/${path}`, {
     method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -270,7 +271,7 @@ test("ops CLI pictures and picture remove use the operator routes and preserve t
   const w = await fixture(), id = await w.seed(), fake = await new FakeRest().start();
   const testHome = await mkdtemp(join(tmpdir(), "picture-ops-cli-"));
   try {
-    const handler = opsHandler({ db: w.db, pictures: w.pictures, token: "test-operator" });
+    const handler = opsHandler({ db: w.db, pictures: w.pictures, token: "test-operator", operator: tokenOperator("test-operator") });
     fake.handler = async req => {
       const response = await handler(new Request(`https://bots.example${req.path}`, { method: req.method,
         headers: { authorization: String(req.headers.authorization), "content-type": "application/json" },
@@ -285,7 +286,7 @@ test("ops CLI pictures and picture remove use the operator routes and preserve t
     await writeFile(preload, 'require("node:os").homedir = () => process.env.PICTURE_OPS_TEST_HOME; require("node:module").syncBuiltinESMExports();');
     const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath,
       ["--require", preload, "--experimental-strip-types", "--disable-warning=ExperimentalWarning", fileURLToPath(new URL("../scripts/ops.ts", import.meta.url)), ...args],
-      { env: { ...process.env, PICTURE_OPS_TEST_HOME: testHome, OPS_URL: fake.url } })).stdout;
+      { env: { ...process.env, PICTURE_OPS_TEST_HOME: testHome, OPS_URL: fake.url, CAMEL_BOTS_OPS_OAUTH_TOKEN: "test-operator" } })).stdout;
     assert.equal(JSON.parse(await cli("pictures", G, "--json")).pictures[0].id, id);
     assert.match(await cli("pictures", "pictures"), new RegExp(id));
     assert.deepEqual(JSON.parse(await cli("picture", "remove", id, "Please", "remove", "--as", "Illiana", "--json")), { id, removed: true });

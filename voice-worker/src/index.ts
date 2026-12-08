@@ -97,10 +97,17 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** Whether `INTERNAL_SECRET` is set to something non-blank. Without it every RPC is refused. */
+export function hasInternalSecret(env: Pick<Env, "INTERNAL_SECRET">): boolean {
+  return typeof env.INTERNAL_SECRET === "string" && env.INTERNAL_SECRET.trim().length > 0;
+}
+
+/** Fails closed: an unset or blank `INTERNAL_SECRET` authorizes nothing, whatever the request sends. */
 export function isAuthorizedRequest(request: Request, env: Pick<Env, "INTERNAL_SECRET">): boolean {
-  const expected = typeof env.INTERNAL_SECRET === "string" ? env.INTERNAL_SECRET : "";
-  const provided = request.headers.get(INTERNAL_SECRET_HEADER) ?? "";
-  return constantTimeEqual(provided, expected);
+  if (!hasInternalSecret(env)) return false;
+  const provided = request.headers.get(INTERNAL_SECRET_HEADER);
+  if (!provided) return false;
+  return constantTimeEqual(provided, env.INTERNAL_SECRET as string);
 }
 
 export function containerNameForGuild(guildId: string): string {
@@ -643,6 +650,9 @@ export default {
     }
 
     // All RPC & per-guild container routes require `x-internal-secret === env.INTERNAL_SECRET`.
+    if (!hasInternalSecret(env)) {
+      return jsonResponse({ error: "internal_secret_unconfigured" }, 503);
+    }
     if (!isAuthorizedRequest(request, env)) {
       return jsonResponse({ error: "Forbidden" }, 403);
     }

@@ -41,8 +41,10 @@ import type { Builder } from "../api/builder.ts";
 import type { WorkerdBotStore } from "../storage/workerd-store.ts";
 
 /**
- * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
- * `Authorization: Bearer <OPS_TOKEN>` guards the legacy routes. The admin MCP path has a separate `OPS_ADMIN_TOKEN`.
+ * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Reads (GET) carry
+ * `Authorization: Bearer <OPS_TOKEN>`. That static token only reads: every change (POST) needs a team operator's own
+ * ops sign-in instead, `Authorization: Bearer <ops OAuth access token>` checked by `operator` (the same OAuth grant
+ * and OPS_MCP_USERS check as /ops/mcp), and is refused without one. The admin MCP path has a separate `OPS_ADMIN_TOKEN`.
  * Legacy responses contain metadata: never tokens, client secrets, sessions or people's messages, except the builder's messages with
  * `content=1`, and every such read is recorded (ops_events `ops_content_read`), and a bot's files with `code`, recorded
  * too (`ops_code_read`, src/ops/bot-code.ts). It reads only, except `POST
@@ -68,6 +70,11 @@ export interface OpsApiConfig {
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
+  /**
+   * The team operator (Discord user id) an `Authorization` header signs in as: an ops-resource OAuth access token whose
+   * account is on OPS_MCP_USERS, else null. Every write needs one; without `operator`, no write is served.
+   */
+  operator?: (authorization: string | null) => Promise<string | null>;
   adminToken?: string;
   readTokens?: readonly string[];
   scanLogin?: ScanLoginConfig;
@@ -122,6 +129,14 @@ export function opsAuthorized(header: string | null, token: string): boolean {
   return timingSafeEqual(digest(given), digest(token)) && given.length > 0;
 }
 
+/** `OpsApiConfig.operator` from the OAuth server: an ops-resource access token of an OPS_MCP_USERS account. */
+export function oauthOperator(oauth: { authenticate(authorization: string | null, resource: "ops"): Promise<{ owner: string } | undefined>; opsUser(user: string): boolean }) {
+  return async (authorization: string | null): Promise<string | null> => {
+    const principal = await oauth.authenticate(authorization, "ops");
+    return principal && oauth.opsUser(principal.owner) ? principal.owner : null;
+  };
+}
+
 export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<Response | null> {
   const { db, adminToken } = config;
   const admin = adminToken && adminToken === adminToken.trim() && adminToken !== config.token?.trim() && !config.readTokens?.includes(adminToken)
@@ -139,8 +154,19 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     }
     // Not /ops itself: that's the team's dashboard page, the web app's (signed in with Discord, GET /api/ops/:tool).
     if (!url.pathname.startsWith("/ops/")) return null;
-    if (!config.token) return null;
-    if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
+    const authorization = request.headers.get("authorization");
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (!config.token) return null;
+      if (!opsAuthorized(authorization, config.token)) return json({ error: "unauthorized" }, 401);
+    } else {
+      // The static operator token never changes anything: a write needs a team operator's own OAuth sign-in.
+      if (!config.token && !config.operator) return null;
+      if (!config.operator || !await config.operator(authorization)) {
+        const response = json({ error: "unauthorized", error_description: "Changes need a camelBots team operator's ops sign-in (OAuth, scope ops); the operator token only reads" }, 401);
+        response.headers.set("www-authenticate", 'Bearer scope="ops"');
+        return response;
+      }
+    }
     if (url.pathname === "/ops/scan-account") {
       if (request.method !== "POST") {
         const response = json({ error: "POST /ops/scan-account" }, 405);

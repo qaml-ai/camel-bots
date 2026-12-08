@@ -2,6 +2,11 @@ const TEXT_ENCODER = new TextEncoder();
 
 export interface WorkerdAuthEnv {
   WORKERD_AUTH_TOKEN?: string;
+  /**
+   * Optional bearer accepted only by `POST /v1/analytics/ingest`, so the control plane's analytics HTTP fallback
+   * (`CF_ANALYTICS_INGEST_TOKEN`) need not hold `WORKERD_AUTH_TOKEN`, which reaches every shard.
+   */
+  WORKERD_ANALYTICS_INGEST_TOKEN?: string;
   /** Explicit local-only opt-in ("1") to allow unauthenticated /v1/* requests when WORKERD_AUTH_TOKEN is unset. */
   WORKERD_ALLOW_UNAUTHENTICATED_DEV?: string;
 }
@@ -40,9 +45,17 @@ export async function authorizeRequest(request: Request, env: WorkerdAuthEnv): P
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   const provided = header.slice("Bearer ".length);
-  const valid = await timingSafeTokenEqual(provided, expected);
+  const valid = await timingSafeTokenEqual(provided, expected) || await analyticsIngestAllowed(request, env, provided);
   if (!valid) {
     return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
   return null;
+}
+
+/** The analytics-only token opens `POST /v1/analytics/ingest` and nothing else. */
+async function analyticsIngestAllowed(request: Request, env: WorkerdAuthEnv, provided: string): Promise<boolean> {
+  const analytics = env.WORKERD_ANALYTICS_INGEST_TOKEN?.trim();
+  if (!analytics || request.method !== "POST") return false;
+  if (new URL(request.url).pathname !== "/v1/analytics/ingest") return false;
+  return timingSafeTokenEqual(provided, analytics);
 }

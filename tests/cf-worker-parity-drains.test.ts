@@ -179,7 +179,7 @@ test("DmAsks is instantiated in dispatch mode, routes cant_read DMs to SLOW_QUEU
 
     // 1. DM MESSAGE_CREATE after a cantRead bot is taken by DmAsks and forwarded to SLOW_QUEUE without touching `nodes`.
     const res = await handleWorkerRequest(
-      new Request("https://bots.example/_internal/gateway/dispatch", {
+      new Request("https://internal/_internal/gateway/dispatch", {
         method: "POST",
         headers: { "content-type": "application/json", "x-internal-secret": "sec" },
         body: JSON.stringify({
@@ -219,7 +219,7 @@ test("DmAsks is instantiated in dispatch mode, routes cant_read DMs to SLOW_QUEU
     ] as const) {
       const beforeCount = queries.filter((q) => q.sql.includes("update dm_held set messages")).length;
       const changeRes = await handleWorkerRequest(
-        new Request("https://bots.example/_internal/gateway/dispatch", {
+        new Request("https://internal/_internal/gateway/dispatch", {
           method: "POST",
           headers: { "content-type": "application/json", "x-internal-secret": "sec" },
           body: JSON.stringify({ source: "shared", shardId: 0, type, receivedAt: nowMs, data }),
@@ -434,7 +434,7 @@ test("BotChatBreaker trip logs wait for RequestScope drain before db.end and BYO
   };
   const waitUntilTasks: Promise<unknown>[] = [];
   const res = await handleWorkerRequest(
-    new Request("https://bots.example/_internal/gateway/dispatch", {
+    new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-secret": "sec" },
       body: JSON.stringify({
@@ -521,7 +521,7 @@ test("BYO INTERACTION_CREATE triggers rate-limited endpoint repair and repairApp
     // Two rapid INTERACTION_CREATE events over gateway -> only ONE app_repair_endpoint enqueued (rate-limited).
     for (const id of ["900000000000000001", "900000000000000002"]) {
       const res = await handleWorkerRequest(
-        new Request("https://bots.example/_internal/gateway/dispatch", {
+        new Request("https://internal/_internal/gateway/dispatch", {
           method: "POST",
           headers: { "content-type": "application/json", "x-internal-secret": "sec" },
           body: JSON.stringify({
@@ -587,7 +587,7 @@ test("app-status needs_token triggers apps.checkGone and cron enqueues apps_chec
     };
 
     const res = await handleWorkerRequest(
-      new Request("https://bots.example/_internal/gateway/app-status", {
+      new Request("https://internal/_internal/gateway/app-status", {
         method: "POST",
         headers: { "content-type": "application/json", "x-internal-secret": "sec" },
         body: JSON.stringify({
@@ -736,7 +736,7 @@ test("handleWorkerRequest drains node.dms.settled() before node.close() ends the
   };
   const waiting: Promise<unknown>[] = [];
   const res = await handleWorkerRequest(
-    new Request("https://bots.example/_internal/gateway/dispatch", {
+    new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-secret": "sec" },
       body: JSON.stringify({
@@ -798,7 +798,7 @@ test("app-status handles ready / fresh gateway connected events without failing 
     { event: "ready", applicationId: "600000000000000044", generation: 1 },
   ]) {
     const res = await handleWorkerRequest(
-      new Request("https://bots.example/_internal/gateway/app-status", {
+      new Request("https://internal/_internal/gateway/app-status", {
         method: "POST",
         headers: { "content-type": "application/json", "x-internal-secret": "sec" },
         body: JSON.stringify(payload),
@@ -825,7 +825,7 @@ test("BYO MESSAGE_CREATE from owner in unbound channel calls recordUnheard", asy
     return [];
   });
   const res = await handleWorkerRequest(
-    new Request("https://bots.example/_internal/gateway/dispatch", {
+    new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-secret": "sec" },
       body: JSON.stringify({

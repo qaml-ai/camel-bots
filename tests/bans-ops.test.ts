@@ -9,6 +9,7 @@ import { Bans, accountBanned, botBanned, type BansDeps } from "../src/app/bans.t
 import { opsHandler } from "../src/ops/api.ts";
 import { createOpsMcp } from "../src/ops/mcp.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
@@ -154,7 +155,7 @@ test("a Discord id with no account yet: banned before the account is made, liste
 
 test("the operator API: the operator token, ban and unban by id or name, the list, and 503 without bans", async () => {
   const token = "ops-test-token-for-bans";
-  const handle = opsHandler({ db, token, bans });
+  const handle = opsHandler({ db, token: token, operator: tokenOperator(token), bans });
   const call = (method: string, path: string, body?: unknown, auth = `Bearer ${token}`) => handle(new Request(`https://bots.example/ops/${path}`, {
     method, headers: { authorization: auth, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
   })).then(async response => ({ status: response!.status, body: await response!.json() }));
@@ -210,7 +211,7 @@ test("the operator API: the operator token, ban and unban by id or name, the lis
   const readOnly = await call("POST", "users", {});
   assert.equal(readOnly.status, 405);
   assert.match(readOnly.body.error, /\/ops\/ban, \/ops\/unban/);
-  const off = opsHandler({ db, token });
+  const off = opsHandler({ db, token: token, operator: tokenOperator(token) });
   const unavailable = await off(new Request("https://bots.example/ops/ban", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ kind: "bot", id: "apibot" }) }));
   assert.deepEqual([unavailable!.status, await unavailable!.json()], [503, { error: "bans unavailable" }]);
 });

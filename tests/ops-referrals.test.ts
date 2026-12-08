@@ -8,6 +8,7 @@ import { opsTools } from "../src/ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED } from "../src/ops/read-tokens.ts";
 import type { Db } from "../src/db.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const NOW = new Date("2026-10-29T12:00:00Z");
 const SETTINGS = { mode: "on" as const, monthlyUsd: 100 };
@@ -97,7 +98,7 @@ test("operator API validates days, resolves user names, carries the node budget;
   const db = await world(); await referral(db, "friend"); await person(db, "owner", "Owner");
   await db.query("update users set name='Owner' where id='owner'");
   const token = randomBytes(32).toString("hex");
-  const handler = opsHandler({ db, token, referralSettings: SETTINGS });
+  const handler = opsHandler({ db, token: token, operator: tokenOperator(token), referralSettings: SETTINGS });
   const get = (query: string, authorized = true) => handler(new Request(`https://test/ops/referrals${query}`, { headers: authorized ? { authorization: `Bearer ${token}` } : {} }));
   assert.equal((await get("", false))?.status, 401);
   for (const days of ["0", "91", "1.5", "abc"]) assert.equal((await get(`?days=${days}`))?.status, 400);

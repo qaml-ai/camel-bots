@@ -675,7 +675,7 @@ test("handleGatewayDispatch clears voice_idle_holds and tracks auto-join inside 
   }) as typeof globalThis.fetch;
 
   try {
-    const req = new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+    const req = new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST",
       headers: { "content-type": "application/json", "x-internal-secret": "disp-sec" },
       body: JSON.stringify({
