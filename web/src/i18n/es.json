@@ -4679,5 +4679,8 @@
   "Unlimited AI and no plan limits.": "IA ilimitada y sin límites de plan.",
   "Off on all your bots. Your account has no limits.": "Desactivado en todos tus bots. Tu cuenta no tiene límites.",
   "AI this month: {spent} credits": "IA este mes: {spent} créditos",
-  "No limits on bots, servers or AI.": "Sin límites de bots, servidores ni IA."
+  "No limits on bots, servers or AI.": "Sin límites de bots, servidores ni IA.",
+  "Accept suggestion": "Aceptar sugerencia",
+  "Tap the gray suggestion to accept it. Space finishes a suggested word.": "Toca la sugerencia gris para aceptarla. Espacio completa una palabra sugerida.",
+  "Suggestion available. Tap it to accept.": "Hay una sugerencia. Tócala para aceptarla."
 }

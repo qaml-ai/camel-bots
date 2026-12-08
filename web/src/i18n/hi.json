@@ -4679,5 +4679,8 @@
   "Unlimited AI and no plan limits.": "असीमित AI और कोई प्लान सीमा नहीं।",
   "Off on all your bots. Your account has no limits.": "आपके सभी बॉट्स पर बंद है। आपके अकाउंट पर कोई सीमा नहीं है।",
   "AI this month: {spent} credits": "इस महीने AI: {spent} क्रेडिट",
-  "No limits on bots, servers or AI.": "बॉट, सर्वर या AI पर कोई सीमा नहीं।"
+  "No limits on bots, servers or AI.": "बॉट, सर्वर या AI पर कोई सीमा नहीं।",
+  "Accept suggestion": "सुझाव स्वीकार करें",
+  "Tap the gray suggestion to accept it. Space finishes a suggested word.": "स्वीकार करने के लिए धूसर सुझाव पर टैप करें। स्पेस सुझाए गए शब्द को पूरा करता है।",
+  "Suggestion available. Tap it to accept.": "सुझाव उपलब्ध है। स्वीकार करने के लिए उस पर टैप करें।"
 }

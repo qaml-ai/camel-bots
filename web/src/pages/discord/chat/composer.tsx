@@ -1,7 +1,7 @@
-import { SendHorizontal } from "lucide-react";
+import { ArrowRight, SendHorizontal } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AutocompleteClient, ChatMessage as AutocompleteChatMessage } from "@hyperwrite/autocomplete";
-import { Autocomplete } from "@hyperwrite/autocomplete/react";
+import { GhostText, useTypeahead } from "@hyperwrite/autocomplete/react";
 import { api, type Bot, type BuilderFile } from "@/api";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { MAX_MESSAGE } from "@/lib/kickoff";
@@ -11,6 +11,7 @@ import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { AttachButton, StagedFiles, useStaged } from "../../bot/preview/attachments";
 import { AUTOCOMPLETE_SYSTEM_PROMPT, createBuilderAutocompleteClient } from "./autocomplete";
+import { useCoarsePointer, useMobileAutocomplete, useTapToAccept } from "./mobile-autocomplete";
 import type { ChatUi } from "./chat-store";
 
 import { T, useI18n } from "@/i18n";
@@ -40,6 +41,8 @@ function mirror(text: string, names: readonly string[]): ReactNode[] {
  */
 const EMPTY_MESSAGES: readonly AutocompleteChatMessage[] = [];
 const NOOP_SUGGESTIONS = () => Promise.resolve([] as const);
+const onSuggestion = (target: Element) => !!target.closest("[data-typeahead-suggestion]");
+const visuallyHidden = "absolute -m-px size-px overflow-hidden border-0 p-0 whitespace-nowrap [clip-path:inset(50%)]";
 
 export function Composer({ bots, value, onChange, onSend, cue, userId, conversationId, botId, messages = EMPTY_MESSAGES, systemPrompt = AUTOCOMPLETE_SYSTEM_PROMPT, additionalContext, autocompleteEnabled = false, autocompleteClient }: {
   bots: readonly Bot[];
@@ -140,6 +143,33 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
     setCaret(next.length);
     setDismissed(null);
   }, [onChange]);
+  // HyperWrite Autocomplete on this textarea, as its <Autocomplete> wrapper wires it, but with the suggestion in hand so
+  // a phone can accept it (tap, the pill, Space): mobile-autocomplete.ts.
+  const typeahead = useTypeahead({
+    value,
+    onValueChange: handleAutocompleteChange,
+    inputRef: field,
+    messages,
+    systemPrompt,
+    additionalContext,
+    contextKey: autocompleteContextKey,
+    getSuggestions: client ? client.getSuggestions : NOOP_SUGGESTIONS,
+    getAvailability: client?.getAvailability,
+    enabled: activeAutocomplete,
+  });
+  const describedBy = useId();
+  const touch = useCoarsePointer();
+  const touchAutocomplete = touch && activeAutocomplete;
+  const { acceptSuggestion } = useMobileAutocomplete({
+    field,
+    value,
+    suggestion: activeAutocomplete ? typeahead.suggestion : "",
+    active: touchAutocomplete,
+    onValueChange: handleAutocompleteChange,
+  });
+  const showAccept = touchAutocomplete && !!typeahead.suggestion;
+  const pillTap = useTapToAccept(acceptSuggestion, showAccept);
+  const suggestionTap = useTapToAccept(acceptSuggestion, touchAutocomplete, onSuggestion);
 
   const pick = (bot: Bot) => {
     if (!typed) return;
@@ -205,82 +235,110 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
           event.preventDefault();
           staged.add([...event.dataTransfer.files]);
         }}
-        className={cn("flex items-end rounded-lg border border-input bg-dc-embed focus-within:border-[#42434a]", tooLong && "border-dc-red-text focus-within:border-dc-red-text")}>
+        className={cn("relative flex items-end rounded-lg border border-input bg-dc-embed focus-within:border-[#42434a]", tooLong && "border-dc-red-text focus-within:border-dc-red-text")}>
         <div className="mb-2.5 ml-3 flex-none">
           <AttachButton onFiles={staged.add} label={t("Attach files for camel-builder")} />
         </div>
-        <div className="relative grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto">
+        {showAccept ? (
+          // Phones have no Tab key: this takes the whole suggestion. It sits on the box's top-right edge, over the Send
+          // column, so nothing moves and nothing above the box is covered: with a suggestion the box is at least two rows
+          // (the SDK keeps a spare row), so Send is clear below it.
+          <button
+            type="button"
+            aria-label={t("Accept suggestion")}
+            title={t("Accept suggestion")}
+            {...pillTap}
+            className="absolute -top-2 right-1.5 z-10 grid h-8 w-10 place-items-center rounded-full border border-input bg-dc-embed text-dc-strong shadow-[0_2px_8px_rgb(0_0_0/0.35)]"
+          >
+            <ArrowRight className="size-4" aria-hidden />
+          </button>
+        ) : null}
+        <div
+          className={cn(
+            "relative grid max-h-[40vh] min-w-0 flex-1 overflow-y-auto",
+            // On a phone the gray suggestion takes a tap (the typed text under it still places the caret), and there's no Tab key to hint at.
+            touchAutocomplete && "[&_[data-typeahead-suggestion]]:pointer-events-auto [&_[data-typeahead-suggestion]]:cursor-pointer [&_[data-typeahead-tab-hint]]:hidden!",
+          )}
+          {...suggestionTap}
+        >
           <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere] max-md:px-2.5 max-md:text-[15px]">
             {mirror(value, names)}
             {"​"}
           </div>
-          <Autocomplete
+          <textarea
+            ref={field}
+            rows={1}
             value={value}
-            onValueChange={handleAutocompleteChange}
-            messages={messages}
-            systemPrompt={systemPrompt}
-            additionalContext={additionalContext}
-            contextKey={autocompleteContextKey}
-            getSuggestions={client ? client.getSuggestions : NOOP_SUGGESTIONS}
-            getAvailability={client?.getAvailability}
-            enabled={activeAutocomplete}
-            ghostColor="var(--dc-text)"
-          >
-            <textarea
-              ref={field}
-              rows={1}
-              value={value}
-              role="combobox"
-              aria-label={t("Message camel-builder")}
-              placeholder={t("Message camel-builder")}
-              aria-autocomplete="list"
-              aria-haspopup="listbox"
-              aria-expanded={open && matches.length > 0}
-              aria-controls={open && matches.length ? list : undefined}
-              aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
-              aria-invalid={tooLong || undefined}
-              aria-describedby={tooLong ? `${list}-long` : undefined}
-              onFocus={warmAutocomplete}
-              onChange={(event) => {
-                onChange(event.target.value);
-                setCaret(event.target.selectionStart);
-                setDismissed(null);
-              }}
-              onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
-              onPaste={(event) => {
-                // A pasted screenshot is a file to attach, not text.
-                const files = [...event.clipboardData.files];
-                if (!files.length) return;
-                event.preventDefault();
-                staged.add(files);
-              }}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (open && matches.length) {
-                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                    event.preventDefault();
-                    setActive((current + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
-                    return;
-                  }
-                  if (event.key === "Enter" || event.key === "Tab") {
-                    event.preventDefault();
-                    pick(matches[current]);
-                    return;
-                  }
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    setDismissed(`${typed!.start}:${typed!.query}`);
-                    return;
-                  }
-                }
-                if (event.key === "Enter" && !event.shiftKey) {
+            role="combobox"
+            aria-label={t("Message camel-builder")}
+            placeholder={t("Message camel-builder")}
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-expanded={open && matches.length > 0}
+            aria-controls={open && matches.length ? list : undefined}
+            aria-activedescendant={open && matches.length ? `${list}-${current}` : undefined}
+            aria-invalid={tooLong || undefined}
+            aria-describedby={[tooLong ? `${list}-long` : undefined, describedBy].filter(Boolean).join(" ")}
+            onFocus={(event) => {
+              warmAutocomplete();
+              typeahead.inputProps.onFocus?.(event);
+            }}
+            onBlur={typeahead.inputProps.onBlur}
+            onCompositionStart={typeahead.inputProps.onCompositionStart}
+            onCompositionEnd={typeahead.inputProps.onCompositionEnd}
+            onChange={(event) => {
+              onChange(event.target.value);
+              setCaret(event.target.selectionStart);
+              setDismissed(null);
+            }}
+            onSelect={(event) => {
+              setCaret(event.currentTarget.selectionStart);
+              typeahead.inputProps.onSelect?.(event);
+            }}
+            onPaste={(event) => {
+              // A pasted screenshot is a file to attach, not text.
+              const files = [...event.clipboardData.files];
+              if (!files.length) return;
+              event.preventDefault();
+              staged.add(files);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (open && matches.length) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();
-                  send();
+                  setActive((current + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+                  return;
                 }
-              }}
-              className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5 max-md:text-[15px]"
-            />
-          </Autocomplete>
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  pick(matches[current]);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setDismissed(`${typed!.start}:${typed!.query}`);
+                  return;
+                }
+              }
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                send();
+              }
+              // After the composer's own keys, as <Autocomplete> orders them: Tab / Right Arrow / Escape.
+              typeahead.inputProps.onKeyDown?.(event);
+            }}
+            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5 max-md:text-[15px]"
+          />
+          <GhostText inputRef={field} value={value} suggestion={typeahead.suggestion} enabled={activeAutocomplete} color="var(--dc-text)" />
+          <span id={describedBy} className={visuallyHidden}>
+            {touch
+              ? t("Tap the gray suggestion to accept it. Space finishes a suggested word.")
+              : "Tab accepts one suggested word. Right Arrow accepts the rest. Option/Alt plus Up or Down chooses a suggestion. Escape dismisses. Shift Tab moves focus."}
+          </span>
+          <span role="status" aria-live="polite" aria-atomic="true" className={visuallyHidden}>
+            {typeahead.suggestion ? (touch ? t("Suggestion available. Tap it to accept.") : "Suggestion available. Press Tab to accept one word.") : ""}
+          </span>
         </div>
         <button
           type="button"

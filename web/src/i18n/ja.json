@@ -4679,5 +4679,8 @@
   "Unlimited AI and no plan limits.": "AIは無制限で、プランの制限もありません。",
   "Off on all your bots. Your account has no limits.": "すべてのボットでオフです。このアカウントには制限がありません。",
   "AI this month: {spent} credits": "今月のAI：{spent}クレジット",
-  "No limits on bots, servers or AI.": "ボット、サーバー、AIに制限はありません。"
+  "No limits on bots, servers or AI.": "ボット、サーバー、AIに制限はありません。",
+  "Accept suggestion": "候補を確定",
+  "Tap the gray suggestion to accept it. Space finishes a suggested word.": "灰色の候補をタップすると確定します。スペースで候補の単語を補完します。",
+  "Suggestion available. Tap it to accept.": "候補があります。タップすると確定します。"
 }

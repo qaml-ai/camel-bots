@@ -4679,5 +4679,8 @@
   "Unlimited AI and no plan limits.": "Unlimited AI and no plan limits.",
   "Off on all your bots. Your account has no limits.": "Off on all your bots. Your account has no limits.",
   "AI this month: {spent} credits": "AI this month: {spent} credits",
-  "No limits on bots, servers or AI.": "No limits on bots, servers or AI."
+  "No limits on bots, servers or AI.": "No limits on bots, servers or AI.",
+  "Accept suggestion": "Accept suggestion",
+  "Tap the gray suggestion to accept it. Space finishes a suggested word.": "Tap the gray suggestion to accept it. Space finishes a suggested word.",
+  "Suggestion available. Tap it to accept.": "Suggestion available. Tap it to accept."
 }

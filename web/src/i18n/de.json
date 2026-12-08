@@ -4679,5 +4679,8 @@
   "Unlimited AI and no plan limits.": "Unbegrenzte KI und keine Plan-Limits.",
   "Off on all your bots. Your account has no limits.": "Bei all deinen Bots aus. Dein Konto hat keine Limits.",
   "AI this month: {spent} credits": "KI diesen Monat: {spent} Credits",
-  "No limits on bots, servers or AI.": "Keine Limits für Bots, Server oder KI."
+  "No limits on bots, servers or AI.": "Keine Limits für Bots, Server oder KI.",
+  "Accept suggestion": "Vorschlag übernehmen",
+  "Tap the gray suggestion to accept it. Space finishes a suggested word.": "Tippe auf den grauen Vorschlag, um ihn zu übernehmen. Die Leertaste vervollständigt ein vorgeschlagenes Wort.",
+  "Suggestion available. Tap it to accept.": "Vorschlag verfügbar. Tippe darauf, um ihn zu übernehmen."
 }
