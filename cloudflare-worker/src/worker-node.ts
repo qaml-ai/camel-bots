@@ -521,6 +521,8 @@ type WorkerVersionMetadata = { readonly id: string; readonly timestamp: string; 
 /** Bindings and environment variables for `camel-bots-worker`. */
 export interface WorkerEnv {
   HYPERDRIVE?: HyperdriveLike;
+  /** The read-only Postgres login (pg_read_all_data, pg_read_all_stats) for the ops MCP's `sql` tool alone; no tool without it. */
+  OPS_SQL_HYPERDRIVE?: HyperdriveLike;
   BLOBS?: R2BucketLike;
   PICTURES?: R2BucketLike;
   WORKERD?: ServiceBindingFetcher;
@@ -1779,6 +1781,12 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
           connectionTimeoutMillis: 10_000,
         })
       : undefined);
+  // The ops MCP's `sql` tool (src/ops/sql.ts) gets its own small pool on the read-only login, owned and closed with
+  // this node; never the read-write `db`, so without the binding there is no `sql` tool at all.
+  const opsSqlConnectionString = env.OPS_SQL_HYPERDRIVE?.connectionString?.trim();
+  const opsSqlDb = opsSqlConnectionString
+    ? createPool(opsSqlConnectionString, { max: 2, idleTimeoutMillis: 10_000, connectionTimeoutMillis: 10_000 })
+    : undefined;
   if (db && activeIsolateCaches?.purchasesSchemaReady) {
     primePurchasesSchema(db, true);
   }
@@ -3462,6 +3470,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         triage: () => triage?.(),
         referrals: referrals.options,
         rewards: rewards.options,
+        ...(opsSqlDb ? { sqlDb: opsSqlDb } : {}),
       });
       return opsMcpImpl(request);
     };
@@ -3961,6 +3970,9 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       }
       if (ownsDb && db) {
         await db.end().catch(() => {});
+      }
+      if (opsSqlDb) {
+        await opsSqlDb.end().catch(() => {});
       }
     },
   };

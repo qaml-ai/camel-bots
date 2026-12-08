@@ -53,6 +53,11 @@
     {
       "binding": "HYPERDRIVE",
       "id": "c3fe82b3660e4215a1dac1275b8484ab"
+    },
+    // Read-only login (pg_read_all_data, pg_read_all_stats; caching off) for the ops MCP's `sql` tool alone:
+    {
+      "binding": "OPS_SQL_HYPERDRIVE",
+      "id": "34c5bc8040264fc3ab4f7040c0ab5236"
     }
   ],
 
