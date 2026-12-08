@@ -1139,12 +1139,12 @@ export class BuilderV2 {
   readonly chatFetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    if (url.origin !== BUILDER_V2_CHAT_ORIGIN) return Response.json({ error: "Unexpected builder chat origin" }, { status: 403 });
     const path = "/v1/agents/" + encodeURIComponent(this.publicAgentId);
     // Preserve the SDK proxy's incoming signal past the lifetime of this Request wrapper.
     const signal = init?.signal ?? (input instanceof Request && init?.signal !== null ? input.signal : request.signal);
     const cursor = request.headers.get("last-event-id");
     try {
-      if (url.origin !== BUILDER_V2_CHAT_ORIGIN) throw new CamelRunError(403, "Unexpected builder chat origin");
       if (request.method === "GET" && url.pathname === path + "/credentials") {
         return Response.json({ id: this.publicAgentId, token: "builder-v2-proxy" });
       }
@@ -1193,6 +1193,11 @@ export class BuilderV2 {
       throw new CamelRunError(404, "Unknown builder v2 chat operation");
     } catch (error) {
       if (!(error instanceof CamelRunError) && !(error instanceof BuilderReadUnavailable) && !(error instanceof LocalCreditError)) throw error;
+      if (error instanceof CamelRunError && (error.status === 401 || error.status === 403)) {
+        console.error(JSON.stringify({ type: "builder_v2_chat_upstream_auth", status: error.status, code: error.code }));
+        const unavailable = new BuilderReadUnavailable();
+        return Response.json({ error: unavailable.message, code: unavailable.code }, { status: unavailable.status });
+      }
       return Response.json({ error: error.message, code: error.code }, { status: error.status });
     }
   };
