@@ -109,6 +109,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   DISPATCH_SERVICE: infrastructure("Routes internal dispatch through the Worker service binding."),
   DISPATCH_URL: infrastructure("Routes gateway events to the control plane over HTTP."),
   HYPERDRIVE: infrastructure("Connects the Worker to Postgres through Hyperdrive."),
+  OPS_SQL_HYPERDRIVE: infrastructure("Connects the ops MCP's read-only `sql` tool to Postgres through a separate read-only login."),
   JOBS_QUEUE: infrastructure("Delivers the Worker's schedules and alarms."),
   PICTURES: infrastructure("Binds the Worker's R2 bucket for page pictures."),
   SHARED_SHARD_COUNT: infrastructure("Sets how many shared gateway shards the Worker reconciles."),
