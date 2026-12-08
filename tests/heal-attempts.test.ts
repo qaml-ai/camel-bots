@@ -19,6 +19,7 @@ import { detect } from "../src/ops/watcher.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import type { CommandEvent, InteractionEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 // Before any test is defined: the runner starts the ones defined while this file is still awaiting.
 const { pool: pgPool } = await testDatabase();
@@ -391,7 +392,7 @@ test("Healer: HEAL_MODE off attempts nothing; shadow prompts the heal worker on 
   // The ops views: the list, one attempt with its prompt and diff, and the CLI's text.
   const listed = await healAttempts(db, 86_400);
   assert.deepEqual([listed.attempts.length, listed.states, listed.spentTodayUsd], [1, { verified: 1 }, 0.04]);
-  const handler = opsHandler({ db, token: "t".repeat(40) });
+  const handler = opsHandler({ db, token: "t".repeat(40), operator: tokenOperator("t".repeat(40)) });
   const get = async (path: string) => (await handler(new Request(`http://x/ops/${path}`, { headers: { authorization: `Bearer ${"t".repeat(40)}` } })))!;
   const body = await (await get("heal/attempts?since=1d")).json() as any;
   assert.equal(body.attempts[0].state, "verified");

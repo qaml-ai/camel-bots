@@ -25,6 +25,7 @@ import { OwnerNotices, publicAddNotice } from "../src/ops/owner-notices.ts";
 import type { Bots } from "../src/api/bots.ts";
 import type { BotManifest, MessageEvent } from "../src/types.ts";
 import type { PageTree } from "../src/shared/pages/tree.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const APP = "500000000000000001", GUILD = "100000000000000002", OWN = "100000000000000003";
 const GENERAL = "200000000000000002", OTHER_CHANNEL = "200000000000000003";
@@ -149,7 +150,7 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     discord: { token: "test", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: fake.url, gateway: false },
     camelRun: { url: runtime.url, apiKey: runtime.apiKey, fetch: runtime.fetch },
     web: { publicUrl: origin, sessionSecret: secret, clientSecret: "test-secret", oauthBase: "https://discord.test", staticDir },
-    ops: { token: "operator-test", watch: false }, ownerNotices: { send: false },
+    ops: { token: "operator-test", operator: tokenOperator("operator-test"), watch: false }, ownerNotices: { send: false },
   });
   const base = node.url, ana = await signIn(base, "ana"), bo = await signIn(base, "bo");
   const call = async (method: string, path: string, data?: unknown, cookie = ana) => {
@@ -587,7 +588,7 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     await links.remove(bot.id, guild, ANA.id);
     assert.equal(await count("discord_bindings"), kept - 1);
     const { opsHandler } = await import("../src/ops/api.ts");
-    const ops = opsHandler({ db, token: "test", publicLinks: links });
+    const ops = opsHandler({ db, token: "test", operator: tokenOperator("test"), publicLinks: links });
     const killed = await ops(new Request(`${origin}/ops/public-links/${bot.id}/off`, { method: "POST", headers: { authorization: "Bearer test", "content-type": "application/json" }, body: JSON.stringify({ remove: true, reason: "test" }) }));
     assert.equal(killed?.status, 200);
     assert.equal(await count("discord_bindings"), 0);

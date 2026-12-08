@@ -11,6 +11,7 @@ import {
 } from "../src/ops/prompt-categories.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
@@ -225,7 +226,7 @@ test("the samples read shows an idea's words, and records that it did", async ()
   // The job's own read is its own row; this test is about the sample read's.
   await db.query("delete from ops_events");
   const TOKEN = "a".repeat(64);
-  const handler = opsHandler({ db, token: TOKEN, categories: (days: number) => categoryGraph(db, days) });
+  const handler = opsHandler({ db, token: TOKEN, operator: tokenOperator(TOKEN), categories: (days: number) => categoryGraph(db, days) });
   const ask = (path: string) => handler(new Request(`http://x/ops/${path}`, { headers: { authorization: `Bearer ${TOKEN}` } }));
   const answered = await (await ask("prompt_samples?limit=5&reason=reading%20what%20people%20ask%20for"))!.json() as any;
   assert.equal(answered.ideas.length, 1);

@@ -73,9 +73,6 @@ export interface GatewayWorkflowEnv {
   GATEWAY_CONTROL?: DurableObjectNamespaceLikeForControl;
   DISPATCH_SERVICE?: FetcherLike;
   INTERNAL_SECRET?: string;
-  WORKER_ORIGIN?: string;
-  DISPATCH_URL?: string;
-  APP_STATUS_URL?: string;
   GATEWAY_STEP_HOLD_MS?: string;
   GATEWAY_MAX_CYCLES?: string;
   [key: string]: unknown;
@@ -118,7 +115,6 @@ export interface GatewayWorkflowRunnerOptions {
     status: number;
     ws: WebSocketLike | null;
   }>;
-  fetchImpl?: typeof fetch;
 }
 
 async function defaultOpenControlWebSocket(
@@ -283,9 +279,9 @@ async function runSingleGatewayCycle(ctx: {
   if (env.INTERNAL_SECRET) authHeaders["x-internal-secret"] = env.INTERNAL_SECRET;
 
   let subrequestsUsed = 0;
-  const rawDispatchForwarder = createDispatchForwarder(env, options?.fetchImpl);
-  const rawSharedStatusReporter = createStatusReporter(env, options?.fetchImpl);
-  const rawAppStatusReporter = createAppStatusReporter(env, options?.fetchImpl);
+  const rawDispatchForwarder = createDispatchForwarder(env);
+  const rawSharedStatusReporter = createStatusReporter(env);
+  const rawAppStatusReporter = createAppStatusReporter(env);
 
   const dispatchForwarder = async (envelope: Parameters<typeof rawDispatchForwarder>[0]) => {
     subrequestsUsed++;

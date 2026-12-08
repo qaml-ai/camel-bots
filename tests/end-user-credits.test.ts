@@ -26,6 +26,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const camelRun = await fakeCamelRun();
 const { pool } = await testDatabase();
@@ -375,7 +376,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
     camelRun: { url: fake.url, apiKey: fake.apiKey, fetch: fake.fetch, builderLimits: { dailyUsd: 10 } },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     apps: { vault: new LocalTokenVault(randomBytes(32)) },
-    ops: { token: "ops-token", watch: false },
+    ops: { token: "ops-token", operator: tokenOperator("ops-token"), watch: false },
   });
   after(async () => {
     await node.crash().catch(() => {});

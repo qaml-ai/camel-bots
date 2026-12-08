@@ -30,6 +30,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
@@ -66,7 +67,7 @@ const node: BotsNode = await createNode({
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  ops: { token: TOKEN, watch: false },
+  ops: { token: TOKEN, operator: tokenOperator(TOKEN), watch: false },
 });
 after(async () => {
   await node.crash().catch(() => {});
@@ -121,6 +122,29 @@ test("the operator API answers only the operator's token, compared in constant t
   // Without OPS_TOKEN, /ops/ is not served at all.
   const off = opsHandler({ db });
   assert.equal(await off(new Request("http://x/ops/users", { headers: { authorization: `Bearer ${TOKEN}` } })), null);
+});
+
+test("the operator token only reads: a change needs a team operator's ops OAuth sign-in", async () => {
+  const replies: string[] = [];
+  const reply = (handle: ReturnType<typeof opsHandler>, authorization: string) => handle(new Request("http://x/ops/reply", {
+    method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ to: "nobody", text: "hi", author: "op" }),
+  }));
+  // The token alone: refused before anything is read, with or without an operator check configured.
+  for (const handle of [opsHandler({ db, token: TOKEN }), opsHandler({ db, token: TOKEN, operator: async () => null })]) {
+    const refused = await reply(handle, `Bearer ${TOKEN}`);
+    assert.equal(refused?.status, 401);
+    assert.match((await refused!.json()).error_description, /only reads/);
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      assert.equal((await handle(new Request("http://x/ops/ban", { method, headers: { authorization: `Bearer ${TOKEN}` } })))?.status, 401, method);
+    }
+  }
+  // An operator's OAuth sign-in reaches the route (here an unknown recipient), and reads still take the token.
+  const signedIn = opsHandler({ db, token: TOKEN, operator: async header => { replies.push(header ?? ""); return header === "Bearer ops-oauth" ? "770000000000000001" : null; } });
+  const reached = await reply(signedIn, "Bearer ops-oauth");
+  assert.notEqual(reached?.status, 401);
+  assert.deepEqual(replies, ["Bearer ops-oauth"]);
+  assert.equal((await signedIn(new Request("http://x/ops/users", { headers: { authorization: "Bearer ops-oauth" } })))?.status, 401);
+  assert.equal((await signedIn(new Request("http://x/ops/users", { headers: { authorization: `Bearer ${TOKEN}` } })))?.status, 200);
 });
 
 test("templates: which bots hold copies, and whether those bots are in a server and failing", async () => {
@@ -198,7 +222,7 @@ test("/ops/errors takes hours, with since taking precedence and a one-hour defau
     windows.push(seconds);
     return { rows: [] };
   } } as unknown as Db;
-  const handler = opsHandler({ db, token: TOKEN });
+  const handler = opsHandler({ db, token: TOKEN, operator: tokenOperator(TOKEN) });
   const get = (query: string) => handler(new Request(`http://x/ops/errors${query}`, { headers: { authorization: `Bearer ${TOKEN}` } }));
   for (const [query, seconds] of [["?hours=24", 86_400], ["?since=2h&hours=24", 7_200], ["?since=2h&hours=abc", 7_200],
     ["?hours=720", 2_592_000], ["", 3_600]] as const) {
@@ -1301,7 +1325,7 @@ test("dms: DMs with camelBot by UTC day and kind, with their totals and what eac
   writeFileSync(join(home, ".config", "camel-bots", "ops-token"), `${TOKEN}\n`, { mode: 0o600 });
   const script = fileURLToPath(new URL("../scripts/ops.ts", import.meta.url));
   const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", script, ...args], {
-    env: { ...process.env, HOME: home, OPS_URL: node.url },
+    env: { ...process.env, HOME: home, OPS_URL: node.url, CAMEL_BOTS_OPS_OAUTH_TOKEN: TOKEN },
   })).stdout;
   assert.deepEqual(JSON.parse(await cli("dms", "--json")), body);
   assert.equal(JSON.parse(await cli("dms", "--days", "14", "--json")).days, 14);
@@ -1409,7 +1433,7 @@ test("test-servers: daily and window counts, distinct people, team inclusion and
   writeFileSync(join(cliHome, ".config", "camel-bots", "ops-token"), `${TOKEN}\n`, { mode: 0o600 });
   const script = fileURLToPath(new URL("../scripts/ops.ts", import.meta.url));
   const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", script, "test-servers", ...args], {
-    env: { ...process.env, HOME: cliHome, OPS_URL: node.url },
+    env: { ...process.env, HOME: cliHome, OPS_URL: node.url, CAMEL_BOTS_OPS_OAUTH_TOKEN: TOKEN },
   })).stdout;
   assert.deepEqual(JSON.parse(await cli("--json")), body);
   assert.deepEqual(JSON.parse(await cli("--team", "--json")), team);

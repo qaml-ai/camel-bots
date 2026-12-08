@@ -15,6 +15,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const APP = "500000000000000001";
 const publicUrl = "https://bots.example";
@@ -50,7 +51,7 @@ const node: BotsNode = await createNode({
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   // A short token is left out (too easy to guess).
-  ops: { watch: false, mcpUsers: [MIGUEL.id], token: OPERATOR, readTokens: [READ, ROTATED, LIMITED, "short-token"], readTokensPerMinute: PER_MINUTE },
+  ops: { watch: false, mcpUsers: [MIGUEL.id], token: OPERATOR, operator: tokenOperator(OPERATOR), readTokens: [READ, ROTATED, LIMITED, "short-token"], readTokensPerMinute: PER_MINUTE },
 });
 after(async () => {
   await node.crash().catch(() => {});

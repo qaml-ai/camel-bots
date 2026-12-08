@@ -32,6 +32,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519, until } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const APP = "500000000000000001";
 const GUILD = "100000000000000002";
@@ -80,7 +81,7 @@ const node: BotsNode = await createNode({
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
   issueReports: { to: "support@example.com", from: "camel-bots@mail.example.com", mailer },
-  ops: { token: TOKEN, watch: false },
+  ops: { token: TOKEN, operator: tokenOperator(TOKEN), watch: false },
   ownerNotices: { send: true, watch: false },
   templateUpdates: { enabled: false },
 });
@@ -325,7 +326,7 @@ test("the dry run lists who would be told and how, and sends and writes nothing"
 test("/ops/template-updates requires the token and shows turning on updates without writing or publishing", async () => {
   assert.equal((await fetch(`${node.url}/ops/template-updates`)).status, 401);
   assert.equal((await fetch(`${node.url}/ops/template-updates`, { headers: { authorization: "Bearer wrong" } })).status, 401);
-  const without = opsHandler({ db, token: TOKEN });
+  const without = opsHandler({ db, token: TOKEN, operator: tokenOperator(TOKEN) });
   const absent = await without(new Request(`${publicUrl}/ops/template-updates`, { headers: { authorization: `Bearer ${TOKEN}` } }));
   assert.equal(absent!.status, 404);
   assert.deepEqual(await absent!.json(), { error: "template updates are off on this node" });

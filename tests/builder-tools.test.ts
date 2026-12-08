@@ -23,6 +23,7 @@ import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { HEAVY_REFUSED } from "./templates-pages-rig.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
 
 /** bot.ts as the templates make it for a bot of dice alone (with the ui export, should dice have a page). */
 const DICE_BOT = (await assembleTemplate(["dice"])).files["bot.ts"];
@@ -137,7 +138,7 @@ const tool = async (name: string, args: Record<string, unknown>, options: { as?:
     method: "POST", body: JSON.stringify(message),
     headers: {
       "content-type": "application/json", accept: "application/json, text/event-stream",
-      authorization: `Bearer ${await camelRun.runtime.token(as, target, { claims: { ...(normalizedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: normalizedBy, at: Date.now() } } : {}), req: reqId } })}`,
+      authorization: `Bearer ${await camelRun.runtime.token(as, target, { claims: { ...(normalizedBy ? { approval: { input: await relayedApproval(db, normalizedBy.id as string | undefined), by: normalizedBy, at: Date.now() } } : {}), req: reqId } })}`,
     },
   });
   const result = (await (await mcp(request)).json()).result;
@@ -1082,7 +1083,7 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
       fakeAgent.requests.set(reqId, { id: reqId, state: "running", text: "" });
     }
     const token = await camelRun.runtime.token(as, tools, { claims: {
-      ...(options.approved === false ? {} : { approval: { input: "in_made_with", by: { via: "api", id: options.by ?? as.subject, from: options.by ?? as.subject }, at: Date.now() } }),
+      ...(options.approved === false ? {} : { approval: { input: await relayedApproval(db, options.by ?? as.subject), by: { via: "api", id: options.by ?? as.subject, from: options.by ?? as.subject }, at: Date.now() } }),
       req: reqId,
     } });
     const response = await handler(new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify({

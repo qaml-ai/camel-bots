@@ -78,6 +78,7 @@ import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { previewCopySelection, type CopySource, type ServerCopies } from "../app/server-copy.ts";
 import { isOtherServer, otherServerSql } from "./other-servers.ts";
+import { BuilderApprovals } from "../app/builder-approvals.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -770,9 +771,12 @@ export class Builder {
   readonly managers: BotManagers;
   /** Who shares which bot with whom (src/api/sharing.ts). */
   readonly sharing: Sharing;
+  /** The approvals relayed for signed-in people, which approved tool calls need (src/app/builder-approvals.ts). */
+  readonly approvals: BuilderApprovals;
 
   constructor(config: BuilderConfig) {
     this.config = config;
+    this.approvals = new BuilderApprovals(config.db);
     this.limits = { ...BUILDER_LIMITS, ...config.limits };
     this.drafts = config.drafts ?? new Drafts(
       config.db,
@@ -827,7 +831,7 @@ export class Builder {
 
   private v2Entry(entry: BuilderV2Config): BuilderV2Entry {
     const { config } = this;
-    const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch, config.credits);
+    const client = new BuilderV2(entry, config.camelRun.fetch ?? fetch, config.credits, this.approvals);
     const chat = createAgentHandler({
       apiKey: "builder-v2-proxy",
       url: BUILDER_V2_CHAT_ORIGIN,
@@ -1032,7 +1036,7 @@ export class Builder {
     const { rows: [row] } = await this.config.db.query<BuilderRoute & { owner: string }>(
       "select owner, runtime, agent, v2_agent from builder_agents where (agent = $1 or v2_agent = $1) and runtime = 'v2' and v2_agent is not null", [agent],
     );
-    return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits) : undefined;
+    return row ? new BuilderV2(this.v2Config(row.owner, row), this.config.camelRun.fetch ?? fetch, this.config.credits, this.approvals) : undefined;
   }
 
   /** Operator audit helper: checks v2 history status for a batch of owners without mutating anything. */
@@ -3485,6 +3489,8 @@ export class Builder {
     prune("builder_token_requests_prune_failed", `delete from builder_token_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_secret_requests_prune_failed", `delete from builder_secret_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_install_requests_prune_failed", `delete from builder_install_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
+    // An approval is used by the tool call it approved, minutes after; a week is far past any input's expiry.
+    prune("builder_input_approvals_prune_failed", "delete from builder_input_approvals where at < now() - interval '7 days'");
   }
 
   /** Only the owner's web or DM card opens its own saved result. camelRun receives the reference. */
@@ -3568,6 +3574,11 @@ export class Builder {
       ? by?.id
       : typeof from === "string" ? from : from && typeof from === "object" && typeof (from as { id?: unknown }).id === "string" ? (from as { id: string }).id : typeof by?.actor === "string" ? by.actor : undefined;
     if (!identity?.approval || who !== caller.owner) throw new Error("This needs the person's own approval, which camelRun asks for in the chat");
+    // camelRun takes who approved from the tenant's answer: the approval counts only if camel-bots relayed it for them.
+    const input = (identity.approval as { input?: unknown }).input;
+    if (typeof input !== "string" || !await this.approvals.approved(caller.owner, input)) {
+      throw new Error("This needs the person's own approval, which camelRun asks for in the chat");
+    }
     return caller;
   }
 

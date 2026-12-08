@@ -10,6 +10,7 @@ import { healReport } from "../src/ops/heal-report.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import type { CommandEvent, InteractionEvent, MessageEvent, ScheduleEvent } from "../src/types.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 /** Production's failures, by the class:kind each must get. */
 const SHAPES: Array<[reason: string, error: string, expected: string]> = [
@@ -174,7 +175,7 @@ test("healCandidates: failures grouped by bot, version and kind, with payloads c
   assert.deepEqual(payloads, { failed: 7, sampled: 0 });
 
   // The operator API answers the same, with the team from its config; the CLI's text from it (shown in the PR).
-  const handler = opsHandler({ db, token: "t".repeat(40), team: [TEAM] });
+  const handler = opsHandler({ db, token: "t".repeat(40), operator: tokenOperator("t".repeat(40)), team: [TEAM] });
   const response = await handler(new Request("http://x/ops/heal?since=3d", { headers: { authorization: `Bearer ${"t".repeat(40)}` } }));
   const body = await response!.json() as any;
   assert.deepEqual(body.candidates.map((candidate: any) => candidate.bot), candidates.map(candidate => candidate.bot));

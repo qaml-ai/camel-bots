@@ -14,6 +14,7 @@ import { EndUserCredits } from "../src/app/credits.ts";
 import { microOfCredits } from "../src/app/credit-skus.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
@@ -371,7 +372,7 @@ test("a new month's claim leaves budget for older waiting rewards", async () => 
 test("the ops void route requires the operator token and refunds both full grants", async () => {
   const f = await fixture(); const friend = await person();
   await f.startBuilding(friend); await f.service.round();
-  const handler = opsHandler({ db, token: "test-operator", referrals: f.service });
+  const handler = opsHandler({ db, token: "test-operator", operator: tokenOperator("test-operator"), referrals: f.service });
   const request = (authorized: boolean) => new Request("https://bots.example/ops/referral/void", { method: "POST",
     headers: { "content-type": "application/json", ...(authorized ? { authorization: "Bearer test-operator" } : {}) },
     body: JSON.stringify({ friend, reason: "operator requested" }) });

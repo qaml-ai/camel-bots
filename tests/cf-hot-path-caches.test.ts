@@ -565,7 +565,7 @@ describe("Tier 2 zero-PG hot path, direct WAE binding, and SchedulerDO dynamic a
 
     const sendMsg = (id: string) =>
       handleWorkerRequest(
-        new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+        new Request("https://internal/_internal/gateway/dispatch", {
           method: "POST",
           headers: { "content-type": "application/json", "x-internal-secret": "sec-direct" },
           body: JSON.stringify({

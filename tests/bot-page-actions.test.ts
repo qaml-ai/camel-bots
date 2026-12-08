@@ -18,6 +18,7 @@ import { lockPublicBot } from "../src/discord/public-consent.ts";
 import { clip } from "../src/ops/events.ts";
 import { transcriptRow } from "../src/ops/transcripts.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
 
 const publicUrl = "https://bots.example";
 const bot = { id: "b0123456789abcdef", name: "mochi" };
@@ -219,7 +220,7 @@ test("the bot page actions use the owner's web services", async t => {
     const key = "crashed-removal", name = "RETRY_KEY", at = Date.now() - 6 * 60_000;
     await db.query("insert into builder_agents (owner, agent, setup, runtime, v2_agent) values ($1, $2, '', 'v2', $2)", [owner, caller.agent]);
     const ctx = { ...context(key), identity: { user: owner, subject: owner, tenant: "test", agent: caller.agent, requestId: "run-1",
-      context: { builder: "user" }, approval: { input: "remove-retry-key", by: { id: owner }, at } } };
+      context: { builder: "user" }, approval: { input: await relayedApproval(db, owner, "remove-retry-key"), by: { id: owner }, at } } };
     const tool = builder.toolset().remove_bot_secret;
     const remove = async () => tool.execute({ bot: bot.id, name }, ctx);
     const before = await count("secret_removed");

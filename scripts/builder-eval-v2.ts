@@ -10,8 +10,13 @@ import { factsOf } from "./builder-eval-grade.ts";
 import type { AgentInput } from "@camelai/run";
 import { BuilderV2, BUILDER_V2_RUNTIME, builderV2TenantFromEnv, v2RecordFromRun, type BuilderV2Tenant, type V2Run } from "../src/app/builder-v2.ts";
 import { CamelRunError } from "../src/app/camelrun.ts";
+import type { BuilderApprovals } from "../src/app/builder-approvals.ts";
 
-type Connection = { tenant: BuilderV2Tenant; fetch?: typeof globalThis.fetch };
+/**
+ * `approvals`: where the harness records the approvals it gives, as camel-bots does for a signed-in person
+ * (src/app/builder-approvals.ts): without it the eval node's tools refuse every approved call.
+ */
+type Connection = { tenant: BuilderV2Tenant; fetch?: typeof globalThis.fetch; approvals?: Pick<BuilderApprovals, "record"> };
 const agentPath = (id: string) => "/agents/" + encodeURIComponent(id);
 export type Answers = { tools?: readonly string[]; url?: (input: AgentInput) => boolean | Promise<boolean> };
 type InputLog = { kind: AgentInput["kind"]; tool: string; url: string | null; message: string; action: "accept" | "decline" | "cancel" };
@@ -80,7 +85,7 @@ export const changeModel = (connection: Connection, id: string, model: string, e
 
 async function waitForRun(options: SettleOptions, waitForCreation: boolean, skipLookup?: () => Promise<boolean>) {
   const { owner, tenant, agentId, key, deadline, answers } = options;
-  const client = new BuilderV2({ ...tenant, owner, agentId }, options.fetch);
+  const client = new BuilderV2({ ...tenant, owner, agentId }, options.fetch, undefined, options.approvals);
   const path = agentPath(agentId) + "/runs/";
   let lookup = encodeURIComponent(key) + "?by=idempotency-key";
   const followed = new Set<string>();

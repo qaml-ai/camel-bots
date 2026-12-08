@@ -16,6 +16,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { fakeGitHub } from "./triage-fakes.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const run = promisify(execFile);
 const OPS_TOKEN = "ops-token-for-the-triage-node-tests";
@@ -42,7 +43,7 @@ async function node(publicUrl: string, triage?: NodeConfig["triage"]) {
     discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-    ops: { watch: false, token: OPS_TOKEN },
+    ops: { watch: false, token: OPS_TOKEN, operator: tokenOperator(OPS_TOKEN) },
     ...(triage ? { triage } : {}),
   });
   nodes.push(made);

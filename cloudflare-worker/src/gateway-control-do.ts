@@ -71,10 +71,6 @@ export interface GatewayControlEnv {
   SHARED_SHARD_COUNT?: string;
   GATEWAY_APP_BUCKETS?: string;
   INTERNAL_SECRET?: string;
-  WORKER_ORIGIN?: string;
-  DISPATCH_URL?: string;
-  APP_STATUS_URL?: string;
-  APPS_RECONCILE_URL?: string;
   DISPATCH_SERVICE?: FetcherLike;
   GATEWAY_WORKFLOW?: WorkflowBindingLike<GatewayWorkflowParams>;
   [key: string]: unknown;
@@ -230,7 +226,6 @@ interface PendingRpc {
 
 export interface GatewayControlDOOptions {
   now?: () => number;
-  fetchImpl?: typeof fetch;
   fetchApps?: (bucketIndex: number, bucketCount: number) => Promise<PoolAppsSnapshot>;
   createWebSocketPair?: () => [WebSocketLikePairEnd, WebSocketLikePairEnd];
 }
@@ -266,7 +261,7 @@ export class GatewayControlDO {
     this.#ctx = ctx;
     this.#env = env;
     this.#now = options?.now ?? (() => Date.now());
-    this.#fetchApps = options?.fetchApps ?? createAppsFetcher(env, options?.fetchImpl);
+    this.#fetchApps = options?.fetchApps ?? createAppsFetcher(env);
     this.#createWebSocketPair =
       options?.createWebSocketPair ??
       (() => {

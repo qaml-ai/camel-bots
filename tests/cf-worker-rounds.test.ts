@@ -252,7 +252,7 @@ test("a shared GUILD_CREATE enqueues guild commands only when camel just joined"
   const env: WorkerEnv = { INTERNAL_SECRET: "internal-test", SLOW_QUEUE: slow.queue, JOBS_QUEUE: fast.queue };
   for (const age of [0, 3600_000]) {
     slow.items.length = 0;
-    const response = await handleWorkerRequest(new Request("https://bots.example/_internal/gateway/dispatch", {
+    const response = await handleWorkerRequest(new Request("https://internal/_internal/gateway/dispatch", {
       method: "POST", headers: { "content-type": "application/json", "x-internal-secret": "internal-test" },
       body: JSON.stringify({ source: "shared", shardId: 0, totalShards: 1, type: "GUILD_CREATE",
         data: { id: guild, joined_at: new Date(Date.now() - age).toISOString() }, receivedAt: Date.now() }),

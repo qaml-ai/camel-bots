@@ -16,6 +16,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
 
 const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
@@ -88,7 +89,7 @@ test("camel-builder draws a bot's look with draw_picture (a JPEG, its cost on th
   /** A tool call in run `run` (its request id), approved by `approvedBy` when given. */
   const call = async (name: string, args: Record<string, unknown>, options: { run?: string; approvedBy?: Record<string, unknown>; key?: string; at?: string } = {}) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": options.key ?? `k-${++keys}` } } };
-    const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } : {}) };
+    const claims = { req: options.run ?? "run-1", ...(options.approvedBy ? { approval: { input: await relayedApproval(db, (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from), by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } : {}) };
     const request = new Request(tools, {
       method: "POST", body: JSON.stringify(message),
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },

@@ -16,6 +16,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeGateway, FakeRest, ed25519, snowflake, until } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
@@ -55,7 +56,7 @@ const node: BotsNode = await createNode({
   discord: { token: "bot-token", applicationId: APP, publicKey: keys.publicKeyHex, apiBase: rest.url, gateway: { totalShards: 1 } },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
   web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
-  ops: { token: TOKEN, watch: false },
+  ops: { token: TOKEN, operator: tokenOperator(TOKEN), watch: false },
   turnsTickMs: 100,
 });
 after(async () => {

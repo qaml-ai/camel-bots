@@ -13,6 +13,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
 
 const skip = !workerdAvailable() && !process.env.CI && "workerd is not ready (npm run build:workerd)";
 
@@ -147,7 +148,7 @@ test("a bot's picture in Camel: its emoji's colour, an uploaded picture on Camel
         method: "POST", body: JSON.stringify(message),
         headers: {
           "content-type": "application/json", accept: "application/json, text/event-stream",
-          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } })}`,
+          authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims: { approval: { input: await relayedApproval(db, (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from), by: { id: (options.approvedBy as { id?: string; from?: string }).id ?? (options.approvedBy as { from?: string }).from }, at: Date.now() } } })}`,
         },
       })
       : await camelRun.runtime.request(tools, message, identity);

@@ -495,7 +495,7 @@ describe("P0 #8: VoiceStates tracking across GatewayBucketEngine, GatewayControl
       const emitted: VoiceEvent[] = [];
       for (const envelope of envelopes.filter((e) => e.type === "VOICE_STATE_UPDATE")) {
         const res = await handleWorkerRequest(
-          new Request("https://bots.camelai.com/_internal/gateway/dispatch", {
+          new Request("https://internal/_internal/gateway/dispatch", {
             method: "POST",
             headers: { "content-type": "application/json", "x-internal-secret": "sec-voice" },
             body: JSON.stringify(envelope),

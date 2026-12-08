@@ -24,6 +24,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
 
 const APP = "500000000000000001";
 const USERS = {
@@ -98,7 +99,7 @@ const call = async (name: string, args: Record<string, unknown>, as: Identity, o
     const fakeAgent = camelRun.agent(as.agent);
     if (fakeAgent && !fakeAgent.requests.has(reqId)) fakeAgent.requests.set(reqId, { id: reqId, state: "running", text: "" });
   }
-  const claims = { ...(reqId ? { req: reqId } : {}), ...(options.approved ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: { via: "api", id: as.subject, from: as.subject }, at: Date.now() } } : {}) };
+  const claims = { ...(reqId ? { req: reqId } : {}), ...(options.approved ? { approval: { input: await relayedApproval(db, as.subject), by: { via: "api", id: as.subject, from: as.subject }, at: Date.now() } } : {}) };
   const request = new Request(target, {
     method: "POST", body: JSON.stringify(message),
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(as, target, { claims })}` },

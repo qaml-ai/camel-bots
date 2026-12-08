@@ -5,6 +5,9 @@
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from CAMEL_BOTS_OPS_TOKEN or the local secrets file) and never printed.
 //
 //   scripts/ops.ts login                       save the operator token from CAMEL_BOTS_OPS_TOKEN or ~/.config/camel-bots/secrets.env
+//   scripts/ops.ts oauth-login                 your own ops sign-in (Discord, team only) for write commands: the operator
+//                                              token only reads. Kept in ~/.config/camel-bots/ops-oauth.json (0600), refreshed
+//   scripts/ops.ts gateway reconnect <shard> [--resume] <reason...>   reconnect a shared gateway shard (fresh unless --resume; a write)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
 //   scripts/ops.ts bot <id|name>               one bot: manifest, bindings, app and gateway, recent events, versions and changes
 //   scripts/ops.ts public [<bot>]             public links, servers and reports; public off <bot> [--remove] [reason...] writes
@@ -83,7 +86,10 @@
 //                                              is (scripts/ops.ts triage shows it first); once
 // Add --json for the API's JSON. OPS_URL changes the server (default https://bots.camelai.com).
 import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
@@ -94,6 +100,7 @@ import { creditsOfCostUsd } from "../src/shared/paywall.ts";
 import { TIER_LIMITS, type PaidTier } from "../src/shared/tiers.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
+const OAUTH_FILE = join(homedir(), ".config", "camel-bots", "ops-oauth.json");
 const DEFAULT_SECRETS_FILE = join(homedir(), ".config", "camel-bots", "secrets.env");
 const base = process.env.OPS_URL ?? "https://bots.camelai.com";
 
@@ -131,6 +138,10 @@ if (publicRemove) args.splice(removeAt, 1);
 const dryRunAt = args.indexOf("--dry-run");
 const dryRun = dryRunAt >= 0;
 if (dryRun) args.splice(dryRunAt, 1);
+// Taken as --remove is: `--resume 3` keeps the shard where it is.
+const resumeAt = args.indexOf("--resume");
+const resume = resumeAt >= 0;
+if (resume) args.splice(resumeAt, 1);
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -205,9 +216,88 @@ function token(): string {
   return readFileSync(TOKEN_FILE, "utf8").trim();
 }
 
+type OAuthLogin = { base: string; clientId: string; accessToken: string; refreshToken: string; expiresAt: number };
+
+async function oauthToken(form: Record<string, string>): Promise<{ access_token: string; refresh_token: string; expires_in: number }> {
+  const response = await fetch(new URL("/oauth/token", base), { method: "POST", body: new URLSearchParams({ ...form, resource: new URL("/ops/mcp", base).href }), signal: AbortSignal.timeout(30_000) });
+  const body = await response.json().catch(() => null) as any;
+  if (!response.ok || typeof body?.access_token !== "string") die(`Sign-in failed (${response.status}): ${body?.error_description ?? body?.error ?? response.statusText}`);
+  return body;
+}
+
+function saveOAuth(login: OAuthLogin) {
+  mkdirSync(dirname(OAUTH_FILE), { recursive: true, mode: 0o700 });
+  writeFileSync(OAUTH_FILE, JSON.stringify(login), { mode: 0o600 });
+  chmodSync(OAUTH_FILE, 0o600);
+}
+
+/**
+ * `oauth-login`: your own ops sign-in, for write commands. A loopback OAuth authorization (PKCE, public client) against
+ * the same server and `ops` resource the camelBots ops MCP uses: it prints a link, you sign in with Discord in the
+ * browser (team only), and the access and refresh tokens are kept in ~/.config/camel-bots/ops-oauth.json (0600).
+ */
+async function oauthLogin() {
+  const server = createServer();
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}/callback`;
+  try {
+    const registered = await fetch(new URL("/oauth/register", base), { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "camel-bots ops CLI", redirect_uris: [redirectUri], token_endpoint_auth_method: "none", scope: "ops" }) });
+    const client = await registered.json().catch(() => null) as any;
+    if (!registered.ok || typeof client?.client_id !== "string") die(`Could not register the CLI (${registered.status}): ${client?.error_description ?? registered.statusText}`);
+    const verifier = randomBytes(32).toString("base64url"), state = randomBytes(16).toString("base64url");
+    const authorize = new URL("/oauth/authorize", base);
+    for (const [key, value] of Object.entries({ response_type: "code", client_id: client.client_id, redirect_uri: redirectUri, state, scope: "ops",
+      resource: new URL("/ops/mcp", base).href, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" })) {
+      authorize.searchParams.set(key, value);
+    }
+    console.log(`Open this link and sign in with Discord (camelBots team only):\n\n  ${authorize.href}\n\nWaiting for the sign-in (5 minutes)...`);
+    const code = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("No sign-in within 5 minutes")), 300_000);
+      server.on("request", (request, response) => {
+        const url = new URL(request.url ?? "/", redirectUri);
+        if (url.pathname !== "/callback") { response.writeHead(404).end(); return; }
+        const given = url.searchParams.get("code");
+        const ok = Boolean(given) && url.searchParams.get("state") === state;
+        response.writeHead(ok ? 200 : 400, { "content-type": "text/plain" }).end(ok ? "Signed in: you can close this tab." : `Sign-in failed: ${url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? "state mismatch"}`);
+        clearTimeout(timer);
+        if (ok) resolve(given!); else reject(new Error(url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? "The sign-in came back with the wrong state"));
+      });
+    }).catch((error: Error) => die(error.message));
+    const tokens = await oauthToken({ grant_type: "authorization_code", code, redirect_uri: redirectUri, code_verifier: verifier, client_id: client.client_id });
+    saveOAuth({ base, clientId: client.client_id, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
+    console.log(`Signed in. Saved to ${OAUTH_FILE} (0600); write commands use it and refresh it.`);
+  } finally {
+    server.close();
+  }
+}
+
+/**
+ * Writes are not served to the operator token (it only reads): they need a team operator's own ops OAuth access token
+ * (the sign-in the camelBots ops MCP uses): CAMEL_BOTS_OPS_OAUTH_TOKEN for one command, else `oauth-login`'s, refreshed
+ * when it is about to expire.
+ */
+async function writeToken(): Promise<string> {
+  const given = process.env.CAMEL_BOTS_OPS_OAUTH_TOKEN?.trim();
+  if (given) return given;
+  let saved: OAuthLogin;
+  try {
+    if (statSync(OAUTH_FILE).mode & 0o077) die(`${OAUTH_FILE} is readable by others: chmod 600 it`);
+    saved = JSON.parse(readFileSync(OAUTH_FILE, "utf8"));
+  } catch {
+    return die("Changes need your own ops sign-in: run scripts/ops.ts oauth-login (or use the camelBots ops MCP's tool for this change). The operator token only reads.");
+  }
+  if (saved.base !== base) die(`Your ops sign-in is for ${saved.base}, not ${base}: run scripts/ops.ts oauth-login`);
+  if (saved.expiresAt - 60_000 > Date.now()) return saved.accessToken;
+  const tokens = await oauthToken({ grant_type: "refresh_token", refresh_token: saved.refreshToken, client_id: saved.clientId });
+  saveOAuth({ ...saved, accessToken: tokens.access_token, refreshToken: tokens.refresh_token, expiresAt: Date.now() + tokens.expires_in * 1000 });
+  return tokens.access_token;
+}
+
 async function get(path: string, init: { method: string; body: unknown } | null = null, timeoutMs = 60_000): Promise<any> {
+  const bearer = init && init.method !== "GET" ? await writeToken() : token();
   const response = await fetch(new URL(`/ops/${path}`, base), {
-    headers: { authorization: `Bearer ${token()}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs),
+    headers: { authorization: `Bearer ${bearer}`, ...(init ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs),
     ...(init ? { method: init.method, body: JSON.stringify(init.body) } : {}),
   });
   const body = await response.json().catch(() => null) as any;
@@ -263,6 +353,14 @@ const publicLinkText = (state: string) => state === "off" ? "off and blocked" : 
 
 const commands: Record<string, () => Promise<void> | void> = {
   login,
+  "oauth-login": oauthLogin,
+  async gateway() {
+    const [action, shard, ...words] = rest;
+    if (action !== "reconnect" || !shard || !/^\d+$/.test(shard) || !words.length) die("usage: scripts/ops.ts gateway reconnect <shard> [--resume] <reason...>");
+    const result = await get("gateways/shared/reconnect", { method: "POST", body: { shardId: Number(shard), fresh: !resume, reason: words.join(" ") } });
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    console.log(`Shared shard ${shard} (${result.name ?? "?"}): ${result.ok === false ? "NOT reconnected" : resume ? "resuming" : "reconnecting with a fresh session"}${result.status?.state ? `, now ${result.status.state}` : ""}.`);
+  },
   async users() {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));

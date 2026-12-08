@@ -21,6 +21,7 @@ import { READ_TOKEN_EXCLUDED } from "../src/ops/read-tokens.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
@@ -324,7 +325,7 @@ test("ops report separates team, supports future kinds, counts reservations and 
 
 test("ops block/unblock require the operator token, resolve a user and record the reason", async () => {
   const f = await fixture(); await db.query("update users set name='Ada' where id=$1", [f.user]);
-  const handle = opsHandler({ db, token: "test-operator" });
+  const handle = opsHandler({ db, token: "test-operator", operator: tokenOperator("test-operator") });
   const request = (action: string, authorized: boolean) => handle(new Request(`https://bots.example/ops/reward/${action}`, {
     method: "POST", headers: authorized ? { authorization: "Bearer test-operator" } : {}, body: JSON.stringify({ user: "Ada", reason: "Review repeated use" }),
   }));
@@ -612,7 +613,7 @@ test("immediate notices claim before a failed DM and mark opted-out recipients w
 });
 
 test("ops codes require the operator token, use defaults, list uses, disable, and record writes", async () => {
-  const f = await fixture(), handle = opsHandler({ db, token: "test-operator" });
+  const f = await fixture(), handle = opsHandler({ db, token: "test-operator", operator: tokenOperator("test-operator") });
   const call = async (action: string, data?: object, authorized = true) => (await handle(new Request(`https://bots.example/ops/reward/code/${action}`, {
     method: data ? "POST" : "GET", headers: authorized ? { authorization: "Bearer test-operator" } : {}, ...(data ? { body: JSON.stringify(data) } : {}),
   })))!;

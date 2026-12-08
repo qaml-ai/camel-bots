@@ -275,7 +275,7 @@ import { AGENT_TOOLS_PATH, agentToolsHandler } from "../../src/api/agent-tools.t
 import { LINK_PATH, robloxLinkPages, type RobloxLinkPages } from "../../src/api/roblox-link.ts";
 import { signinClientFromEnv, webSigninClient } from "../../src/api/discord-signin.ts";
 import { OPS_ADMIN_MCP_PATH } from "../../src/ops/admin-mcp.ts";
-import { opsHandler } from "../../src/ops/api.ts";
+import { oauthOperator, opsHandler } from "../../src/ops/api.ts";
 import { OPS_MCP_USERS, createOpsMcp, productionOpsAccess } from "../../src/ops/mcp.ts";
 import { BotJourney, signedHeaders } from "../../src/journey/journey.ts";
 import { captureCreditDays } from "../../src/ops/money.ts";
@@ -945,6 +945,23 @@ export function constantTimeMatch(provided: string | null | undefined, expected:
   const a = createHash("sha256").update(provided).digest();
   const b = createHash("sha256").update(expected).digest();
   return timingSafeEqual(a, b);
+}
+
+/**
+ * Hostname a `DISPATCH_SERVICE` self-binding request carries (`https://internal/_internal/...`). Public traffic only
+ * reaches this Worker through its custom domains, so a request on this hostname came through a service binding.
+ */
+export const INTERNAL_SERVICE_HOSTNAME = "internal";
+
+/**
+ * `/_internal/*` paths the voice Worker and its containers call over the public hostname: they have no service
+ * binding back to this Worker. Every other `/_internal/*` path is served only through the service binding.
+ */
+const PUBLIC_INTERNAL_PATHS: ReadonlySet<string> = new Set(["/_internal/voice/callback"]);
+
+/** Whether `/_internal/*` may be served for this request URL: service-binding hostname, or a public-callable path. */
+export function isInternalOriginAllowed(url: URL): boolean {
+  return url.hostname === INTERNAL_SERVICE_HOSTNAME || PUBLIC_INTERNAL_PATHS.has(url.pathname);
 }
 
 export function isInternalAuthorized(request: Request, env: WorkerEnv): boolean {
@@ -1829,11 +1846,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         else void work;
       }
     : undefined;
+  // With the WORKERD binding, requests go to its default `https://workerd.internal` URL: CF_WORKERD_URL names a
+  // standalone workerd (local or self-hosted) and only applies without the binding.
+  const workerdUrl = env.WORKERD ? undefined : env.CF_WORKERD_URL?.trim() || undefined;
   const workerd =
-    env.WORKERD || env.CF_WORKERD_URL?.trim()
+    env.WORKERD || workerdUrl
       ? new CfWorkerdClient({
           ...(env.WORKERD ? { fetcher: env.WORKERD } : {}),
-          ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
+          ...(workerdUrl ? { baseUrl: workerdUrl } : {}),
           ...(workerdToken ? { authToken: workerdToken } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
           ...(onCapObserved ? { onCapObserved } : {}),
@@ -1841,10 +1861,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       : undefined;
 
   const workerdExec =
-    env.WORKERD || env.CF_WORKERD_URL?.trim()
+    env.WORKERD || workerdUrl
       ? new CfWorkerdExec({
           ...(env.WORKERD ? { fetcher: env.WORKERD } : {}),
-          ...(env.CF_WORKERD_URL?.trim() ? { baseUrl: env.CF_WORKERD_URL.trim() } : {}),
+          ...(workerdUrl ? { baseUrl: workerdUrl } : {}),
           ...(workerdToken ? { authToken: workerdToken } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
           ...(onCapObserved ? { onCapObserved } : {}),
@@ -3462,6 +3482,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         bans,
         migrationRepair,
         ...(alarmRepair ? { alarmRepair } : {}),
+        ...(env.GATEWAY_CONTROL ? { gatewayReconnect: (shardId: number, fresh: boolean) => requestSharedShardReconnect(env, shardId, fresh) } : {}),
         transcripts: builderCamelRun,
         codeUsers: opsAccess.mcpCodeUsers,
         supportUsers: opsAccess.mcpSupportUsers,
@@ -3810,6 +3831,8 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(templateUpdates ? { templateUpdates } : {}),
         ...(ownerNotices ? { ownerNotices } : {}),
         ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
+        ...(oauth ? { operator: oauthOperator(oauth) } : {}),
+        ...(env.GATEWAY_CONTROL ? { gatewayReconnect: (shardId: number, fresh: boolean) => requestSharedShardReconnect(env, shardId, fresh) } : {}),
         adminToken: env.OPS_ADMIN_TOKEN,
         readTokens: opsReadTokens,
         scanLogin: scanLoginConfig,
@@ -4944,6 +4967,22 @@ async function queryGatewayClusterStatus(env: WorkerEnv) {
   };
 }
 
+/**
+ * Ask shared shard `shardId`'s GatewayControlDO to reconnect (`fresh`: a new session). For the internal route and the
+ * operators' audited write (POST /ops/gateways/shared/reconnect, ops MCP `gateway_reconnect`).
+ */
+async function requestSharedShardReconnect(env: WorkerEnv, shardId: number, fresh: boolean): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!env.GATEWAY_CONTROL) return { status: 503, body: { ok: false, error: "shared_gateway_not_bound" } };
+  const name = sharedBucketName(shardId);
+  const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name), ENAM_LOCATION_HINT);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+  const res = await stub.fetch("https://gateway.internal/reconnect", { method: "POST", headers, body: JSON.stringify({ fresh }) });
+  const result = await res.json().catch(() => null);
+  console.error(JSON.stringify({ type: "cf_shared_gateway_reconnect_requested", shardId, fresh, status: res.status }));
+  return { status: res.status, body: { name, ...(result && typeof result === "object" ? result as Record<string, unknown> : { ok: res.ok }) } };
+}
+
 async function handleVoiceForward(request: Request, env: WorkerEnv): Promise<Response> {
   if (!env.VOICE_SERVICE) {
     return jsonResponse({ ok: false, error: "voice_service_not_configured" }, 503);
@@ -4991,6 +5030,12 @@ async function handleOpsRoute(request: Request, node: WorkerNode): Promise<Respo
     return path === TRIAGE_PATH ? triage.handler(request) : triage.exchange(request);
   }
 
+  // Writes go to `opsHandler`, which serves them only to a team operator's OAuth sign-in, never to OPS_TOKEN.
+  const reading = request.method === "GET" || request.method === "HEAD";
+  if (!reading) {
+    const handled = node.ops ? await node.ops(request) : null;
+    return handled ?? jsonResponse({ error: "not_found", path }, 404);
+  }
   if (!node.env.OPS_TOKEN) return jsonResponse({ error: "ops_disabled" }, 404);
   if (!isOpsAuthorized(request, node.env)) return jsonResponse({ error: "unauthorized" }, 401);
 
@@ -5300,8 +5345,12 @@ export async function handleWorkerRequest(
       return await handleAppInteractions(request, decodeURIComponent(appInteractionMatch[1]!), node, track);
     }
 
-    // 3. Internal control-plane endpoints (`/_internal/*`, strictly gated by `x-internal-secret`)
+    // 3. Internal control-plane endpoints (`/_internal/*`): service binding only (except the voice callback), and
+    // always gated by `x-internal-secret`. A public hostname gets the same 404 as an unknown path.
     if (pathname.startsWith("/_internal/")) {
+      if (!isInternalOriginAllowed(url)) {
+        return jsonResponse({ error: "not_found" }, 404);
+      }
       if (!isInternalAuthorized(request, env)) {
         return jsonResponse({ error: "forbidden" }, 403);
       }
@@ -5344,18 +5393,8 @@ export async function handleWorkerRequest(
         const body = (await request.json().catch(() => null)) as { shardId?: number; fresh?: boolean } | null;
         const shardId = body?.shardId ?? 0;
         if (!Number.isInteger(shardId) || shardId < 0) return jsonResponse({ ok: false, error: "invalid_shard" }, 400);
-        const name = sharedBucketName(shardId);
-        const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name), ENAM_LOCATION_HINT);
-        const headers: Record<string, string> = { "content-type": "application/json" };
-        if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
-        const res = await stub.fetch("https://gateway.internal/reconnect", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ fresh: body?.fresh === true }),
-        });
-        const result = await res.json().catch(() => null);
-        console.error(JSON.stringify({ type: "cf_shared_gateway_reconnect_requested", shardId, fresh: body?.fresh === true, status: res.status }));
-        return jsonResponse({ name, ...(result && typeof result === "object" ? result : { ok: res.ok }) }, res.status);
+        const { status, body: result } = await requestSharedShardReconnect(env, shardId, body?.fresh === true);
+        return jsonResponse(result, status);
       }
 
       if (request.method === "POST" && pathname === "/_internal/gateway/app-status") {

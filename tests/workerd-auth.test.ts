@@ -58,10 +58,44 @@ describe("workerd auth & wrangler hardening", () => {
     );
   });
 
-  it("disables public workers.dev exposure in workerd/wrangler.jsonc (Service Binding only)", () => {
-    const raw = readFileSync(path.join(repoRoot, "workerd/wrangler.jsonc"), "utf8");
-    const stripped = raw.replace(/^\s*\/\/.*$/gm, "");
-    const config = JSON.parse(stripped) as { workers_dev?: unknown };
-    assert.equal(config.workers_dev, false);
+  it("accepts the analytics-only token on POST /v1/analytics/ingest and nowhere else", async () => {
+    const env = { WORKERD_AUTH_TOKEN: "shard-token", WORKERD_ANALYTICS_INGEST_TOKEN: "ingest-token" };
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+    assert.equal(await authorizeRequest(
+      new Request("https://workerd.internal/v1/analytics/ingest", { method: "POST", headers: bearer("ingest-token") }), env,
+    ), null);
+    for (const [method, url] of [
+      ["GET", "https://workerd.internal/v1/analytics/ingest"],
+      ["POST", "https://workerd.internal/v1/shards/bot-1/sql"],
+      ["POST", "https://workerd.internal/v1/shards/bot-1/export"],
+      ["DELETE", "https://workerd.internal/v1/shards/bot-1"],
+      ["GET", "https://workerd.internal/v1/info"],
+    ] as const) {
+      const res = await authorizeRequest(new Request(url, { method, headers: bearer("ingest-token") }), env);
+      assert.equal(res?.status, 401, `${method} ${url}`);
+    }
+    // The shard token still opens ingest, and an unset analytics token opens nothing.
+    assert.equal(await authorizeRequest(
+      new Request("https://workerd.internal/v1/analytics/ingest", { method: "POST", headers: bearer("shard-token") }), env,
+    ), null);
+    assert.equal((await authorizeRequest(
+      new Request("https://workerd.internal/v1/analytics/ingest", { method: "POST", headers: bearer("") }),
+      { WORKERD_AUTH_TOKEN: "shard-token", WORKERD_ANALYTICS_INGEST_TOKEN: "" },
+    ))?.status, 401);
+  });
+
+  for (const dir of ["workerd", "voice-worker", "cloudflare-worker"]) {
+    it(`disables workers.dev and preview URLs in ${dir}/wrangler.jsonc`, () => {
+      const raw = readFileSync(path.join(repoRoot, dir, "wrangler.jsonc"), "utf8");
+      const stripped = raw.replace(/^\s*\/\/.*$/gm, "");
+      const config = JSON.parse(stripped) as { workers_dev?: unknown; preview_urls?: unknown };
+      assert.equal(config.workers_dev, false);
+      assert.equal(config.preview_urls, false);
+    });
+  }
+
+  it("reaches camel-bots-workerd only through the WORKERD service binding hostname", () => {
+    const raw = readFileSync(path.join(repoRoot, "cloudflare-worker/wrangler.jsonc"), "utf8");
+    assert.doesNotMatch(raw, /workers\.dev/);
   });
 });

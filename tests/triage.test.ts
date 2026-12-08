@@ -19,6 +19,7 @@ import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
 import { fakeGitHub } from "./triage-fakes.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/triage/${name}.json`, import.meta.url), "utf8"));
 const FINDINGS = fixture("findings") as Record<string, { key: string; check: string; severity: string; class: string; summary: string; detail: Record<string, unknown> }>;
@@ -1677,7 +1678,7 @@ test("reports waiting an hour for the team get one draft reply each: listed, in 
   assert.ok(sent[0]!.text.includes(`- 3 reports have no reply from the team (2 bug, 1 help; the last 7 days, oldest first). Reply with scripts/ops.ts reply <id> "<text>", or send its draft as it is with scripts/ops.ts reply <id> --draft:\n  - rep_bug (bug, 5 h ago): Preview fails with an unsupported Unicode escape sequence\n    draft: ${text} Write miguel at [email removed].\n`), sent[0]!.text);
 
   // A person sends it as it is: stored as the team's reply, once; the draft records who sent it.
-  const ops = opsHandler({ db: w.db, token: "t".repeat(40) });
+  const ops = opsHandler({ db: w.db, token: "t".repeat(40), operator: tokenOperator("t".repeat(40)) });
   const post = (body: unknown) => ops(new Request("https://bots.example/ops/reply", { method: "POST", headers: { authorization: `Bearer ${"t".repeat(40)}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
   assert.equal((await post({ to: "rep_new", draft: true, author: "Miguel" }))!.status, 404);
   assert.equal((await post({ to: "rep_bug", draft: true, text: "both", author: "Miguel" }))!.status, 400);

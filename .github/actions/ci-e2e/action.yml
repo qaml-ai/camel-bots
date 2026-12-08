@@ -3,10 +3,10 @@ description: The e2e checks, shared by the fail-fast CI matrix.
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@v6
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with: { node-version: 24 }
     - id: web-deps
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: web/node_modules
         key: web-node-modules-${{ runner.os }}-${{ runner.arch }}-24-${{ hashFiles('web/package-lock.json', 'web/package.json') }}
@@ -20,7 +20,7 @@ runs:
       working-directory: web
       run: echo "version=$(node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
     - id: pw-cache
-      uses: actions/cache@v5
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ~/.cache/ms-playwright
         key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ steps.playwright.outputs.version }}
@@ -35,5 +35,5 @@ runs:
       working-directory: web
       run: npm run e2e:production -- --workers=2
     - if: failure()
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       with: { name: "playwright-smoke-traces", path: web/test-results, retention-days: 7 }

@@ -16,6 +16,7 @@ import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import { pictureModeration } from "./fixtures/picture-moderation.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const db = (await testDatabase()).pool();
 const png = await sharp({ create: { width: 8, height: 6, channels: 4, background: "#abcd" } }).png().toBuffer();
@@ -79,7 +80,7 @@ test("only operators can list saved-image metadata and take down a banned bot's 
   const { rows: [badge] } = await db.query("select object_key from bot_image_assets where bot_id = $1 and name = 'badge'", [bot]);
   await db.query("update app_bots set banned_at = now() where bot = $1", [bot]);
   await db.query("insert into discord_bots (bot, name) values ('other-1', 'other'), ('other-2', 'other')");
-  const handle = opsHandler({ db, token: "test-operator", imageAssets: assets });
+  const handle = opsHandler({ db, token: "test-operator", operator: tokenOperator("test-operator"), imageAssets: assets });
   const request = (path: string, body?: unknown, token = "test-operator") => new Request("https://bots.example/ops/" + path, {
     method: body === undefined ? "GET" : "POST",
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
@@ -111,7 +112,7 @@ test("only operators can list saved-image metadata and take down a banned bot's 
       }
     }
   }
-  const unavailable = await opsHandler({ db, token: "test-operator" })(request("image/remove", remove));
+  const unavailable = await opsHandler({ db, token: "test-operator", operator: tokenOperator("test-operator") })(request("image/remove", remove));
   assert.equal(unavailable?.status, 503);
   assert.deepEqual(await unavailable.json(), { error: "saved images unavailable" });
   const listed = await call("images?bot=ops-cards-bot");
@@ -142,7 +143,7 @@ test("ops CLI lists saved images and removes one with the named author and reaso
   await assets.save(bot, owner, "badge", png);
   const fake = await new FakeRest().start();
   t.after(() => fake.stop());
-  const handle = opsHandler({ db, token: "test-operator", imageAssets: assets });
+  const handle = opsHandler({ db, token: "test-operator", operator: tokenOperator("test-operator"), imageAssets: assets });
   fake.handler = async req => {
     const response = await handle(new Request("https://bots.example" + req.path, { method: req.method,
       headers: { authorization: String(req.headers.authorization), "content-type": "application/json" },
@@ -158,7 +159,7 @@ test("ops CLI lists saved images and removes one with the named author and reaso
   await writeFile(preload, 'require("node:os").homedir = () => process.env.IMAGE_OPS_TEST_HOME; require("node:module").syncBuiltinESMExports();');
   const cli = async (...args: string[]) => (await promisify(execFile)(process.execPath, ["--require", preload, "--experimental-strip-types",
     "--disable-warning=ExperimentalWarning", fileURLToPath(new URL("../scripts/ops.ts", import.meta.url)), ...args],
-    { env: { ...process.env, IMAGE_OPS_TEST_HOME: testHome, OPS_URL: fake.url } })).stdout;
+    { env: { ...process.env, IMAGE_OPS_TEST_HOME: testHome, OPS_URL: fake.url, CAMEL_BOTS_OPS_OAUTH_TOKEN: "test-operator" } })).stdout;
   assert.match(await cli("images", bot), /badge/);
   assert.equal(JSON.parse(await cli("images", bot + "-bot", "--json")).images[0].name, "badge");
   await assert.rejects(cli("image", "remove", bot), /usage:/);

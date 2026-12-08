@@ -914,7 +914,7 @@ describe("Unified GatewayControlDO routing (worker-node + worker-voice) and prot
 
     // /_internal/gateway/status queries wf-control for both sharedShards and appPools
     const statusRes = await handleWorkerRequest(
-      new Request("https://bots.camelai.com/_internal/gateway/status", {
+      new Request("https://internal/_internal/gateway/status", {
         headers: { "x-internal-secret": "cutover-secret" },
       }),
       env,

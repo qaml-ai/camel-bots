@@ -39,6 +39,7 @@ const {
   DEFAULT_PROBE_RETRY_INTERVAL_MS,
   DEFAULT_MAX_CONSECUTIVE_NULL_PROBES,
   containerNameForGuild,
+  isAuthorizedRequest,
 } = voiceWorkerModule;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -297,20 +298,27 @@ test("Worker enforces x-internal-secret on all RPC requests without waking DOs",
   );
   assert.equal(wrong.status, 403);
 
-  // Empty configured secret fails closed -> 403
-  const emptyEnv = await worker.fetch(
-    new Request("https://voice.example.com/voice/v2/rpc", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-internal-secret": "",
-        "x-voice-guild-id": "123456789012345678",
-      },
-      body: JSON.stringify({ session: "vc_1", app: "1", guild: "123456789012345678", command: { op: "stop" } }),
-    }),
-    { VOICE_CONTAINER: namespace, INTERNAL_SECRET: "" },
-  );
-  assert.equal(emptyEnv.status, 403);
+  // An unset, empty or blank configured secret fails closed (503), whatever header the request sends.
+  for (const configured of [undefined, "", "   "]) {
+    for (const sent of ["", "   ", "anything"]) {
+      const unconfigured = await worker.fetch(
+        new Request("https://voice.example.com/voice/v2/rpc", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-internal-secret": sent,
+            "x-voice-guild-id": "123456789012345678",
+          },
+          body: JSON.stringify({ session: "vc_1", app: "1", guild: "123456789012345678", command: { op: "stop" } }),
+        }),
+        { VOICE_CONTAINER: namespace, INTERNAL_SECRET: configured as unknown as string },
+      );
+      assert.equal(unconfigured.status, 503, `configured=${JSON.stringify(configured)} sent=${JSON.stringify(sent)}`);
+    }
+  }
+  assert.equal(isAuthorizedRequest(new Request("https://voice.example.com/", { headers: { "x-internal-secret": "" } }), { INTERNAL_SECRET: "" }), false);
+  assert.equal(isAuthorizedRequest(new Request("https://voice.example.com/"), { INTERNAL_SECRET: undefined as unknown as string }), false);
+  assert.equal(isAuthorizedRequest(new Request("https://voice.example.com/", { headers: { "x-internal-secret": "s" } }), { INTERNAL_SECRET: "s" }), true);
 
   // Edge /healthz works without waking any DO/container ($0 idle)
   const edgeHealth = await worker.fetch(new Request("https://voice.example.com/healthz"), env);

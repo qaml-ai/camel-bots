@@ -12,6 +12,7 @@ import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
+import { tokenOperator } from "./ops-operator-fixture.ts";
 
 const ADMIN_PATH = "/ops/admin/mcp";
 const READ_PATH = "/ops/mcp";
@@ -56,7 +57,7 @@ test("admin MCP manages scan accounts and tokens under a separate bearer key", a
       camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
       web: { publicUrl: "https://bots.example", clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters",
         scanLogin: { secret: scanSecret, user: scanner.id, ips: "203.0.113.9" } },
-      ops: { token: opsToken, adminToken: token, readTokens: [opsReadToken], watch: false, mcpUsers: [READ_USER] },
+      ops: { token: opsToken, operator: tokenOperator(opsToken), adminToken: token, readTokens: [opsReadToken], watch: false, mcpUsers: [READ_USER] },
     });
     nodes.push(node);
     return node;

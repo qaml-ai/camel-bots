@@ -87,6 +87,22 @@ test("a select answers rows, capped at max_rows, with values made plain and secr
   assert.equal(typeof audit.detail.ms, "number");
 });
 
+test("a column renamed in the query is still redacted by the table column it reads, as is a session's id", async () => {
+  const aliased = (await sql({ query: "select p.access_token as t, p.name as n, q.access_token from sql_probe p join sql_probe q using (id) order by id", max_rows: 2 })).structuredContent;
+  assert.deepEqual(aliased.columns, ["t", "n", "access_token"]);
+  assert.deepEqual(aliased.redacted_columns, ["t", "access_token"]);
+  assert.deepEqual(aliased.rows[0], { t: "[redacted]", n: "row 1", access_token: "[redacted]" });
+  // A subquery's alias keeps the source too.
+  const nested = (await sql({ query: "select x from (select access_token as x from sql_probe) s order by x limit 1" })).structuredContent;
+  assert.deepEqual([nested.redacted_columns, nested.rows[0].x], [["x"], "[redacted]"]);
+  // A session row's id is its cookie, whatever the column is called in the answer.
+  const sessions = (await sql({ query: "select id as plain_id, expires_at from sessions" })).structuredContent;
+  assert.deepEqual(sessions.redacted_columns, ["plain_id"]);
+  // Computed values have no source column and are not redacted here: harmless ones stay readable.
+  const computed = (await sql({ query: "select count(*)::int as n, max(name) as top from sql_probe" })).structuredContent;
+  assert.deepEqual([computed.redacted_columns, computed.rows[0]], [[], { n: 5, top: "row 5" }]);
+});
+
 test("the answer stops at about 256 KB", async () => {
   const big = (await sql({ query: "select repeat('x', 15000) as filler from generate_series(1, 100)", max_rows: 100 })).structuredContent;
   assert.equal(big.truncated, true);

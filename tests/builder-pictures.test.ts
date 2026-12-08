@@ -16,6 +16,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { relayedApproval } from "./builder-approvals-fixture.ts";
 
 const APP = "500000000000000001";
 const USERS = {
@@ -135,7 +136,7 @@ test("pictures reach camel-builder as the bytes they are, described when its mod
   let keys = 0;
   const call = async (name: string, args: Record<string, unknown>, approved = false) => {
     const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `k-${++keys}` } } };
-    const claims = { req: "run-1", ...(approved ? { approval: { input: "in_1", by: { id: USERS.ana.id }, at: Date.now() } } : {}) };
+    const claims = { req: "run-1", ...(approved ? { approval: { input: await relayedApproval(db, USERS.ana.id), by: { id: USERS.ana.id }, at: Date.now() } } : {}) };
     const response = await fetch(`${base}/builder/mcp/v2`, {
       method: "POST", body: JSON.stringify(message),
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(identity, tools, { claims })}` },
