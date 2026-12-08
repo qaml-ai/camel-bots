@@ -5,6 +5,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
+import { BuilderReadUnavailable } from "../src/app/builder-read.ts";
 import { BuilderV2, builderV2TenantFromEnv, BUILDER_V2_CHAT_ORIGIN, BUILDER_V2_RUNTIME, sniffImageMime } from "../src/app/builder-v2.ts";
 import { ACCOUNT_BANNED } from "../src/app/bans.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
@@ -683,6 +684,43 @@ const nativeEvent = (seq: number, runId: string, type: string, data: Record<stri
 const packet = (event: ReturnType<typeof nativeEvent>) =>
   "id: " + event.seq + "\nevent: " + event.type + "\ndata: " + JSON.stringify(event) + "\n\n";
 
+test("an upstream 401 on a browser chat state read returns 503", async () => {
+  const v2 = new BuilderV2(config, async input => {
+    assert.equal(String(input), `${BUILDER_V2_RUNTIME}/agents/${config.agentId}`);
+    return Response.json({ error: { code: "UNAUTHORIZED", message: "Unauthorized" } }, { status: 401 });
+  });
+  const res = await v2.chatFetch(`${BUILDER_V2_CHAT_ORIGIN}/v1/agents/${config.agentId}/state`);
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { error: new BuilderReadUnavailable().message, code: "builder_runtime_unavailable" });
+});
+
+test("an upstream 403 opening the browser event stream returns 503", async () => {
+  const v2 = new BuilderV2(config, async input => {
+    assert.equal(String(input), `${BUILDER_V2_RUNTIME}/agents/${config.agentId}/events?after=0&follow=1`);
+    return new Response(null, { status: 403 });
+  });
+  const res = await v2.chatFetch(eventsUrl, { headers: { "last-event-id": "0" } });
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { error: new BuilderReadUnavailable().message, code: "builder_runtime_unavailable" });
+});
+
+test("an unknown agent opening the browser event stream returns 404", async () => {
+  const v2 = new BuilderV2(config, async input => {
+    assert.equal(String(input), `${BUILDER_V2_RUNTIME}/agents/${config.agentId}/events?after=0&follow=1`);
+    return new Response(null, { status: 404 });
+  });
+  const res = await v2.chatFetch(eventsUrl, { headers: { "last-event-id": "0" } });
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { error: "Unknown agent", code: "NOT_FOUND" });
+});
+
+test("browser chat rejects an unexpected origin with 403", async () => {
+  const v2 = new BuilderV2(config, async () => assert.fail("Unexpected runtime fetch"));
+  const res = await v2.chatFetch(eventsUrl.replace(BUILDER_V2_CHAT_ORIGIN, "https://other.example"));
+  assert.equal(res.status, 403);
+  assert.deepEqual(await res.json(), { error: "Unexpected builder chat origin" });
+});
+
 test("the first event poll replays a run that finishes after an empty latest page", async () => {
   const runId = "run_publish";
   const requestId = "cm_publish";
@@ -1184,8 +1222,8 @@ test("a browser poll distinguishes disconnect, early EOF, failed open and its ow
         }
       } else if (mode === "unauthorized" || mode === "forbidden") {
         const result = await response;
-        assert.equal(result.status, mode === "unauthorized" ? 401 : 403);
-        assert.deepEqual(await result.json(), { error: "Builder v2 denied access to the event stream", code: "builder_v2_event_stream" });
+        assert.equal(result.status, 503);
+        assert.deepEqual(await result.json(), { error: new BuilderReadUnavailable().message, code: "builder_runtime_unavailable" });
       } else {
         const result = await response;
         assert.equal(result.status, 502);
