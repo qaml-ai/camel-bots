@@ -71,33 +71,21 @@ node .agents/skills/planetscale-postgres/scripts/query.mjs --via env --env TEAM_
 
 Default lookup is `PLANETSCALE_DATABASE_URL`, then `DATABASE_URL`; `--env NAME` selects a specific variable. An alias labels the intended target but does not override a supplied URL. Check that an existing `DATABASE_URL` belongs to the requested environment. `--via auto` tries the selected environment variable(s), then PlanetScale CLI; use an explicit backend when investigating an authentication failure or when target ambiguity matters.
 
-### Granting teammate access to camel-bots
+### camel-bots production: use the ops MCP `sql` tool, not a database URL
 
-An organization admin can invite a teammate from [PlanetScale organization members](https://app.planetscale.com/<org>/settings/members). After accepting the invitation with appropriate database access, the teammate runs:
+For camel-bots production, query through the ops MCP's `sql` tool (`/ops/mcp`, src/ops/sql.ts). It signs in with the team's ops OAuth (the three operators only), records every query with who ran it and why in `ops_events` (`ops_sql`), runs one reading statement in a read-only transaction on a login that cannot write (Hyperdrive `OPS_SQL_HYPERDRIVE`, PlanetScale role `ops-sql-readonly`), stops at 20 s, caps rows and size, and redacts secret-looking columns. Nobody keeps a camel-bots database URL or password on a laptop, VM or agent environment.
 
-```bash
-pscale auth login
-node .agents/skills/planetscale-postgres/scripts/query.mjs --via pscale --db camel-bots --tables
-```
-
-Alternatively, create or use a dedicated read-only role such as `team-readonly` for `<org>` / `camel-bots` / `main` (its PlanetScale host, logical database `postgres`). Share its complete connection URL through the team's secret manager. To enter that URL privately in Bash and query with the helper:
+From Claude, use the camelBots ops connector's `sql` tool. From a shell, with [mcporter](https://github.com/steipete/mcporter):
 
 ```bash
-IFS= read -r -s -p 'Read-only database URL: ' PLANETSCALE_DATABASE_URL
-printf '\n'
-export PLANETSCALE_DATABASE_URL
-node .agents/skills/planetscale-postgres/scripts/query.mjs --via env --db camel-bots --tables
-unset PLANETSCALE_DATABASE_URL
+npx mcporter config add camelbots-ops https://bots.camelai.com/ops/mcp
+npx mcporter auth camelbots-ops   # once: OAuth sign-in with Discord
+npx mcporter call camelbots-ops.sql query="SELECT kind, count(*) AS n FROM bot_events WHERE at >= now() - interval '1 hour' GROUP BY kind ORDER BY n DESC" reason="why you are looking" max_rows=50
 ```
 
-Keep the one-time password and credential-bearing URL out of this skill and shared output. `team-readonly` is a named credential role, not a valid `pscale shell --role` value; the CLI login path uses `reader`. A role's name alone does not establish read privileges.
+Column names that look secret (token, secret, password, key, session, hash, ...) come back `[redacted]`, aliases included: alias a count as `n` rather than `sessions_7d`.
 
-For an explicitly requested initial setup by an owner, the read-only role creation command is below. Check existing roles with `pscale role list camel-bots main --org <org>` first so you do not duplicate an existing role, then capture the one-time output and save it to the team's secret manager without echoing it:
-
-```bash
-role_credentials="$(pscale role create camel-bots main team-readonly \
-  --org <org> --inherited-roles pg_read_all_data --format json)"
-```
+Do not create shared read-only roles with long-lived passwords (the old `team-readonly` role was removed on 2026-12-08). The `query.mjs` helper below remains for local and test databases and for an owner's explicitly requested break-glass access through `pscale auth login`.
 
 ## Query workflows
 
