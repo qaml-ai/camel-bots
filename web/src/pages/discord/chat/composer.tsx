@@ -261,7 +261,7 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
           )}
           {...suggestionTap}
         >
-          <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere] max-md:px-2.5 max-md:text-[15px]">
+          <div aria-hidden className="pointer-events-none col-start-1 row-start-1 min-h-11 px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-dc-text [overflow-wrap:anywhere] max-md:px-2.5">
             {mirror(value, names)}
             {"​"}
           </div>
@@ -328,7 +328,7 @@ export function Composer({ bots, value, onChange, onSend, cue, userId, conversat
               // After the composer's own keys, as <Autocomplete> orders them: Tab / Right Arrow / Escape.
               typeahead.inputProps.onKeyDown?.(event);
             }}
-            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5 max-md:text-[15px]"
+            className="col-start-1 row-start-1 min-h-11 w-full resize-none overflow-hidden bg-transparent px-4 py-[11px] text-base leading-[22px] break-words whitespace-pre-wrap text-transparent caret-dc-strong outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:whitespace-nowrap placeholder:text-dc-faint selection:bg-brand/45 selection:text-transparent max-md:px-2.5"
           />
           <GhostText inputRef={field} value={value} suggestion={typeahead.suggestion} enabled={activeAutocomplete} color="var(--dc-text)" />
           <span id={describedBy} className={visuallyHidden}>
