@@ -1457,7 +1457,7 @@ describe("Cloudflare Workers pure control plane", () => {
     const queries: string[] = [];
     const db = makeMockDb((sql) => { queries.push(sql); return { rows: [] }; });
     const env: WorkerEnv = { OPS_TOKEN: "ops-secret", SESSION_SECRET: "test-session-secret-0123456789abcdef", PUBLIC_URL: "https://bots.camelai.com" };
-    for (const path of ["reply", "budget", "ban", "repair/sources", "repair/migrations", "reward/code/new", "dms/pause", "scan-account"]) {
+    for (const path of ["reply", "budget", "ban", "repair/sources", "repair/migrations", "reward/code/new", "dms/pause", "scan-account", "gateways/shared/reconnect"]) {
       const res = await handleWorkerRequest(new Request(`https://bots.camelai.com/ops/${path}`, {
         method: "POST", headers: { authorization: "Bearer ops-secret", "content-type": "application/json" }, body: "{}",
       }), env, undefined, { db });
