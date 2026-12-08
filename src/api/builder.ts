@@ -3489,6 +3489,8 @@ export class Builder {
     prune("builder_token_requests_prune_failed", `delete from builder_token_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_secret_requests_prune_failed", `delete from builder_secret_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
     prune("builder_install_requests_prune_failed", `delete from builder_install_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
+    // An approval is used by the tool call it approved, minutes after; a week is far past any input's expiry.
+    prune("builder_input_approvals_prune_failed", "delete from builder_input_approvals where at < now() - interval '7 days'");
   }
 
   /** Only the owner's web or DM card opens its own saved result. camelRun receives the reference. */

@@ -62,6 +62,7 @@ const metadata = { profile: { source: profile.source, worker: profile.worker, re
 console.log(JSON.stringify(metadata));
 
 const { startEvalNode } = await import("./builder-eval-node.ts");
+const { BuilderApprovals } = await import("../src/app/builder-approvals.ts");
 const { signIn: signInAt } = await import("../tests/signin.ts");
 const { PREVIEW_PEOPLE } = await import("../src/api/bots.ts");
 const { botPermissions, permissionNames } = await import("../src/discord/install.ts");
@@ -518,6 +519,7 @@ async function turn(cookie: string, agent: string, owner: string, text: string, 
   const sentAt = Date.now();
   const followed = await followTurn({
     tenant, owner, builderAgent: agent, clientId, deadline: started + TASK_TIMEOUT_MS, answers,
+    approvals: new BuilderApprovals(db),
     briefsFor: async ids => (await db.query<BriefRow>(
       "select id, bot, agent, request, notice from manager_briefs where builder_request = any($1) and builder_agent = $2 order by created_at, id", [ids, agent])).rows,
     briefState: async id => (await db.query<BriefState>(

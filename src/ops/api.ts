@@ -27,6 +27,7 @@ import { type RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import { manageScanAccount, scanAccountAction } from "./scan-account.ts";
 import { createOpsAdminMcp, OPS_ADMIN_MCP_PATH } from "./admin-mcp.ts";
+import { reconnectSharedShard, type GatewayReconnect } from "./gateway-reconnect.ts";
 import type { ScanLoginConfig } from "../api/scan-login.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -62,7 +63,8 @@ import type { WorkerdBotStore } from "../storage/workerd-store.ts";
  * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
  * GET /ops/pictures reads rows only; POST /ops/picture/remove deletes the object and records its removal on the row.
  * GET /ops/images lists a bot's saved images. POST /ops/image/remove records a team removal in bot_changes.
- * POST /ops/scan-account manages dedicated scan accounts.
+ * POST /ops/scan-account manages dedicated scan accounts. POST /ops/gateways/shared/reconnect {shardId, fresh?, reason}
+ * asks a shared gateway shard to reconnect (fresh by default), audited as ops_gateway_reconnect with the operator.
  */
 export interface OpsApiConfig {
   pictures?: PagePictures;
@@ -111,6 +113,8 @@ export interface OpsApiConfig {
   sourceRepair?: SourceRepair;
   /** For `repair/alarms`: the team's put-back of dropped alarms (src/app/alarm-repair.ts). Without it, 503. */
   alarmRepair?: AlarmRepair;
+  /** For `gateways/shared/reconnect`: a shared gateway shard's reconnect (src/ops/gateway-reconnect.ts). Without it, 503. */
+  gatewayReconnect?: GatewayReconnect;
   /** For `storage`: workerd BotShardDO storage status, canary migration, and batch sweep. */
   storage?: WorkerdBotStore;
   /** For `builder-v1`: legacy v1 builder history audit and S3->v2 restore. */
@@ -141,32 +145,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   const { db, adminToken } = config;
   const admin = adminToken && adminToken === adminToken.trim() && adminToken !== config.token?.trim() && !config.readTokens?.includes(adminToken)
     ? createOpsAdminMcp(db, config.scanLogin, config.team ?? [], config.node) : null;
-  return async request => {
-    const url = new URL(request.url);
-    if (url.pathname === OPS_ADMIN_MCP_PATH) {
-      if (!admin || !adminToken) return json({ error: "not found" }, 404);
-      if (!opsAuthorized(request.headers.get("authorization"), adminToken)) {
-        const response = json({ error: "unauthorized" }, 401);
-        response.headers.set("www-authenticate", "Bearer");
-        return response;
-      }
-      return admin(request);
-    }
-    // Not /ops itself: that's the team's dashboard page, the web app's (signed in with Discord, GET /api/ops/:tool).
-    if (!url.pathname.startsWith("/ops/")) return null;
-    const authorization = request.headers.get("authorization");
-    if (request.method === "GET" || request.method === "HEAD") {
-      if (!config.token) return null;
-      if (!opsAuthorized(authorization, config.token)) return json({ error: "unauthorized" }, 401);
-    } else {
-      // The static operator token never changes anything: a write needs a team operator's own OAuth sign-in.
-      if (!config.token && !config.operator) return null;
-      if (!config.operator || !await config.operator(authorization)) {
-        const response = json({ error: "unauthorized", error_description: "Changes need a camelBots team operator's ops sign-in (OAuth, scope ops); the operator token only reads" }, 401);
-        response.headers.set("www-authenticate", 'Bearer scope="ops"');
-        return response;
-      }
-    }
+  const serve = async (request: Request, url: URL, signedIn: string | null): Promise<Response | null> => {
     if (url.pathname === "/ops/scan-account") {
       if (request.method !== "POST") {
         const response = json({ error: "POST /ops/scan-account" }, 405);
@@ -183,6 +162,19 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       }
     }
     const [, , command, ...rest] = url.pathname.split("/");
+    if (command === "gateways" && rest.length === 2 && rest[0] === "shared" && rest[1] === "reconnect") {
+      if (request.method !== "POST") return json({ error: "POST /ops/gateways/shared/reconnect" }, 405);
+      if (!config.gatewayReconnect) return json({ error: "the shared gateway is not on this node" }, 503);
+      if (!signedIn) return json({ error: "unauthorized" }, 401);
+      const body = await request.json().catch(() => null) as { shardId?: unknown; fresh?: unknown; reason?: unknown } | null;
+      if (!body || !Number.isInteger(body.shardId) || (body.shardId as number) < 0 || (body.shardId as number) > 1023
+        || (body.fresh !== undefined && typeof body.fresh !== "boolean") || typeof body.reason !== "string" || !body.reason.trim() || body.reason.length > 1000) {
+        return json({ error: "shardId (an integer), optional fresh (default true) and a reason are required" }, 400);
+      }
+      const result = await reconnectSharedShard(db, config.gatewayReconnect,
+        { shardId: body.shardId as number, fresh: body.fresh !== false, reason: body.reason, by: signedIn, via: "ops-api" }, config.node);
+      return json({ shard: body.shardId, ...result.body }, result.status);
+    }
     // Operator token only. These are not exposed through the dashboard or the read-only MCP tools.
     if (command === "pictures") {
       if (request.method !== "GET") return json({ error: "GET /ops/pictures?target=<bot|server|user>" }, 405);
@@ -566,6 +558,44 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       console.error(JSON.stringify({ type: "ops_api_failed", command, error: (error as Error).message }));
       return json({ error: clip(error) }, 500);
     }
+  };
+  return async request => {
+    const url = new URL(request.url);
+    if (url.pathname === OPS_ADMIN_MCP_PATH) {
+      if (!admin || !adminToken) return json({ error: "not found" }, 404);
+      if (!opsAuthorized(request.headers.get("authorization"), adminToken)) {
+        const response = json({ error: "unauthorized" }, 401);
+        response.headers.set("www-authenticate", "Bearer");
+        return response;
+      }
+      return admin(request);
+    }
+    // Not /ops itself: that's the team's dashboard page, the web app's (signed in with Discord, GET /api/ops/:tool).
+    if (!url.pathname.startsWith("/ops/")) return null;
+    const authorization = request.headers.get("authorization");
+    let operator: string | null = null;
+    if (request.method === "GET" || request.method === "HEAD") {
+      if (!config.token) return null;
+      if (!opsAuthorized(authorization, config.token)) return json({ error: "unauthorized" }, 401);
+    } else {
+      // The static operator token never changes anything: a write needs a team operator's own OAuth sign-in.
+      if (!config.token && !config.operator) return null;
+      operator = config.operator ? await config.operator(authorization) : null;
+      if (!operator) {
+        const response = json({ error: "unauthorized", error_description: "Changes need a camelBots team operator's ops sign-in (OAuth, scope ops); the operator token only reads" }, 401);
+        response.headers.set("www-authenticate", 'Bearer scope="ops"');
+        return response;
+      }
+    }
+    if (!operator) return serve(request, url, null);
+    // Every write is recorded first (no audit, no write) with the operator its OAuth sign-in names, whatever `author`
+    // the body claims, then its status is added to that row.
+    const { rows: [audit] } = await db.query("insert into ops_events(kind,subject,detail,node) values('ops_api_write',$1,$2,$3) returning id",
+      [operator, { by: operator, via: "ops-api", method: request.method, path: url.pathname.slice(0, 200) }, config.node ?? null]);
+    const response = await serve(request, url, operator);
+    await db.query("update ops_events set detail = detail || $2::jsonb where id = $1", [audit.id, JSON.stringify({ status: response?.status ?? 404 })])
+      .catch((error: unknown) => console.error(JSON.stringify({ type: "ops_api_write_audit_failed", error: clip(error) })));
+    return response;
   };
 
   /**

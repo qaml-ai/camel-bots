@@ -12,6 +12,7 @@ import { recentReports } from "../api/team-messages.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
 import { runReadOnlySql } from "./sql.ts";
+import { gatewayReconnectTool, type GatewayReconnect } from "./gateway-reconnect.ts";
 import { redactSecrets, scrub } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
@@ -87,6 +88,8 @@ export interface OpsMcpConfig {
   migrationRepair?: MigrationRepair;
   /** For `repair_alarms`: the team's put-back of dropped alarms (src/app/alarm-repair.ts), allowed as `ban` is; no such tool without it. */
   alarmRepair?: AlarmRepair;
+  /** For `gateway_reconnect`: a shared gateway shard's reconnect, allowed as `ban` is; no such tool without it. */
+  gatewayReconnect?: GatewayReconnect;
   support?: SupportOptions;
   /** For `sql`: the read-only login's pool (Hyperdrive OPS_SQL_HYPERDRIVE), never the main read-write one; no `sql` tool without it. */
   sqlDb?: Db;
@@ -129,7 +132,7 @@ const LOCALE = "locale (the language of their Discord app, like en-US, en-GB, pt
 const WEEK = `events_7d (used events: ${USED}), quiet_7d (of those, the quiet ones), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing for, visible or not; in no other count), untracked_7d (those recorded before what bots did was: in no other count, gone a week after that release) and people_reached_7d (distinct Discord users the bot did something visible for: quiet use reaches nobody). An agent's turns and tool calls are in none of them: the event that started them counted`;
 
 export interface OpsTool<S extends z.ZodType = z.ZodType> {
-  name: (typeof OPS_TOOL_NAMES)[number] | "bot_code" | "bot_changes" | "builder_transcript" | "manager_transcript" | "reward_code_new" | "dm_pause" | "dm_resume" | "ban" | "repair_migrations" | "repair_alarms" | "customer_purchases" | "customer_credit_ledger" | "report_reply" | "purchase_reconcile" | "sql"; title: string; description: string; input: S;
+  name: (typeof OPS_TOOL_NAMES)[number] | "bot_code" | "bot_changes" | "builder_transcript" | "manager_transcript" | "reward_code_new" | "dm_pause" | "dm_resume" | "ban" | "repair_migrations" | "repair_alarms" | "gateway_reconnect" | "customer_purchases" | "customer_credit_ledger" | "report_reply" | "purchase_reconcile" | "sql"; title: string; description: string; input: S;
   annotations?: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
   /** `user`: who's asking, on /ops/mcp. */
   run(args: z.infer<S>, user?: string): Promise<Record<string, unknown>>;
@@ -986,6 +989,7 @@ export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promis
   if (config.bans) tools.push(banTool(db, config.bans, team, config.codeUsers ?? OPS_MCP_CODE_USERS, config.node));
   if (config.migrationRepair) tools.push(repairMigrationsTool(db, config.migrationRepair, team, config.codeUsers ?? OPS_MCP_CODE_USERS, config.node));
   if (config.alarmRepair) tools.push(repairAlarmsTool(db, config.alarmRepair, team, config.codeUsers ?? OPS_MCP_CODE_USERS, config.node));
+  if (config.gatewayReconnect) tools.push(gatewayReconnectTool(db, config.gatewayReconnect, team, config.codeUsers ?? OPS_MCP_CODE_USERS, config.node));
   for (const action of ["pause", "resume"] as const) {
     tools.push({
       name: `dm_${action}`, title: `${action === "pause" ? "Pause" : "Resume"} an app's DMs`,

@@ -3482,6 +3482,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         bans,
         migrationRepair,
         ...(alarmRepair ? { alarmRepair } : {}),
+        ...(env.GATEWAY_CONTROL ? { gatewayReconnect: (shardId: number, fresh: boolean) => requestSharedShardReconnect(env, shardId, fresh) } : {}),
         transcripts: builderCamelRun,
         codeUsers: opsAccess.mcpCodeUsers,
         supportUsers: opsAccess.mcpSupportUsers,
@@ -3831,6 +3832,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         ...(ownerNotices ? { ownerNotices } : {}),
         ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}),
         ...(oauth ? { operator: oauthOperator(oauth) } : {}),
+        ...(env.GATEWAY_CONTROL ? { gatewayReconnect: (shardId: number, fresh: boolean) => requestSharedShardReconnect(env, shardId, fresh) } : {}),
         adminToken: env.OPS_ADMIN_TOKEN,
         readTokens: opsReadTokens,
         scanLogin: scanLoginConfig,
@@ -4965,6 +4967,22 @@ async function queryGatewayClusterStatus(env: WorkerEnv) {
   };
 }
 
+/**
+ * Ask shared shard `shardId`'s GatewayControlDO to reconnect (`fresh`: a new session). For the internal route and the
+ * operators' audited write (POST /ops/gateways/shared/reconnect, ops MCP `gateway_reconnect`).
+ */
+async function requestSharedShardReconnect(env: WorkerEnv, shardId: number, fresh: boolean): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!env.GATEWAY_CONTROL) return { status: 503, body: { ok: false, error: "shared_gateway_not_bound" } };
+  const name = sharedBucketName(shardId);
+  const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name), ENAM_LOCATION_HINT);
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
+  const res = await stub.fetch("https://gateway.internal/reconnect", { method: "POST", headers, body: JSON.stringify({ fresh }) });
+  const result = await res.json().catch(() => null);
+  console.error(JSON.stringify({ type: "cf_shared_gateway_reconnect_requested", shardId, fresh, status: res.status }));
+  return { status: res.status, body: { name, ...(result && typeof result === "object" ? result as Record<string, unknown> : { ok: res.ok }) } };
+}
+
 async function handleVoiceForward(request: Request, env: WorkerEnv): Promise<Response> {
   if (!env.VOICE_SERVICE) {
     return jsonResponse({ ok: false, error: "voice_service_not_configured" }, 503);
@@ -5375,18 +5393,8 @@ export async function handleWorkerRequest(
         const body = (await request.json().catch(() => null)) as { shardId?: number; fresh?: boolean } | null;
         const shardId = body?.shardId ?? 0;
         if (!Number.isInteger(shardId) || shardId < 0) return jsonResponse({ ok: false, error: "invalid_shard" }, 400);
-        const name = sharedBucketName(shardId);
-        const stub = env.GATEWAY_CONTROL.get(env.GATEWAY_CONTROL.idFromName(name), ENAM_LOCATION_HINT);
-        const headers: Record<string, string> = { "content-type": "application/json" };
-        if (env.INTERNAL_SECRET) headers["x-internal-secret"] = env.INTERNAL_SECRET;
-        const res = await stub.fetch("https://gateway.internal/reconnect", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ fresh: body?.fresh === true }),
-        });
-        const result = await res.json().catch(() => null);
-        console.error(JSON.stringify({ type: "cf_shared_gateway_reconnect_requested", shardId, fresh: body?.fresh === true, status: res.status }));
-        return jsonResponse({ name, ...(result && typeof result === "object" ? result : { ok: res.ok }) }, res.status);
+        const { status, body: result } = await requestSharedShardReconnect(env, shardId, body?.fresh === true);
+        return jsonResponse(result, status);
       }
 
       if (request.method === "POST" && pathname === "/_internal/gateway/app-status") {

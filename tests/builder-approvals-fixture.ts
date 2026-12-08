@@ -11,7 +11,7 @@ export async function relayedApproval(
 ): Promise<string> {
   if (owner) {
     await db.query(
-      "insert into builder_input_approvals (input, owner, agent) values ($1, $2, 'test') on conflict (input) do update set owner = excluded.owner",
+      "insert into builder_input_approvals (input, owner, agent) values ($1, $2, 'test') on conflict (input, owner) do nothing",
       [input, owner],
     );
   }
