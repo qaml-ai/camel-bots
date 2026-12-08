@@ -175,9 +175,11 @@ describe("Cloudflare Workers pure control plane", () => {
     const vars = config.vars as Record<string, string>;
     assert.equal(vars.BOT_JOURNEY_ENABLED, "true");
     assert.equal(vars.BOT_JOURNEY_SALES_URL, "https://camelai.com");
-    assert.ok(Array.isArray(config.hyperdrive) && config.hyperdrive.length === 1);
-    assert.equal((config.hyperdrive[0] as { binding: string }).binding, "HYPERDRIVE");
-    assert.equal((config.hyperdrive[0] as { id: string }).id, "c3fe82b3660e4215a1dac1275b8484ab");
+    // The main read-write login, and the ops MCP `sql` tool's read-only one (src/ops/sql.ts).
+    assert.deepEqual(config.hyperdrive, [
+      { binding: "HYPERDRIVE", id: "c3fe82b3660e4215a1dac1275b8484ab" },
+      { binding: "OPS_SQL_HYPERDRIVE", id: "34c5bc8040264fc3ab4f7040c0ab5236" },
+    ]);
 
     const r2 = config.r2_buckets as Array<{ binding: string; bucket_name: string }>;
     assert.deepEqual(
