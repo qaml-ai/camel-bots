@@ -477,3 +477,274 @@ describe("Composer HyperWrite Autocomplete integration", () => {
     expect(mock2.dispose).not.toHaveBeenCalled();
   });
 });
+
+describe("Composer autocomplete on a phone (coarse pointer)", () => {
+  /** A finger (or a mouse) as the primary pointer, from matchMedia, for components mounted after this. */
+  const pointer = (kind: "coarse" | "fine") => {
+    const previous = Object.getOwnPropertyDescriptor(window, "matchMedia");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query === "(pointer: coarse)" ? kind === "coarse" : false,
+        media: query,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(window, "matchMedia", previous);
+      else delete (window as { matchMedia?: unknown }).matchMedia;
+    });
+  };
+
+  const suggesting = () =>
+    makeMockClient({
+      getSuggestions: async (req) => (req.prefix === "Hello " ? [{ id: "s1", text: "world from camel" }] : []),
+    });
+
+  /** What a phone keyboard sends for one key: a cancelable beforeinput, then (if not cancelled) the edit and input. */
+  function keyboardInput(view: ReturnType<typeof mountComposer>, inputType: "insertText" | "deleteContentBackward", data: string | null) {
+    const el = view.textarea();
+    const before = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, data });
+    flushSync(() => {
+      el.dispatchEvent(before);
+    });
+    if (!before.defaultPrevented) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      const next = inputType === "insertText" ? el.value + data : el.value.slice(0, -1);
+      setter.call(el, next);
+      el.setSelectionRange(next.length, next.length);
+      flushSync(() => {
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data }));
+      });
+    }
+    return before;
+  }
+
+  function tap(target: Element) {
+    const event = (type: string) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "pointerId", { value: 1 });
+      Object.defineProperty(e, "pointerType", { value: "touch" });
+      return e;
+    };
+    const down = event("pointerdown");
+    flushSync(() => {
+      target.dispatchEvent(down);
+    });
+    flushSync(() => {
+      target.dispatchEvent(event("pointerup"));
+    });
+    // Chromium still sends a click after the tap: it must not accept a second time.
+    flushSync(() => {
+      target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    });
+    return down;
+  }
+
+  const suggestion = (view: ReturnType<typeof mountComposer>) =>
+    view.host.querySelector("[data-typeahead-suggestion]")?.textContent ?? "";
+  const pill = (view: ReturnType<typeof mountComposer>) =>
+    view.host.querySelector<HTMLButtonElement>('button[aria-label="Accept suggestion"]');
+
+  it("a tap on the gray suggestion takes all of it and keeps the keyboard up", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+
+    const down = tap(view.host.querySelector("[data-typeahead-suggestion]")!);
+    expect(down.defaultPrevented).toBe(true);
+    expect(view.getValue()).toBe("Hello world from camel");
+    expect(document.activeElement).toBe(view.textarea());
+  });
+
+  it("taps on the typed text are left to the textarea (caret placement)", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    const down = tap(view.textarea());
+    expect(down.defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello ");
+  });
+
+  it("shows the accept pill only on a touch device and only while a suggestion is there", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello");
+    expect(pill(view)).toBeNull();
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(pill(view)).not.toBeNull());
+    expect(pill(view)!.type).toBe("button");
+    // No "tab" key hint on a phone.
+    expect(view.host.querySelector(".relative.grid")!.className).toContain("[&_[data-typeahead-tab-hint]]:hidden!");
+
+    const down = tap(pill(view)!);
+    expect(down.defaultPrevented).toBe(true);
+    expect(view.getValue()).toBe("Hello world from camel");
+    expect(document.activeElement).toBe(view.textarea());
+    expect(pill(view)).toBeNull();
+  });
+
+  it("Space mid-word finishes the suggested word and a space, and the rest stays suggested", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    view.typeText("Hello wo");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("rld from camel"));
+
+    const space = keyboardInput(view, "insertText", " ");
+    expect(space.defaultPrevented).toBe(true);
+    expect(view.getValue()).toBe("Hello world ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("from camel"));
+  });
+
+  it("Space types a plain space after a space, without a suggestion, or with the caret back in the text", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    expect(keyboardInput(view, "insertText", " ").defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello  ");
+
+    // A word the suggestion doesn't continue: no suggestion.
+    view.typeText("Hello xy");
+    expect(keyboardInput(view, "insertText", " ").defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello xy ");
+
+    // Caret moved back into the text.
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    view.typeText("Hello wo");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("rld from camel"));
+    flushSync(() => {
+      view.textarea().setSelectionRange(2, 2);
+      view.textarea().dispatchEvent(new Event("select", { bubbles: true }));
+    });
+    const space = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: " " });
+    view.textarea().dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello wo");
+  });
+
+  it("Backspace right after Space put a word in brings back what was typed, and the next Space is plain", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    view.typeText("Hello wo");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("rld from camel"));
+    keyboardInput(view, "insertText", " ");
+    expect(view.getValue()).toBe("Hello world ");
+
+    const back = keyboardInput(view, "deleteContentBackward", null);
+    expect(back.defaultPrevented).toBe(true);
+    expect(view.getValue()).toBe("Hello wo");
+    expect(keyboardInput(view, "insertText", " ").defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello wo ");
+  });
+
+  it("an ordinary Backspace (not right after a Space accept) is left alone", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    view.typeText("Hello wo");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("rld from camel"));
+    keyboardInput(view, "insertText", " ");
+    keyboardInput(view, "insertText", "x");
+    expect(keyboardInput(view, "deleteContentBackward", null).defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello world ");
+  });
+
+  it("a keyboard that commits the space with the word (no cancelable beforeinput) still gets the word, once", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    view.typeText("Hello wo");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("rld from camel"));
+
+    const el = view.textarea();
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(el, "Hello wo ");
+    el.setSelectionRange(9, 9);
+    flushSync(() => {
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: "wo ", isComposing: false }));
+    });
+    expect(view.getValue()).toBe("Hello world ");
+  });
+
+  it("no suggestion, request, or Space accept mid-composition (IME)", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    const calls = mock.getSuggestions.mock.calls.length;
+
+    const el = view.textarea();
+    flushSync(() => {
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    });
+    view.typeText("Hello wo");
+    expect(pill(view)).toBeNull();
+    const space = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: " ", isComposing: true });
+    el.dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(false);
+    view.typeText("Hello wo ");
+    expect(view.getValue()).toBe("Hello wo ");
+    expect(mock.getSuggestions.mock.calls.length).toBe(calls);
+
+    flushSync(() => {
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "wo " }));
+    });
+    await vi.waitFor(() => expect(mock.getSuggestions.mock.calls.length).toBe(calls + 1));
+  });
+
+  it("with a mouse nothing changes: Space is a plain space, no pill, no tap target, and Tab takes one word", async () => {
+    pointer("fine");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client });
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    expect(pill(view)).toBeNull();
+    expect(view.host.querySelector(".relative.grid")!.className).not.toContain("data-typeahead");
+    expect(tap(view.host.querySelector("[data-typeahead-suggestion]")!).defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello ");
+
+    view.typeText("Hello wo");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("rld from camel"));
+    expect(keyboardInput(view, "insertText", " ").defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello wo ");
+
+    view.typeText("Hello ");
+    await vi.waitFor(() => expect(suggestion(view)).toBe("world from camel"));
+    view.pressKey("Tab");
+    expect(view.getValue()).toBe("Hello world ");
+  });
+
+  it("when autocomplete is off (no key / disabled), a phone types and sends as before", async () => {
+    pointer("coarse");
+    const mock = suggesting();
+    const view = mountComposer({ client: mock.client, autocompleteEnabled: false });
+    view.typeText("Hello wo");
+    expect(keyboardInput(view, "insertText", " ").defaultPrevented).toBe(false);
+    expect(view.getValue()).toBe("Hello wo ");
+    expect(pill(view)).toBeNull();
+    expect(mock.getSuggestions).not.toHaveBeenCalled();
+    view.pressKey("Enter");
+    expect(view.sent).toEqual(["Hello wo "]);
+  });
+});
