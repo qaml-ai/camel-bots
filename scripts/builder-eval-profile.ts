@@ -195,6 +195,7 @@ export const ENV_NAMES: Readonly<Record<string, EnvSetting>> = {
   HELP_TO: off("Routes help mail to operators."),
   ISSUE_REPORT_FROM: off("Sets the production sender address."),
   MAIL: off("Controls operational mail delivery."),
+  MCP_OAUTH_SECRET: off("Keys the MCP OAuth server apart from SESSION_SECRET; the eval signs everything with its own SESSION_SECRET."),
   MCP_WIN_BACK: off("Controls owner win-back notices."),
   MONEY_JOBS: off("Controls the Worker's money jobs: credit expiry, v2 run settlement, free tier, made-with, creators, rewards and referrals. The eval node omits these ticks."),
   MONTHLY_FREE_TIER: off("Controls the monthly free AI tier rollout. The eval uses its own allowance settings."),
