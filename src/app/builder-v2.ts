@@ -274,6 +274,8 @@ interface V2Message {
     toolCallId?: string;
     toolName?: string;
     isError?: boolean;
+    stopReason?: string;
+    errorMessage?: string;
   };
 }
 
@@ -390,7 +392,19 @@ function projectMessage(row: V2Message, requestId?: string): Message {
   for (const call of row.content.toolCalls ?? []) {
     content.push({ type: "toolCall", id: call.id, name: toolName(call.name), arguments: call.args });
   }
-  return { role: "assistant", content, provider: "camelRun", model: "v2", stopReason: row.content.toolCalls?.length ? "toolUse" : "stop", timestamp };
+  const rawStop = row.content.stopReason;
+  const stopReason = rawStop === "aborted" || rawStop === "error" || rawStop === "length" || rawStop === "stop" || rawStop === "toolUse"
+    ? rawStop
+    : row.content.toolCalls?.length ? "toolUse" : "stop";
+  return {
+    role: "assistant",
+    content,
+    provider: "camelRun",
+    model: "v2",
+    stopReason,
+    ...(stopReason === "error" && row.content.errorMessage ? { errorMessage: row.content.errorMessage } : {}),
+    timestamp,
+  };
 }
 
 async function builderRequest<T>(fetcher: typeof fetch, apiKey: string, method: string, path: string, body?: unknown, signal?: AbortSignal, baseUrl = BUILDER_V2_RUNTIME, readJson: ReadBuilderJson = response => response.json()): Promise<T> {

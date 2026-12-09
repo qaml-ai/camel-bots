@@ -24,6 +24,7 @@ import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { HEAVY_REFUSED } from "./templates-pages-rig.ts";
 import { relayedApproval } from "./builder-approvals-fixture.ts";
+import { APPROVED_TOOLS } from "../src/shared/card-answers.ts";
 
 /** bot.ts as the templates make it for a bot of dice alone (with the ui export, should dice have a page). */
 const DICE_BOT = (await assembleTemplate(["dice"])).files["bot.ts"];
@@ -1060,9 +1061,19 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   assert.equal((builder.toolset() as Record<string, { needsApproval?: unknown }>).set_made_with?.needsApproval, true);
   let handler = (req: Request) => builder.toolServerV2(req);
   const managerTarget = `${publicUrl}/builder/mcp/v2/manager`;
-  const listTools = async (as: Identity, serve = handler, target = tools) => (await (await serve(await camelRun.runtime.request(target, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools as Array<{ name: string }>;
-  assert.ok((await listTools(asAna)).some(tool => tool.name === "set_made_with"));
+  const listTools = async (as: Identity, serve = handler, target = tools) => (await (await serve(await camelRun.runtime.request(target, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools as Array<{ name: string; _meta?: Record<string, unknown> }>;
+  const listedTools = await listTools(asAna);
+  assert.ok(listedTools.some(tool => tool.name === "set_made_with"));
   assert.ok(!(await listTools(asAna, req => new Builder(config).toolServerV2(req))).some(tool => tool.name === "set_made_with"));
+  const exposureByName = new Map(listedTools.map(tool => [tool.name, tool._meta?.["agent-runtime/exposure"]]));
+  for (const name of [
+    ...APPROVED_TOOLS,
+    "work_on_bot", "pick_test_server", "post_hello",
+    "request_bot_token", "request_install", "request_activity_setup", "request_client_secret", "request_bot_secret",
+  ]) {
+    assert.equal(exposureByName.get(name), "direct", `${name} must advertise _meta["agent-runtime/exposure"] = "direct"`);
+  }
+  assert.equal(exposureByName.get("list_bots"), undefined);
   for (const context of [{ builder: "worker", heal: true }, { builder: "manager" }]) {
     const managerTools = await listTools({ ...asAna, context }, req => builder.managerToolServerV2(req), managerTarget);
     for (const name of ["set_made_with", "bot_page", "invite_editor", "remove_bot_secret", "turn_off_public_link"]) {
