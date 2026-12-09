@@ -57,7 +57,7 @@ code disagree, the code wins.
 | `CAMELRUN_MONTHLY_CAP_USD` | The camelRun tenant's monthly cap (its `maxMonthlyCost`; default 10000), which the watcher compares this month's spend with. |
 
 The web API also serves an MCP endpoint, `/mcp`, with an OAuth 2.1 server of its own (`/oauth/*` and the
-`/.well-known/` metadata; keys derived from `SESSION_SECRET`): the ChatGPT app ([plugins/chatgpt](../plugins/chatgpt/README.md))
+`/.well-known/` metadata; keys derived from `MCP_OAUTH_SECRET` if set, else `SESSION_SECRET`): the ChatGPT app ([plugins/chatgpt](../plugins/chatgpt/README.md))
 builds, publishes and installs a person's bots through it, signed in with Discord, or with an email and password for
 existing reviewer accounts. Provisioning and password resets are currently unavailable in production. See the
 [reviewer runbook](operations/README.md#reviewer-accounts).

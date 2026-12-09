@@ -1597,6 +1597,27 @@ describe("Cloudflare Workers pure control plane", () => {
     assert.equal(insertedStates.length, 1);
   });
 
+  it("MCP_OAUTH_SECRET keys OAuth clients, so SESSION_SECRET can change without ending MCP connections", async () => {
+    const db = makeMockDb(() => ({ rows: [] }));
+    const base: WorkerEnv = { PUBLIC_URL: "https://bots.camelai.com", DISCORD_APPLICATION_ID: "123456789012345678", DISCORD_CLIENT_SECRET: "test-discord-client-secret", DISCORD_TOKEN: "test-discord-token" };
+    const before: WorkerEnv = { ...base, SESSION_SECRET: "old-session-secret-0123456789abcdef" };
+    const register = await handleWorkerRequest(new Request("https://bots.camelai.com/oauth/register", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "test", redirect_uris: ["https://client.test/cb"], token_endpoint_auth_method: "client_secret_post" }),
+    }), before, undefined, { db });
+    assert.equal(register.status, 201);
+    const { client_id, client_secret } = (await register.json()) as { client_id: string; client_secret: string };
+    const refresh = (env: WorkerEnv) => handleWorkerRequest(new Request("https://bots.camelai.com/oauth/token", {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: "cbr_unknown", client_id, client_secret }),
+    }), env, undefined, { db });
+    const error = async (env: WorkerEnv) => ((await (await refresh(env)).json()) as { error: string }).error;
+    const rotated = { ...base, SESSION_SECRET: "new-session-secret-0123456789abcdef" };
+    assert.equal(await error(before), "invalid_grant", "the client authenticates; only the token is unknown");
+    assert.equal(await error(rotated), "invalid_client", "a new SESSION_SECRET alone ends the client");
+    assert.equal(await error({ ...rotated, MCP_OAUTH_SECRET: before.SESSION_SECRET }), "invalid_grant", "MCP_OAUTH_SECRET keeps it");
+  });
+
   it("GET /api/me says camelBot's Activity is on from the first request, and later requests don't ask Discord again", async (t) => {
     const db = makeMockDb((sql) => {
       if (sql.includes("from sessions")) {

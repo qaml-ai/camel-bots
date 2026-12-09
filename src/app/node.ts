@@ -217,6 +217,8 @@ export interface NodeConfig {
     /** Website OAuth only; shared bot installs keep their original credentials. */
     signin?: { clientId: string; clientSecret: string };
     sessionSecret: string;
+    /** Keys the MCP OAuth server instead of sessionSecret (MCP_OAUTH_SECRET), so either can change alone. */
+    oauthSecret?: string;
     scanLogin?: ScanLoginConfig;
     /** Discord's site, for the authorize page (tests use a fake). */
     oauthBase?: string;
@@ -1190,7 +1192,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     // The MCP endpoints (/mcp, and the team's /ops/mcp) and the OAuth server they sign in with: keys derived from the session secret.
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     if (config.web.scanLogin) scanLogin = createScanLogin(db, auth, config.web.scanLogin, team, config.node);
-    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
+    const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.oauthSecret || config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
     opsOperator = oauthOperator(oauth);
     opsMcp = createOpsMcp({ db, oauth, team, gptCostMultiplier: credits.gptCostMultiplier, code: bots, bans, migrationRepair, alarmRepair, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });

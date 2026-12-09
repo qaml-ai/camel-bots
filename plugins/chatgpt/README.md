@@ -88,6 +88,9 @@ it. Rotating it (a new Worker secret value) ends every connection:
 - Grants (`mcp_grants`) and tokens stay in the database until they expire; they can't be used. To end them at once,
   `delete from mcp_grants;` (every token goes with its grant).
 
+To change `SESSION_SECRET` without ending connections, first set `MCP_OAUTH_SECRET` to its current value: the OAuth
+server uses `MCP_OAUTH_SECRET` when it is set, so registered clients keep verifying while sessions start over.
+
 Install links already handed out (valid 30 minutes) stop working too. Passwords' hashes don't depend on it. Tell the
 reviewers (Review details) if it happens during a review.
 

@@ -172,7 +172,7 @@ const node = await createNode({
   },
   camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), ...product.camelRun },
   // The web app's API, when PUBLIC_URL is set.
-  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), signin: signinClientFromEnv(env), sessionSecret: required("SESSION_SECRET"),
+  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), signin: signinClientFromEnv(env), sessionSecret: required("SESSION_SECRET"), ...(env.MCP_OAUTH_SECRET ? { oauthSecret: env.MCP_OAUTH_SECRET } : {}),
     ...(autocompleteConfigFromEnv(env) ? { autocomplete: autocompleteConfigFromEnv(env) } : {}),
     scanLogin: { secret: env.SCAN_LOGIN_SECRET, user: env.SCAN_LOGIN_USER, ips: env.SCAN_LOGIN_IPS },
     ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {

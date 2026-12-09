@@ -649,6 +649,8 @@ export interface WorkerEnv {
   DATABASE_URL?: string;
   INTERNAL_SECRET?: string;
   SESSION_SECRET?: string;
+  /** Keys the MCP OAuth server (client ids, client secrets) when set; SESSION_SECRET otherwise. */
+  MCP_OAUTH_SECRET?: string;
   OPS_TOKEN?: string;
   OPS_ADMIN_TOKEN?: string;
   SCAN_LOGIN_SECRET?: string;
@@ -3464,7 +3466,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
       auth,
       publicUrl,
       ...(publicAliases.length ? { publicAliases } : {}),
-      secret: effectiveSessionSecret,
+      secret: env.MCP_OAUTH_SECRET?.trim() || effectiveSessionSecret,
       opsUsers: new Set(team),
       counts: oauthCounts,
     });
