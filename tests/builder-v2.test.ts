@@ -3,6 +3,7 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { createServer } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { test } from "node:test";
+import type { Message } from "@camelai/run";
 import { testRuntime } from "@camelai/run/testing";
 import { Builder, userAgentKey } from "../src/api/builder.ts";
 import { BuilderReadUnavailable } from "../src/app/builder-read.ts";
@@ -515,6 +516,58 @@ test("the v2 browser bridge preserves imported messages and pins attachments to 
   const file = await v2.upload("uploads/web", "hello.txt", new TextEncoder().encode("read me"), "text/plain");
   assert.deepEqual(await v2.history("latest", 50), { next: 42, entries: [{ index: 42, message: previous }] });
   assert.equal((await v2.send({ text: "read it", files: [file], requestId: "cm_with_attachment" })).state, "running");
+});
+
+test("the v2 browser bridge preserves aborted and error stopReason from history rows", async () => {
+  const v2 = new BuilderV2(config, async input => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, "/v2/agents/agt_v2/history");
+    return Response.json({
+      messages: [
+        {
+          seq: 10,
+          runId: "run_aborted",
+          role: "assistant",
+          createdAt: 1000,
+          content: {
+            text: "Working on it",
+            toolCalls: [{ id: "call_1", name: "bot__publish_bot", args: { bot: "b1" } }],
+            stopReason: "aborted",
+          },
+        },
+        {
+          seq: 11,
+          runId: "run_err",
+          role: "assistant",
+          createdAt: 1001,
+          content: {
+            stopReason: "error",
+            errorMessage: "Model gateway 502",
+          },
+        },
+        {
+          seq: 12,
+          runId: "run_plain",
+          role: "assistant",
+          createdAt: 1002,
+          content: {
+            text: "Checking",
+            toolCalls: [{ id: "call_2", name: "bot__list_bots", args: {} }],
+          },
+        },
+      ],
+      nextBefore: null,
+    });
+  });
+  const history = await v2.history("latest", 50);
+  assert.equal(history.next, null);
+  const aborted = history.entries[0]!.message as Extract<Message, { role: "assistant" }>;
+  assert.equal(aborted.stopReason, "aborted");
+  const errored = history.entries[1]!.message as Extract<Message, { role: "assistant" }>;
+  assert.equal(errored.stopReason, "error");
+  assert.equal(errored.errorMessage, "Model gateway 502");
+  const plain = history.entries[2]!.message as Extract<Message, { role: "assistant" }>;
+  assert.equal(plain.stopReason, "toolUse");
 });
 
 test("the v2 browser bridge starts a streaming reply and signals a failed run", async () => {
