@@ -98,7 +98,7 @@ export function statementProblem(query: string): string | undefined {
 function plain(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") {
-    const text = redactSecrets(value.length > VALUE_CHARS + 512 ? value.slice(0, VALUE_CHARS + 512) : value);
+    const text = redactSecrets(value.length > VALUE_CHARS + 512 ? value.slice(0, VALUE_CHARS + 512) : value, { keepEmails: true });
     return value.length > VALUE_CHARS ? `${text.slice(0, VALUE_CHARS)}…[cut: ${value.length} chars]` : text;
   }
   if (typeof value === "bigint") return value.toString();

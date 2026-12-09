@@ -68,7 +68,8 @@ test("a select answers rows, capped at max_rows, with values made plain and secr
   assert.deepEqual([result.row_count_returned, result.truncated, result.redacted_columns], [3, true, ["access_token"]]);
   const [first] = result.rows;
   assert.equal(first.access_token, "[redacted]");
-  assert.doesNotMatch(first.note, /abcdefghijklmnop|someone@example\.com/);
+  assert.doesNotMatch(first.note, /abcdefghijklmnop/);
+  assert.match(first.note, /someone@example\.com/);
   assert.match(first.note, /Bearer \[removed\]/);
   assert.deepEqual(first.payload, { refresh_token: "[redacted]", kept: "visible" });
   assert.deepEqual([first.big, first.at, first.raw, first.id_2], ["9007199254740993", "2026-01-01T00:00:00.000Z", "\\xdead", 1]);

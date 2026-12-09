@@ -213,10 +213,10 @@ export function clip(error: unknown, chars = ERROR_CHARS): string {
   return text.length > chars ? `${cut}…` : cut;
 }
 
-/** What else looks like a secret or a person in text, past Discord tokens: what `redactSecrets` removes. */
+/** What else looks like a secret in text, past Discord tokens: what `redactSecrets` removes. */
+const EMAIL_IN_TEXT: [RegExp, string] = [/[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g, "[email removed]"];
 const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
   [/(\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1[credentials removed]@"],
-  [/[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}/g, "[email removed]"],
   [/\b(Bearer|Basic|Bot)\s+[\w.~+/=-]{8,}/gi, "$1 [removed]"],
   [/\beyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]*/g, "[token removed]"],
   [/\b(?:sk|pk|rk)[-_](?:live_|test_|ant-|proj-)?[\w-]{16,}/g, "[key removed]"],
@@ -227,12 +227,13 @@ const SECRETS_IN_TEXT: Array<[RegExp, string | ((match: string, ...groups: strin
 ];
 
 /**
- * Text with what could be a secret or a person removed: Discord tokens (`redactTokens`), emails, bearer and API keys,
- * JWTs, credentials in URLs, `token=...`-style values and links' queries. For text bound for the team's tools
- * (src/ops/mcp.ts), which a scheduled agent reads too.
+ * Text with what could be a secret or a person removed: Discord tokens (`redactTokens`), emails (unless `keepEmails`),
+ * bearer and API keys, JWTs, credentials in URLs, `token=...`-style values and links' queries. For text bound for the
+ * team's tools (src/ops/mcp.ts), which a scheduled agent reads too.
  */
-export function redactSecrets(text: string): string {
-  return SECRETS_IN_TEXT.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactOpsTokens(text));
+export function redactSecrets(text: string, options?: { keepEmails?: boolean }): string {
+  const patterns = options?.keepEmails ? SECRETS_IN_TEXT : [EMAIL_IN_TEXT, ...SECRETS_IN_TEXT];
+  return patterns.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement as string), redactOpsTokens(text));
 }
 
 /**
