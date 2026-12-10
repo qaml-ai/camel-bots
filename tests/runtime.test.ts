@@ -14,7 +14,7 @@ import { registerImageRenderer } from "../src/runtime/image-render.ts";
 import { PRELUDE, fetchedName } from "../src/runtime/run.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { WorkerdBotDatabase } from "../src/storage/index.ts";
-import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, ScheduleEvent, SqlRow } from "../src/types.ts";
+import type { BotEvent, BotHost, BotVersion, DecisionItem, MessageEvent, OutgoingMessage, ScheduleEvent, SqlRow } from "../src/types.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { DiscordBotHost, DiscordRest, HostError, MemoryBotDirectory, SendLimiter } from "../src/discord/index.ts";
 
@@ -683,10 +683,94 @@ test("ctx.files: a fetched file's or an attachment's bytes and a picture's size 
   assert.deepEqual(video, { name: "clip.mov", contentType: "video/quicktime", size: 1_300_000 });
   assert.deepEqual([Buffer.from(text).toString(), notes], ["héllo", { name: "notes.txt", contentType: "text/plain", size: 6 }]);
   assert.match(logs[1]!, /9\.0 MiB; ctx\.files\.read takes 8 MiB at most/);
+  const fetches = calls.filter(call => call[0] === "fetch");
   // Each fetch may bring no more than the event's files have room for: 20 MiB, less once they fill.
-  assert.deepEqual(calls.filter(call => call[0] === "fetch").map(call => call[2]).slice(0, 2), [20 * 1024 * 1024, 20 * 1024 * 1024]);
+  assert.deepEqual(fetches.slice(0, 2).map(call => call[2]), [20 * 1024 * 1024, 20 * 1024 * 1024]);
+  assert.deepEqual(fetches.map(call => call[1]), [
+    "https://media.example/clip.mov", ...event.message.attachments.map(attachment => attachment.url), "https://media.example/huge.mp4",
+  ]);
   const reply = calls.find(call => call[0] === "reply") as [string, string, any];
   assert.deepEqual(reply[2].files.map((file: any) => [file.name, file.data.byteLength]), [["clip.mov", 1_300_000], ["copy.mkv", 1_300_000]]);
+});
+
+test("ctx.files shares sequential and concurrent attachment fetches and retries failures in the same event", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export default {
+      async message(event, ctx) {
+        const [sequential, concurrent, http, rejected] = event.message.attachments;
+        const sequentialInfo = await ctx.files.info(sequential);
+        ctx.log("sequential", sequentialInfo.size, [...await ctx.files.read(sequential)]);
+        const [concurrentInfo, concurrentBytes] = await Promise.all([ctx.files.info(concurrent), ctx.files.read(concurrent)]);
+        ctx.log("concurrent", concurrentInfo.size, [...concurrentBytes]);
+
+        const failures = await Promise.allSettled([ctx.files.info(http), ctx.files.read(http)]);
+        for (const failure of failures) ctx.log(failure.reason?.message ?? failure.status);
+        ctx.log("HTTP retry", [...await ctx.files.read(http)]);
+
+        try { await ctx.files.info(rejected); } catch (error) { ctx.log(error.message); }
+        ctx.log("rejection retry", (await ctx.files.info(rejected)).size);
+      },
+    };
+  `);
+  const attachments = ["sequential.txt", "concurrent.txt", "http.txt", "rejected.txt"].map((name, index) => ({
+    id: `a${index + 1}`, name, url: `https://cdn.discordapp.com/attachments/1/${index + 2}/${name}`, contentType: "text/plain", size: 2,
+  }));
+  const [sequential, concurrent, http, rejected] = attachments.map(attachment => attachment.url);
+  const event = { ...events.message, message: { ...events.message.message, attachments } };
+  const { host } = fakeHost();
+  const fetched: string[] = [];
+  host.fetch = async url => {
+    const first = !fetched.includes(url);
+    fetched.push(url);
+    const headers = { "content-type": "text/plain" };
+    if (first && url === http) return { status: 500, headers, body: "try again" };
+    if (first && url === rejected) throw new Error("attachment fetch failed");
+    return { status: 200, headers, body: "ok" };
+  };
+  const outcome = await run(bot, event, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(fetched, [sequential, concurrent, http, http, rejected, rejected]);
+  assert.deepEqual(outcome.logs.map(log => log.message), [
+    "sequential 2 [111,107]",
+    "concurrent 2 [111,107]",
+    "ctx.files.info: fetching http.txt answered HTTP 500",
+    "ctx.files.read: fetching http.txt answered HTTP 500",
+    "HTTP retry [111,107]",
+    "attachment fetch failed",
+    "rejection retry 2",
+  ]);
+});
+
+test("ctx.files.read and ctx.reply round-trip ten 800 KiB images for Blind Ranking", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    const files = [];
+    for (const att of event.message.attachments) {
+      const bytes = await ctx.files.read(att);
+      files.push({ name: att.name, data: bytes, contentType: "image/png" });
+    }
+    await ctx.reply({ content: "ranked", files });
+  } };`);
+  const attachments = Array.from({ length: 10 }, (_, i) => ({
+    id: String(i), name: `rank-${i}.png`, url: `https://cdn.discordapp.com/attachments/1/${i}/rank-${i}.png`,
+    contentType: "image/png", size: 800 * 1024,
+  }));
+  const images = new Map(attachments.map(({ url, size }, i) =>
+    [url, Buffer.alloc(size, Buffer.from([i, 0, 127, 128, 255 - i]))]));
+  const { host, calls } = fakeHost();
+  host.fetch = async url => ({ status: 200, headers: { "content-type": "image/png" }, body: "", bytes: images.get(url)! });
+  const outcome = await run(bot, { ...events.message, message: { ...events.message.message, attachments } }, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  const reply = calls.find(call => call[0] === "reply")?.[2] as { content?: string; files?: Array<{ name: string; contentType?: string; data: Uint8Array }> } | undefined;
+  assert.equal(reply?.content, "ranked");
+  const replyFiles = reply?.files ?? [];
+  assert.equal(replyFiles.length, attachments.length);
+  for (const [i, { name, url, contentType }] of attachments.entries()) {
+    const sent = replyFiles[i]!;
+    assert.equal(sent.name, name);
+    assert.equal(sent.contentType, contentType);
+    assert.ok(images.get(url)!.equals(sent.data), `bytes differ for ${name}`);
+  }
+  assert.ok((outcome.cpuMs ?? 0) < 1_500, `round trip used ${outcome.cpuMs} metered CPU ms`);
 });
 
 test("threads, channels and history cross the bridge to the host; its refusals are the bot's to catch", { skip, timeout: 30_000 }, async () => {
