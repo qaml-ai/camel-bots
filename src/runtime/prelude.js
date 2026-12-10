@@ -211,6 +211,7 @@
     }
     return handle;
   };
+  const openedUrls = new Map();
   // A file to read on the host (ctx.files): its handle; an attachment fetched first (kept as a file, even text);
   // bytes the bot has already, as they are.
   const opened = async (file, name) => {
@@ -218,9 +219,24 @@
     if (file && typeof file === "object" && file.data instanceof Uint8Array) return { bytes: file.data };
     if (file && typeof file === "object" && typeof file.data === "string") return { bytes: Uint8Array.fromBase64(file.data.replace(/^data:[^,]*;base64,/, "").replace(/\s+/g, "")) };
     if (file && typeof file === "object" && typeof file.url === "string") {
-      const response = await call("fetch", { url: file.url, init: {}, file: true });
-      if (!(response.status >= 200 && 300 > response.status)) throw new Error(`${name}: fetching ${file.name ?? file.url} answered HTTP ${response.status}`);
-      return { handle: response.file.handle };
+      const url = file.url;
+      let pending = openedUrls.get(url);
+      if (pending === undefined) {
+        pending = call("fetch", { url, init: {}, file: true }).then(response => {
+          if (!(response.status >= 200 && 300 > response.status)) {
+            if (openedUrls.get(url) === pending) openedUrls.delete(url);
+            return { status: response.status };
+          }
+          return { handle: response.file.handle };
+        }, error => {
+          if (openedUrls.get(url) === pending) openedUrls.delete(url);
+          throw error;
+        });
+        openedUrls.set(url, pending);
+      }
+      const got = await pending;
+      if (got.handle === undefined) throw new Error(`${name}: fetching ${file.name ?? file.url} answered HTTP ${got.status}`);
+      return { handle: got.handle };
     }
     throw new TypeError(`${name} takes an attachment, or a file of this event (ctx.fetch's \`file\`, an image ctx.images made)`);
   };

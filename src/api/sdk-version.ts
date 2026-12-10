@@ -40,7 +40,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-11-18", what: "`ctx.othersServer`: true in someone else's server (reached by the public link, or a stranger's on an own app) (`read_sdk_reference`)" },
   { date: "2026-11-18", what: "`ctx.discord.getRole` says `managed`: a bot's or an integration's own role, which nobody can give or take (`read_sdk_reference`)" },
   { date: "2026-11-11", what: "Pages kit 2: `Person`, `Tag`, `DiscordLink`, `Window`; list `search`, `filters`, `paged`; `call.refuse`; `when`, `Section fact` (`read_guide` pages)." },
-  { date: "2026-11-09", what: "Per-server data: `storage: \"server\"`, `ctx.shared`, `migrations`, `sharedMigrations` (`read_guide` server-data); `preview_data` takes `server`." },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;

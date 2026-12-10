@@ -17,6 +17,7 @@
 import {
   newQuickJSWASMModuleFromVariant,
   newVariant,
+  Scope,
   type QuickJSContext,
   type QuickJSHandle,
   type QuickJSRuntime,
@@ -53,6 +54,7 @@ export const SANDBOX_LIMITS = Object.freeze({
 // interruption of `while (true) {}` loops.
 const TICKS_PER_CPU_MS = 2;
 const MIN_INTERRUPT_TICKS = 120;
+const HOST_BYTES_PER_TICK = 128 * 1024;
 
 let sharedWasmModulePromise: Promise<QuickJSWASMModule> | null = null;
 
@@ -244,7 +246,13 @@ const GUEST_SETUP_JS = `(function __setup__(
   hostCompileFn,
   hostCheckMem,
   hostIntlSupportedValues,
-  hostRgiEmojiTest
+  hostRgiEmojiTest,
+  hostBase64Encode,
+  hostBase64Decode,
+  hostBtoa,
+  hostAtob,
+  hostUtf8Encode,
+  hostUtf8Decode
 ) {
   "use strict";
 
@@ -264,13 +272,20 @@ const GUEST_SETUP_JS = `(function __setup__(
   const origNumber = Number;
   const origString = String;
   const origTypeError = TypeError;
+  const origSyntaxError = SyntaxError;
+  const origRangeError = RangeError;
   const mathTrunc = Math.trunc;
   const mathMax = Math.max;
   const mathMin = Math.min;
   const symIterator = Symbol.iterator;
   const symSpecies = Symbol.species;
 
+  const OrigUint8Array = globalThis.Uint8Array;
   const OrigArrayBuffer = globalThis.ArrayBuffer;
+  const origArrayBufferIsView = OrigArrayBuffer.isView;
+  const origDvBuffer = objectGetOwnPropertyDescriptor(DataView.prototype, "buffer").get;
+  const origDvByteOffset = objectGetOwnPropertyDescriptor(DataView.prototype, "byteOffset").get;
+  const origDvByteLength = objectGetOwnPropertyDescriptor(DataView.prototype, "byteLength").get;
   const origAbByteLength = objectGetOwnPropertyDescriptor(OrigArrayBuffer.prototype, "byteLength")?.get;
   const isNativeArrayBuffer = (value) => {
     if (value == null || typeof value !== "object") return false;
@@ -359,6 +374,11 @@ const GUEST_SETUP_JS = `(function __setup__(
   const TypedArrayCtor = TypedArrayProto?.constructor;
   const origTaLength = TypedArrayProto ? objectGetOwnPropertyDescriptor(TypedArrayProto, "length")?.get : undefined;
   const origTaByteLength = TypedArrayProto ? objectGetOwnPropertyDescriptor(TypedArrayProto, "byteLength")?.get : undefined;
+  const origTaBuffer = objectGetOwnPropertyDescriptor(TypedArrayProto, "buffer").get;
+  const origTaByteOffset = objectGetOwnPropertyDescriptor(TypedArrayProto, "byteOffset").get;
+  const origTaToStringTag = objectGetOwnPropertyDescriptor(TypedArrayProto, Symbol.toStringTag).get;
+  const origTaSet = TypedArrayProto.set;
+  const isNativeUint8Array = value => fnCall(origTaToStringTag, value) === "Uint8Array";
   const isNativeTypedArray = (value) => {
     if (value == null || typeof value !== "object" || !origTaLength) return false;
     try { fnCall(origTaLength, value); return true; } catch { return false; }
@@ -607,252 +627,117 @@ const GUEST_SETUP_JS = `(function __setup__(
   });
 
   // --------------------------------------------------------------------------
-  // 3. Base64 helpers + Uint8Array.prototype.toBase64 / Uint8Array.fromBase64
+  // 3–5. Host-bridged Base64, Latin-1 and UTF-8 codecs
   // --------------------------------------------------------------------------
-  const B64_STD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const B64_URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  const CODES_STD = new Int16Array(128).fill(-1);
-  const CODES_URL = new Int16Array(128).fill(-1);
-  for (let i = 0; i < 64; i++) {
-    CODES_STD[B64_STD.charCodeAt(i)] = i;
-    CODES_URL[B64_URL.charCodeAt(i)] = i;
-  }
-
-  function bytesToBase64(bytes, alphabet = "base64", omitPadding = false) {
-    const chars = alphabet === "base64url" ? B64_URL : B64_STD;
-    const parts = [];
-    const len = bytes.length;
-    for (let start = 0; start < len; start += 3072) {
-      const end = Math.min(start + 3072, len);
-      const chunk = [];
-      for (let i = start; i < end; i += 3) {
-        const b0 = bytes[i];
-        const has1 = i + 1 < end;
-        const has2 = i + 2 < end;
-        const b1 = has1 ? bytes[i + 1] : 0;
-        const b2 = has2 ? bytes[i + 2] : 0;
-        const n = (b0 << 16) | (b1 << 8) | b2;
-        chunk.push(chars[(n >> 18) & 63], chars[(n >> 12) & 63]);
-        if (has1) chunk.push(chars[(n >> 6) & 63]);
-        else if (!omitPadding) chunk.push("=");
-        if (has2) chunk.push(chars[n & 63]);
-        else if (!omitPadding) chunk.push("=");
-      }
-      parts.push(chunk.join(""));
+  function encodeView(ab, offset, len, codec, option1, option2) {
+    if (len === 0) {
+      // Constructing a view distinguishes a detached buffer from an empty one.
+      new OrigUint8Array(ab, offset, 0);
+      return "";
     }
-    return parts.join("");
-  }
-
-  function base64ToBytes(str, alphabet = "base64") {
-    if (typeof str !== "string") throw new TypeError("Base64 input must be a string");
-    const codes = alphabet === "base64url" ? CODES_URL : CODES_STD;
-    const clean = str.replace(/[\\t\\n\\f\\r ]+/g, "");
-    if (clean.length === 0) return new Uint8Array(0);
-    let pad = 0;
-    let body = clean;
-    if (body.endsWith("==")) { pad = 2; body = body.slice(0, -2); }
-    else if (body.endsWith("=")) { pad = 1; body = body.slice(0, -1); }
-    else if (body.length % 4 === 2) { pad = 2; }
-    else if (body.length % 4 === 3) { pad = 1; }
-    else if (body.length % 4 === 1) { throw new SyntaxError("Invalid base64 string length"); }
-
-    const paddedLen = body.length + pad;
-    const outLen = (paddedLen / 4) * 3 - pad;
-    const out = new Uint8Array(outLen);
-    let o = 0;
-    for (let i = 0; i < body.length; i += 4) {
-      const c0 = body.charCodeAt(i);
-      const c1 = body.charCodeAt(i + 1);
-      const v0 = c0 < 128 ? codes[c0] : -1;
-      const v1 = c1 < 128 ? codes[c1] : -1;
-      if (v0 < 0 || v1 < 0) throw new SyntaxError("Invalid base64 character");
-      const has2 = i + 2 < body.length;
-      const has3 = i + 3 < body.length;
-      const v2 = has2 ? (body.charCodeAt(i + 2) < 128 ? codes[body.charCodeAt(i + 2)] : -1) : 0;
-      const v3 = has3 ? (body.charCodeAt(i + 3) < 128 ? codes[body.charCodeAt(i + 3)] : -1) : 0;
-      if (v2 < 0 || v3 < 0) throw new SyntaxError("Invalid base64 character");
-      const n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
-      if (o < outLen) out[o++] = (n >> 16) & 255;
-      if (o < outLen) out[o++] = (n >> 8) & 255;
-      if (o < outLen) out[o++] = n & 255;
+    // getArrayBuffer copies the entire backing store into WASM scratch space.
+    // Compact disproportionately small views so that copy is bounded by the work charged.
+    const backingLength = fnCall(origAbByteLength, ab);
+    if (len < backingLength / 2) {
+      if (len >= MEM_CHECK_THRESHOLD) hostCheckMem(len);
+      const copy = new OrigUint8Array(len);
+      fnCall(origTaSet, copy, new OrigUint8Array(ab, offset, len));
+      ab = fnCall(origTaBuffer, copy);
+      offset = 0;
+    } else if (backingLength !== len && backingLength >= MEM_CHECK_THRESHOLD) {
+      hostCheckMem(backingLength);
     }
-    return out;
+    return codec(ab, offset, len, option1, option2);
   }
 
-  if (typeof Uint8Array.prototype.toBase64 !== "function") {
-    Object.defineProperty(Uint8Array.prototype, "toBase64", {
-      configurable: true,
-      writable: true,
-      value: function toBase64(options) {
-        if (!(this instanceof Uint8Array)) throw new TypeError("toBase64 requires a Uint8Array");
-        const alphabet = options && options.alphabet === "base64url" ? "base64url" : "base64";
-        const omitPadding = Boolean(options && options.omitPadding);
-        return bytesToBase64(this, alphabet, omitPadding);
-      },
-    });
+  function bytesToBase64(bytes, urlSafe = false, omitPadding = false) {
+    return encodeView(fnCall(origTaBuffer, bytes), fnCall(origTaByteOffset, bytes),
+      fnCall(origTaByteLength, bytes), hostBase64Encode, +urlSafe, +omitPadding);
   }
 
-  if (typeof Uint8Array.fromBase64 !== "function") {
-    Object.defineProperty(Uint8Array, "fromBase64", {
-      configurable: true,
-      writable: true,
-      value: function fromBase64(str, options) {
-        const alphabet = options && options.alphabet === "base64url" ? "base64url" : "base64";
-        return base64ToBytes(str, alphabet);
-      },
-    });
+  function base64Input(str) {
+    if (typeof str !== "string") throw new origTypeError("Base64 input must be a string");
+    // A leading BOM is invalid and may be stripped by the string FFI.
+    if (str.length && str[0] === "\ufeff") throw new origSyntaxError("Invalid base64 character");
+    return str;
   }
 
-  // --------------------------------------------------------------------------
-  // 4. atob / btoa
-  // --------------------------------------------------------------------------
-  if (typeof globalThis.btoa !== "function") {
-    globalThis.btoa = function btoa(str) {
-      const s = String(str);
-      const bytes = new Uint8Array(s.length);
-      for (let i = 0; i < s.length; i++) {
-        const code = s.charCodeAt(i);
-        if (code > 255) throw new Error("InvalidCharacterError: string contains characters outside Latin1");
-        bytes[i] = code;
-      }
-      return bytesToBase64(bytes);
-    };
-  }
-  if (typeof globalThis.atob !== "function") {
-    globalThis.atob = function atob(str) {
-      const bytes = base64ToBytes(String(str));
-      const parts = [];
-      for (let i = 0; i < bytes.length; i += 8192) {
-        parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length))));
-      }
-      return parts.join("");
-    };
+  function base64ToBytes(str, urlSafe = false) {
+    base64Input(str);
+    if (str.length === 0) return new OrigUint8Array(0);
+    return new OrigUint8Array(hostBase64Decode(str, +urlSafe));
   }
 
-  // --------------------------------------------------------------------------
-  // 5. TextEncoder / TextDecoder (UTF-8)
-  // --------------------------------------------------------------------------
-  if (typeof globalThis.TextEncoder !== "function") {
-    class TextEncoder {
-      get encoding() { return "utf-8"; }
-      encode(input = "") {
-        const str = String(input);
-        const out = [];
-        for (let i = 0; i < str.length; i++) {
-          let cp = str.charCodeAt(i);
-          if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
-            const next = str.charCodeAt(i + 1);
-            if (next >= 0xdc00 && next <= 0xdfff) {
-              cp = 0x10000 + ((cp - 0xd800) << 10) + (next - 0xdc00);
-              i++;
-            } else {
-              cp = 0xfffd;
-            }
-          } else if (cp >= 0xd800 && cp <= 0xdfff) {
-            cp = 0xfffd;
-          }
-          if (cp < 0x80) {
-            out.push(cp);
-          } else if (cp < 0x800) {
-            out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-          } else if (cp < 0x10000) {
-            out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-          } else {
-            out.push(
-              0xf0 | (cp >> 18),
-              0x80 | ((cp >> 12) & 0x3f),
-              0x80 | ((cp >> 6) & 0x3f),
-              0x80 | (cp & 0x3f)
-            );
-          }
-        }
-        return new Uint8Array(out);
-      }
-      encodeInto(source, destination) {
-        const bytes = this.encode(source);
-        const written = Math.min(bytes.length, destination.length);
-        destination.set(bytes.subarray(0, written));
-        return { read: source.length, written };
-      }
+  objectDefineProperty(OrigUint8Array.prototype, "toBase64", {
+    configurable: true,
+    writable: true,
+    value: function toBase64(options) {
+      if (!isNativeUint8Array(this)) throw new origTypeError("toBase64 requires a Uint8Array");
+      return bytesToBase64(this, options?.alphabet === "base64url", !!options?.omitPadding);
+    },
+  });
+  objectDefineProperty(OrigUint8Array, "fromBase64", {
+    configurable: true,
+    writable: true,
+    value: function fromBase64(str, options) {
+      return base64ToBytes(str, options?.alphabet === "base64url");
+    },
+  });
+
+  // QuickJS's string FFI is NUL-terminated. Quoted chunks preserve NULs, BOMs
+  // and lone surrogates, with bounded temporary allocations in both heaps.
+  const quoteTextChunk = (s, start, end) => stringify(slice(s, start, end));
+  const join = Function.prototype.call.bind(Array.prototype.join);
+  const joinTextChunks = parts => join(parts, "");
+  globalThis.btoa = function btoa(str) { return hostBtoa(origString(str)); };
+  globalThis.atob = function atob(str) { return hostAtob(base64Input(origString(str))); };
+
+  globalThis.TextEncoder = class TextEncoder {
+    get encoding() { return "utf-8"; }
+    encode(input = "") {
+      const str = origString(input);
+      return str.length ? new OrigUint8Array(hostUtf8Encode(str)) : new OrigUint8Array(0);
     }
-    globalThis.TextEncoder = TextEncoder;
-  }
-
-  if (typeof globalThis.TextDecoder !== "function") {
-    class TextDecoder {
-      constructor(label = "utf-8", options = {}) {
-        const norm = String(label).trim().toLowerCase();
-        if (norm !== "utf-8" && norm !== "utf8" && norm !== "unicode-1-1-utf-8") {
-          throw new RangeError("Unsupported encoding: " + label);
-        }
-        this._fatal = Boolean(options && options.fatal);
-        this._ignoreBOM = Boolean(options && options.ignoreBOM);
-      }
-      get encoding() { return "utf-8"; }
-      get fatal() { return this._fatal; }
-      get ignoreBOM() { return this._ignoreBOM; }
-      decode(input) {
-        if (input === undefined || input === null) return "";
-        const bytes = input instanceof Uint8Array
-          ? input
-          : ArrayBuffer.isView(input)
-            ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
-            : input instanceof ArrayBuffer
-              ? new Uint8Array(input)
-              : (() => { throw new TypeError("TextDecoder.decode expects an ArrayBuffer or view"); })();
-        let i = 0;
-        if (!this._ignoreBOM && bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
-          i = 3;
-        }
-        const chunks = [];
-        let buf = "";
-        const pushCp = cp => {
-          if (cp <= 0xffff) buf += String.fromCharCode(cp);
-          else {
-            const v = cp - 0x10000;
-            buf += String.fromCharCode(0xd800 | (v >> 10), 0xdc00 | (v & 0x3ff));
-          }
-          if (buf.length >= 4096) { chunks.push(buf); buf = ""; }
-        };
-        const bad = () => {
-          if (this._fatal) throw new TypeError("Invalid UTF-8 byte sequence");
-          pushCp(0xfffd);
-        };
-        while (i < bytes.length) {
-          const b0 = bytes[i++];
-          if (b0 < 0x80) {
-            pushCp(b0);
-          } else if ((b0 & 0xe0) === 0xc0) {
-            if (i >= bytes.length) { bad(); break; }
-            const b1 = bytes[i++];
-            if ((b1 & 0xc0) !== 0x80) { i--; bad(); continue; }
-            const cp = ((b0 & 0x1f) << 6) | (b1 & 0x3f);
-            if (cp < 0x80) { bad(); continue; }
-            pushCp(cp);
-          } else if ((b0 & 0xf0) === 0xe0) {
-            if (i + 1 >= bytes.length) { bad(); break; }
-            const b1 = bytes[i++], b2 = bytes[i++];
-            if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) { bad(); continue; }
-            const cp = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f);
-            if (cp < 0x800 || (cp >= 0xd800 && cp <= 0xdfff)) { bad(); continue; }
-            pushCp(cp);
-          } else if ((b0 & 0xf8) === 0xf0) {
-            if (i + 2 >= bytes.length) { bad(); break; }
-            const b1 = bytes[i++], b2 = bytes[i++], b3 = bytes[i++];
-            if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80 || (b3 & 0xc0) !== 0x80) { bad(); continue; }
-            const cp = ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f);
-            if (cp < 0x10000 || cp > 0x10ffff) { bad(); continue; }
-            pushCp(cp);
-          } else {
-            bad();
-          }
-        }
-        if (buf) chunks.push(buf);
-        return chunks.join("");
-      }
+    encodeInto(source, destination) {
+      const bytes = this.encode(source);
+      const written = mathMin(bytes.length, destination.length);
+      destination.set(bytes.subarray(0, written));
+      return { read: source.length, written };
     }
-    globalThis.TextDecoder = TextDecoder;
-  }
+  };
+
+  globalThis.TextDecoder = class TextDecoder {
+    constructor(label = "utf-8", options = {}) {
+      const norm = origString(label).trim().toLowerCase();
+      if (norm !== "utf-8" && norm !== "utf8" && norm !== "unicode-1-1-utf-8") {
+        throw new origRangeError("Unsupported encoding: " + label);
+      }
+      this._fatal = !!options?.fatal;
+      this._ignoreBOM = !!options?.ignoreBOM;
+    }
+    get encoding() { return "utf-8"; }
+    get fatal() { return this._fatal; }
+    get ignoreBOM() { return this._ignoreBOM; }
+    decode(input) {
+      if (input == null) return "";
+      const fatal = +!!this._fatal;
+      const ignoreBOM = +!!this._ignoreBOM;
+      let ab, offset, len;
+      if (origArrayBufferIsView(input)) {
+        const ta = fnCall(origTaToStringTag, input) !== undefined;
+        ab = fnCall(ta ? origTaBuffer : origDvBuffer, input);
+        offset = fnCall(ta ? origTaByteOffset : origDvByteOffset, input);
+        len = fnCall(ta ? origTaByteLength : origDvByteLength, input);
+      } else if (isNativeArrayBuffer(input)) {
+        ab = input;
+        offset = 0;
+        len = fnCall(origAbByteLength, ab);
+      } else {
+        throw new origTypeError("TextDecoder.decode expects an ArrayBuffer or view");
+      }
+      return encodeView(ab, offset, len, hostUtf8Decode, fatal, ignoreBOM);
+    }
+  };
 
   // --------------------------------------------------------------------------
   // 6. Host-bridged Intl (default locale "en-US", default timeZone "UTC")
@@ -1308,8 +1193,8 @@ const GUEST_SETUP_JS = `(function __setup__(
     },
     writeFile: async (path, data, options) => {
       const contentType = options && options.contentType;
-      const bytes = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : undefined;
-      if (typeof data !== "string" && !bytes) throw new TypeError("fs.writeFile takes a string or a Uint8Array");
+      const bytes = isNativeUint8Array(data) ? data : isNativeArrayBuffer(data) ? new OrigUint8Array(data) : undefined;
+      if (typeof data !== "string" && !bytes) throw new origTypeError("fs.writeFile takes a string or a Uint8Array");
       const body = typeof data === "string" ? { text: data } : { data: bytesToBase64(bytes) };
       return fsCall("writeFile", contentType ? { path, ...body, contentType } : { path, ...body });
     },
@@ -1367,7 +1252,7 @@ const GUEST_SETUP_JS = `(function __setup__(
     emitSend(json ?? StringCtor(value), json === undefined ? 2 : 6);
   });
 
-  return [deliver, install, formatError, finish, lockdown];
+  return [deliver, install, formatError, finish, lockdown, quoteTextChunk, parse, joinTextChunks];
 })`;
 
 interface OutboxEntry {
@@ -1403,17 +1288,58 @@ function safeDispose(handle: QuickJSHandle | null | undefined): void {
   }
 }
 
+type Base64Alphabet = "base64" | "base64url";
+type Base64Options = { alphabet: Base64Alphabet; omitPadding?: boolean };
+
+function encodeBase64(bytes: Uint8Array, urlSafe: boolean, omitPadding: boolean): string {
+  const native = bytes as Uint8Array & { toBase64?(options: Base64Options): string };
+  if (typeof native.toBase64 === "function") {
+    return native.toBase64({ alphabet: urlSafe ? "base64url" : "base64", omitPadding });
+  }
+  // Full chunks end on a Base64 quantum and fit in a single fromCharCode call.
+  const chunkSize = 3 * 4096;
+  let encoded = "";
+  for (let at = 0; at < bytes.length; at += chunkSize) {
+    encoded += btoa(String.fromCharCode(...bytes.subarray(at, at + chunkSize)));
+  }
+  if (urlSafe) encoded = encoded.replace(/\+/g, "-").replace(/\//g, "_");
+  return omitPadding ? encoded.replace(/=+$/, "") : encoded;
+}
+
+function cleanBase64(str: string, urlSafe: boolean): { clean: string; byteLength: number } {
+  const clean = /[\t\n\f\r ]/.test(str) ? str.replace(/[\t\n\f\r ]+/g, "") : str;
+  const pad = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+  const bodyLength = clean.length - pad;
+  if (bodyLength % 4 === 1 || (pad > 0 && clean.length % 4 !== 0)) {
+    throw new SyntaxError("Invalid base64 string length");
+  }
+  const valid = urlSafe ? /^[A-Za-z0-9_-]*={0,2}$/ : /^[A-Za-z0-9+/]*={0,2}$/;
+  if (!valid.test(clean)) throw new SyntaxError("Invalid base64 character");
+  return { clean, byteLength: Math.floor(bodyLength * 3 / 4) };
+}
+
+function decodeBase64(clean: string, urlSafe: boolean): Uint8Array {
+  const native = Uint8Array as typeof Uint8Array & { fromBase64?(s: string, options: Base64Options): Uint8Array };
+  if (typeof native.fromBase64 === "function") {
+    return native.fromBase64(clean, { alphabet: urlSafe ? "base64url" : "base64" });
+  }
+  const binary = atob(urlSafe ? clean.replace(/-/g, "+").replace(/_/g, "/") : clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 function makeJsError(
   vm: QuickJSContext,
   message: string,
-  isTypeError: boolean,
-  typeErrorCtor?: QuickJSHandle,
+  useConstructor: boolean,
+  errorCtor?: QuickJSHandle,
 ): QuickJSHandle {
-  if (isTypeError && typeErrorCtor && typeErrorCtor.alive) {
+  if (useConstructor && errorCtor?.alive) {
     let msgH: QuickJSHandle | undefined;
     try {
       msgH = vm.newString(message);
-      const res = vm.callFunction(typeErrorCtor, vm.undefined, msgH);
+      const res = vm.callFunction(errorCtor, vm.undefined, msgH);
       if (!res.error) return res.value;
       safeDispose(res.error);
     } catch {
@@ -1482,6 +1408,7 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
   const wallDeadlineMs = frozenNowMs + timeoutMs;
   const maxTicks = Math.max(MIN_INTERRUPT_TICKS, Math.ceil(cpuMs * TICKS_PER_CPU_MS));
   let ticks = 0;
+  let hostBytesAcc = 0;
   let cpuElapsedMs = 0;
   let turnStartMs = Date.now();
   let stopReason: StopReason = null;
@@ -1504,6 +1431,17 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
 
   const cpuExceededMsg = () =>
     `Codemode CPU limit exceeded: the execution kept its thread busy for over ${cpuMs} ms`;
+
+  const chargeHostBytes = (byteCount: number): boolean => {
+    hostBytesAcc += byteCount;
+    ticks += Math.floor(hostBytesAcc / HOST_BYTES_PER_TICK);
+    hostBytesAcc %= HOST_BYTES_PER_TICK;
+    if (ticks > maxTicks) {
+      stopReason = "cpu";
+      return true;
+    }
+    return false;
+  };
 
   const limitMessage = (): string => {
     if (stopReason === "memory") return "Codemode memory limit exceeded";
@@ -1549,9 +1487,9 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
 
     const vm: QuickJSContext = (context = rt.newContext());
 
-    // Pre-allocate trusted handle before guest code runs (avoids allocations inside
-    // error paths and prevents guest hijacking of globalThis.TypeError).
+    // Capture guest error constructors before user code can replace them.
     const typeErrorCtor = track(vm.getProp(vm.global, "TypeError"));
+    const syntaxErrorCtor = track(vm.getProp(vm.global, "SyntaxError"));
 
     // Interrupt handler runs periodically inside QuickJS bytecode loop.
     // Note: @jitl/quickjs-ng-wasmfile-release-sync@0.32.0 does not reject allocations on
@@ -1669,6 +1607,170 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     );
 
     const nowFn = track(vm.newFunction("hostNow", () => vm.newNumber(frozenNowMs)));
+
+    // The WASM allocator's memory report omits live string and ArrayBuffer payloads.
+    // Include the codec input while reserving space for its result.
+    const guardCodecMemory = (expectedBytes: number): void => {
+      if (expectedBytes > memoryLimitBytes || checkMemoryExceeded(expectedBytes)) {
+        stopReason = "memory";
+        throw new Error("Codemode memory limit exceeded");
+      }
+    };
+
+    const runCodec = (inputBytes: number, convert: () => QuickJSHandle) => {
+      if (stopReason !== null) return { error: makeJsError(vm, limitMessage(), false) };
+      if (!Number.isSafeInteger(inputBytes) || inputBytes < 0) {
+        return { error: makeJsError(vm, "Invalid codec input length", true, typeErrorCtor) };
+      }
+      if (chargeHostBytes(inputBytes)) return { error: makeJsError(vm, cpuExceededMsg(), false) };
+      try {
+        return convert();
+      } catch (err) {
+        const ctor = err instanceof SyntaxError ? syntaxErrorCtor : err instanceof TypeError ? typeErrorCtor : undefined;
+        return { error: makeJsError(vm, err instanceof Error ? err.message : String(err), !!ctor, ctor) };
+      }
+    };
+
+    const stringLength = (strH: QuickJSHandle) => Scope.withScope(scope =>
+      vm.getNumber(scope.manage(vm.getProp(strH, "length"))));
+    const textChunkSize = 16 * 1024;
+    const readCodecText = (strH: QuickJSHandle, length: number): string => {
+      // The FFI can truncate at NUL, drop a leading BOM or replace unpaired surrogates.
+      if (length <= textChunkSize) {
+        const direct = vm.getString(strH);
+        if (direct.length === length && !direct.includes("\ufffd")) return direct;
+      }
+
+      let text = "";
+      for (let at = 0; at < length; at += textChunkSize) {
+        text += Scope.withScope(scope => {
+          const start = scope.manage(vm.newNumber(at));
+          const end = scope.manage(vm.newNumber(at + textChunkSize));
+          const result = vm.callFunction(quoteTextChunkFn, vm.undefined, strH, start, end);
+          const quoted = scope.manage(vm.unwrapResult(result));
+          return JSON.parse(vm.getString(quoted)) as string;
+        });
+      }
+      return text;
+    };
+    const codecText = (str: string, baseBytes = 0): QuickJSHandle => {
+      const bytesPerChar = /[^\x00-\xff]/.test(str) ? 2 : 1;
+      const expectedBytes = str.length * bytesPerChar;
+      guardCodecMemory(baseBytes + expectedBytes);
+      if (!str.includes("\0")) return vm.newString(str);
+
+      // Parse each quoted chunk immediately so escape sequences don't accumulate
+      // on the guest heap. A null prototype keeps indexed writes free of guest setters.
+      return Scope.withScope(scope => {
+        const parts = scope.manage(vm.newObject(vm.null));
+        for (let at = 0; at < str.length; at += textChunkSize) {
+          const part = str.slice(at, at + textChunkSize);
+          const quoted = JSON.stringify(part);
+          guardCodecMemory(baseBytes + (quoted.length + part.length) * bytesPerChar);
+          Scope.withScope(chunkScope => {
+            const json = chunkScope.manage(vm.newString(quoted));
+            const value = chunkScope.manage(vm.unwrapResult(vm.callFunction(parseTextFn, vm.undefined, json)));
+            vm.setProp(parts, at / textChunkSize, value);
+          });
+        }
+        const count = scope.manage(vm.newNumber(Math.ceil(str.length / textChunkSize)));
+        vm.setProp(parts, "length", count);
+        guardCodecMemory(baseBytes + expectedBytes);
+        return vm.unwrapResult(vm.callFunction(joinTextChunksFn, vm.undefined, parts));
+      });
+    };
+    const newExactBuffer = (bytes: Uint8Array) => {
+      const exact = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? bytes.buffer : bytes.slice().buffer;
+      return vm.newArrayBuffer(exact);
+    };
+    // No VM calls while using the borrowed WASM heap view: growing WASM memory
+    // invalidates it. Release the scratch copy before allocating the guest result.
+    const readView = (abH: QuickJSHandle, offset: number, len: number, convert: (bytes: Uint8Array) => string) => {
+      const abLife = vm.getArrayBuffer(abH);
+      try {
+        const bytes = abLife.value;
+        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(len) || len < 0 ||
+            offset > bytes.length - len) throw new TypeError("Invalid ArrayBuffer view");
+        return convert(bytes.subarray(offset, offset + len));
+      } finally {
+        abLife.dispose();
+      }
+    };
+
+    const hostBase64Encode = track(vm.newFunction("hostBase64Encode", (abH, offsetH, lenH, urlSafeH, omitPadH) => {
+      const len = vm.getNumber(lenH);
+      return runCodec(len, () => {
+        const offset = vm.getNumber(offsetH);
+        const urlSafe = !!vm.getNumber(urlSafeH);
+        const omitPad = !!vm.getNumber(omitPadH);
+        guardCodecMemory(len + (omitPad ? Math.ceil(len * 4 / 3) : 4 * Math.ceil(len / 3)));
+        const encoded = readView(abH, offset, len, bytes => encodeBase64(bytes, urlSafe, omitPad));
+        return vm.newString(encoded);
+      });
+    }));
+    const readBase64 = (strH: QuickJSHandle, length: number, urlSafe: boolean) => {
+      guardCodecMemory(length);
+      const str = vm.getString(strH);
+      // The C-string bridge may truncate at NUL or strip a leading BOM. Both are invalid.
+      if (str.length !== length) throw new SyntaxError("Invalid base64 character");
+      const { clean, byteLength } = cleanBase64(str, urlSafe);
+      guardCodecMemory(length + byteLength);
+      return clean;
+    };
+    const hostBase64Decode = track(vm.newFunction("hostBase64Decode", (strH, urlSafeH) => {
+      const length = stringLength(strH);
+      // Charge the binary size before scanning, including any whitespace or invalid input.
+      return runCodec(Math.ceil(length * 3 / 4), () => {
+        const urlSafe = !!vm.getNumber(urlSafeH);
+        const clean = readBase64(strH, length, urlSafe);
+        return newExactBuffer(decodeBase64(clean, urlSafe));
+      });
+    }));
+    const hostBtoa = track(vm.newFunction("hostBtoa", strH => {
+      const length = stringLength(strH);
+      return runCodec(length, () => {
+        guardCodecMemory(length + 4 * Math.ceil(length / 3));
+        const str = readCodecText(strH, length);
+        if (/[^\x00-\xff]/.test(str)) throw new Error("InvalidCharacterError: string contains characters outside Latin1");
+        return vm.newString(btoa(str));
+      });
+    }));
+    const hostAtob = track(vm.newFunction("hostAtob", strH => {
+      const length = stringLength(strH);
+      return runCodec(Math.ceil(length * 3 / 4), () => {
+        const decoded = atob(readBase64(strH, length, false));
+        return codecText(decoded, length);
+      });
+    }));
+    const encoder = new TextEncoder();
+    const hostUtf8Encode = track(vm.newFunction("hostUtf8Encode", strH => {
+      const length = stringLength(strH);
+      return runCodec(length * 2, () => {
+        guardCodecMemory(length);
+        const bytes = encoder.encode(readCodecText(strH, length));
+        guardCodecMemory(length + bytes.byteLength);
+        return newExactBuffer(bytes);
+      });
+    }));
+    const hostUtf8Decode = track(vm.newFunction("hostUtf8Decode", (abH, offsetH, lenH, fatalH, ignoreBomH) => {
+      const len = vm.getNumber(lenH);
+      return runCodec(len, () => {
+        guardCodecMemory(len);
+        const decoder = new TextDecoder("utf-8", {
+          fatal: !!vm.getNumber(fatalH), ignoreBOM: !!vm.getNumber(ignoreBomH),
+        });
+        const decoded = readView(abH, vm.getNumber(offsetH), len, bytes => {
+          try {
+            return decoder.decode(bytes);
+          } catch (err) {
+            if (decoder.fatal) throw new TypeError("Invalid UTF-8 byte sequence");
+            throw err;
+          }
+        });
+        return codecText(decoded, len);
+      });
+    }));
 
     const makeDateFmt = (locJson: string, optJson: string) => {
       const locales = JSON.parse(locJson) as string | string[];
@@ -1847,7 +1949,7 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       }),
     );
 
-    // 2. Evaluate trusted setup closure and retrieve [deliver, install, formatError, finish, lockdown]
+    // 2. Evaluate the trusted setup closure and retain its private helpers.
     const safeDumpErrorHandle = (errHandle: QuickJSHandle): string => {
       if (!errHandle.alive) return "";
       const promiseState = vm.getPromiseState(errHandle);
@@ -1918,6 +2020,12 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
       checkMemFn,
       intlSupportedValuesFn,
       rgiEmojiTestFn,
+      hostBase64Encode,
+      hostBase64Decode,
+      hostBtoa,
+      hostAtob,
+      hostUtf8Encode,
+      hostUtf8Decode,
     );
     if (helpersRes.error) {
       let dumped = "";
@@ -1936,6 +2044,9 @@ export async function executeInQuickJS(options: RunOptions): Promise<ExecuteResu
     const formatErrorFn = track(vm.getProp(helpersArr, 2));
     const finishFn = track(vm.getProp(helpersArr, 3));
     const lockdownFn = track(vm.getProp(helpersArr, 4));
+    const quoteTextChunkFn = track(vm.getProp(helpersArr, 5));
+    const parseTextFn = track(vm.getProp(helpersArr, 6));
+    const joinTextChunksFn = track(vm.getProp(helpersArr, 7));
 
     const formatGuestError = (errHandle: QuickJSHandle | null): string => {
       if (stopReason !== null) return limitMessage();
