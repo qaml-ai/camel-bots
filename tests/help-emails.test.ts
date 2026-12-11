@@ -3,7 +3,7 @@
 // clipped to 80 characters; the confirmation quotes 500 characters at most; everything the user wrote is escaped.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BLOCKING_LABELS, CAMELAI_INVITE, TOPIC_LABELS, emailCodeEmail, helpConfirmationEmail, helpInternalEmail, type HelpContext, type HelpRow } from "../src/api/help-emails.ts";
+import { BLOCKING_LABELS, CAMELAI_INVITE, TOPIC_LABELS, emailCodeEmail, formatCredits, formatUsd, helpConfirmationEmail, helpInternalEmail, type HelpBilling, type HelpContext, type HelpRow } from "../src/api/help-emails.ts";
 import { HELP_BLOCKING, HELP_TOPICS } from "../src/api/schemas.ts";
 
 const context = (change: Partial<HelpContext> = {}): HelpContext => ({
@@ -89,7 +89,7 @@ test("not about a bot, and lookups that failed, are said so (unknown, not empty)
   const email = helpInternalEmail(row({}, { bot: null, errors: null, usage: null, reports: null, unavailable: ["reports", "usage"] }));
   assert.ok(email.text.includes("Bot: Not about a specific bot"));
   assert.ok(!email.text.includes("Bot errors, 24 h"));
-  assert.ok(email.text.includes("report_issue: unknown (the lookup failed)"));
+  assert.ok(email.text.includes("Prior reports: unknown (the lookup failed)"));
   assert.ok(email.text.includes("AI usage today: unknown (the lookup failed)"));
   assert.ok(email.text.includes("Couldn't read: reports, usage (shown as unknown)"));
   assert.equal(helpConfirmationEmail(row({}, { bot: null })).text.includes("Bot: Not about a specific bot"), true);
@@ -170,4 +170,109 @@ test("the code email", () => {
   assert.equal(email.subject, "Your camel bots code: 042117");
   assert.equal(email.text, "Your camel bots code is 042117. Enter it in camel bots to confirm this email. It expires in 15 minutes. If you didn't ask for it, you can ignore this email.\n");
   assert.ok(email.html.includes(">042117</p>"));
+});
+
+const billing = (changes: Partial<HelpBilling> = {}): HelpBilling => ({
+  subscriptionStatus: "none", everPaid: false, totalPaidUsd: 0, packs: {}, monthsPaid: 0, planMonths: 0,
+  refunds: 0, refundedUsd: 0, unrecoveredCredits: 0, openDisputes: 0, testPurchases: 0, ungrantedPurchases: 0,
+  listEstimate: false, firstPaidAt: null, lastPaidAt: null, stripeCustomerId: null, pendingCheckout: null, ...changes,
+});
+const month = { period: "month" as const, dailyUsd: 0.571429, spentUsd: 0.001411, allowanceLeftUsd: 0.570018 };
+const renewal = "2026-12-20T00:00:00.000Z";
+
+test("free spend retains sub-cent precision and shows previous months even on a fresh allowance", () => {
+  assert.deepEqual([0, 0.000001, -0.000001, 0.0001, 0.001411, 0.004, 0.57, 9.99].map(formatUsd),
+    ["$0.00", "<$0.0001", "-<$0.0001", "$0.0001", "$0.0014", "$0.004", "$0.57", "$9.99"]);
+  assert.deepEqual([0, 0.004, -0.001, 0.25, 0.4, 4.5, 100, 1250.4].map(formatCredits),
+    ["0", "<0.01", "-<0.01", "0.25", "0.4", "4.5", "100", "1,250"]);
+  const email = helpInternalEmail(row({}, { usage: month, billing: billing() }));
+  assert.match(email.text, /Free AI \(this month\): 0.25 \/ 100 credits \(\$0.0014 \/ \$0.57\)/);
+  assert.match(email.text, /Payments: Never paid/);
+  assert.doesNotMatch(email.subject, /\[(Paid|Plus|Pro)\]/);
+  const reset = helpInternalEmail(row({}, { usage: { ...month, spentUsd: 0, balanceCredits: 0, allTimeFreeUsd: 2, allTimePaidUsd: 1.5 } }));
+  assert.match(reset.text, /Credit balance: 0 credits\n/);
+  assert.match(reset.text, /0 \/ 100 credits/);
+  assert.match(reset.text, /All-time AI: 500 credits · free 350 \(\$2.00 raw\), paid 150 \(\$1.50\)/);
+  const freeOnlyAllTime = helpInternalEmail(row({}, { usage: { ...month, spentUsd: 0, allTimeFreeUsd: 1, allTimePaidUsd: 0 } }));
+  assert.match(freeOnlyAllTime.text, /All-time AI: 175 credits \(\$1.00 raw\)\n/);
+  const founder = helpInternalEmail(row({}, { usage: { ...month, dailyUsd: 1e6, founder: true } }));
+  assert.match(founder.text, /0.25 credits \(\$0.0014\) · unlimited \(founder\)/);
+  assert.doesNotMatch(founder.text, /1000000/);
+});
+
+test("a renewing Stripe Plus plan shows pre-upgrade spend, charged spend, lots and unsettled runs", () => {
+  const email = helpInternalEmail(row({}, {
+    billing: billing({ subscriptionStatus: "active", tier: "plus", provider: "stripe", renewsAt: renewal, everPaid: true,
+      monthsPaid: 2, totalPaidUsd: 19.98, planMonths: 2, stripeCustomerId: "cus_help", subscriptionId: "sub_help" }),
+    usage: { ...month, dailyUsd: 0, planReplacedFree: true, paidSpentUsd: 1.25, builderPaidUsd: 1, botsPaidUsd: 0.25,
+      balanceCredits: 580, lots: [{ kind: "plan", credits: 580, expiresAt: renewal }], inFlightRuns: { count: 2, oldestAt: renewal }, botsOutOfCredit: 1 },
+  }));
+  assert.match(email.subject, /^\[camel bots\] \[Plus\]/);
+  for (const value of ["camelBot Plus via Stripe, renewing · renews 2026-12-20", "2 months paid", "cus_help", "sub_help",
+    "Paid $19.98 total (2 plan months)", "none (replaced by camelBot Plus; 0.25 credits / $0.0014 used earlier this month)",
+    "Paid AI (this month): 125 credits ($1.25) · builder $1.00, bots $0.25", "580 plan (expires 2026-12-20",
+    "2 unsettled runs", "Bots out of credit: 1 today"]) assert.ok(email.text.includes(value), value);
+  assert.doesNotMatch(email.text, /\$0.00 of \$0.00/);
+});
+
+test("canceling Pro, former subscribers, pack buyers and checkout-only users are distinguishable", () => {
+  const cancel = helpInternalEmail(row({ reply_email: null }, { billing: billing({ subscriptionStatus: "canceling",
+    tier: "pro", provider: "stripe", endsAt: renewal, stripeStatus: "past_due" }) }));
+  assert.match(cancel.subject, /^\[camel bots\] \[NO EMAIL\] \[Pro\]/);
+  assert.match(cancel.text, /camelBot Pro via Stripe, canceling · ends 2026-12-20/);
+  assert.match(cancel.text, /Stripe status: past_due/);
+  for (const provider of ["discord", "stripe"] as const) {
+    const ended = helpInternalEmail(row({}, { billing: billing({ subscriptionStatus: "past", tier: "plus", provider,
+      endedAt: renewal, refunded: provider === "stripe", everPaid: true, monthsPaid: 1, planMonths: 1, totalPaidUsd: 9.99 }) }));
+    assert.match(ended.subject, /\[Paid\]/);
+    assert.match(ended.text, /Former camelBot Plus subscriber via (Stripe|Discord) · ended 2026-12-20/);
+    assert.equal(ended.text.includes("(refunded)"), provider === "stripe");
+  }
+  const buyer = helpInternalEmail(row({}, { billing: billing({ everPaid: true, totalPaidUsd: 4.99, packs: { pack500: 1 }, listEstimate: true, firstPaidAt: renewal, lastPaidAt: renewal }),
+    usage: { ...month, balanceCredits: 580, lots: [{ kind: "bought", credits: 580, expiresAt: null }] } }));
+  assert.match(buyer.subject, /\[Paid\]/);
+  assert.match(buyer.text, /Paid \$4.99 total \(1 × pack500\) · includes list price estimate · paid 2026-12-20/);
+  assert.match(buyer.text, /580 credits \(\$5.80\) · 580 bought \(never expire\)/);
+  const testPlan = helpInternalEmail(row({}, { billing: billing({ subscriptionStatus: "active", tier: "plus", provider: "discord", testPlan: true, testPurchases: 1 }) }));
+  assert.doesNotMatch(testPlan.subject, /\[(Paid|Plus|Pro)\]/);
+  assert.match(testPlan.text, /test plan/);
+  const checkout = helpInternalEmail(row({}, { billing: billing({ pendingCheckout: "pro", testPurchases: 1, stripeCustomerId: "cus_checkout" }) }));
+  assert.doesNotMatch(checkout.subject, /\[Paid\]/);
+  assert.match(checkout.text, /Never paid · open checkout: pro · 1 test purchase · cus_checkout/);
+  const debt = helpInternalEmail(row({}, { billing: billing({ refunds: 1, refundedUsd: 4, everPaid: true, totalPaidUsd: 10,
+    openDisputes: 1, ungrantedPurchases: 2, unrecoveredCredits: 5 }), usage: { ...month, balanceCredits: -5 } }));
+  assert.match(debt.text, /1 refund \(\$4.00\).*5 credits unrecovered.*1 open dispute.*2 ungranted purchases/);
+  assert.match(debt.text, /-5 credits \(-\$0.05\) owed/);
+});
+
+test("internal diagnostics are escaped, and adding them leaves every byte of the confirmation unchanged", () => {
+  const x = '<img src=x onerror="internal-marker">';
+  const app = { id: "app", name: "App", status: "ready", statusDetail: x, gateway: "offline", gatewayDetail: x, commandsProblem: x };
+  const brief = { id: "brief-id", bot: "bot-id", status: "failed", state: "ended", at: renewal, error: x, releasedVersion: 4 };
+  const who = { ...context().who, signupSource: x, locale: "en", country: "GB", founder: true, banned: { at: renewal, reason: x },
+    creator: { code: x, status: "approved", activeUntil: renewal, active: true }, openBot: x, apps: [app], builderMessages: { total: 5, last7d: 2 },
+    botsSummary: { total: 8, draft: 5, live: 3, banned: 0, paused: 0, collab: 1, list: [{ id: "own-id", name: x, status: "live", ownApp: true, failed24h: 4 }] } };
+  for (const selected of [true, false]) {
+    const base = row({}, { bot: selected ? { ...context().bot!, app: { id: app.id, name: app.name, status: app.status } } : null });
+    const enriched = row({}, { who, bot: base.context.bot && { ...base.context.bot, app, role: "collaborator", ownerId: x, paused: true,
+      banned: { at: renewal, reason: x }, unreleasedDraft: true, creditOut: true, manifest: { schedules: 1, tools: 2, agents: 3, commands: 4 },
+      features: ["voice", x], briefs: [brief], heals: [{ id: "heal-id", state: "error", at: renewal, summary: x, reason: x }] },
+      recentBriefs: [brief], billing: billing({ stripeCustomerId: x }), signals: [{ kind: "builder_budget", count: 3, lastAt: renewal, detail: x }],
+      usage: { ...month, balanceCredits: 5 } });
+    const email = helpInternalEmail(enriched);
+    for (const label of ["Source / locale", "Account flags", "Activity", "open bot:", "Manager briefs", "Recent signals, 7 d", "gateway offline", "commands:",
+      ...(selected ? ["collaborator", "out of credit today", "unreleased draft", "Self-heal, 7 d", "Manifest / features"] :
+        ["User's bots", "+7 more", "Own Discord apps"])]) assert.ok(email.text.includes(label), label);
+    assert.ok(!email.text.includes("0 paused") && !email.text.includes("0 banned"));
+    if (selected) assert.ok(!helpInternalEmail(row({}, { bot: { ...context().bot!, role: "owner" } })).text.includes("Role:"));
+    assert.doesNotMatch(email.html, /<img\b/i);
+    assert.match(email.html, /&lt;img src=x onerror=&quot;internal-marker&quot;&gt;/);
+    assert.deepEqual(helpConfirmationEmail(enriched), helpConfirmationEmail(base));
+  }
+});
+
+test("legacy and unavailable billing are rendered differently", () => {
+  assert.doesNotMatch(helpInternalEmail(row()).text, /Plan:|Payments:|Credit balance:/);
+  const email = helpInternalEmail(row({}, { billing: null, signals: null, unavailable: ["billing", "signals", "briefs"] }));
+  for (const label of ["Plan", "Payments", "Recent signals, 7 d", "Manager briefs"]) assert.ok(email.text.includes(`${label}: unknown (the lookup failed)`));
 });

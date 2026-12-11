@@ -3502,6 +3502,10 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     const emails = new ContactEmails({ db, secret: effectiveSessionSecret, publicUrl, ...mailCfg });
     help = new Help({
       db,
+      credits,
+      release: version || env.RELEASE_SHA?.trim()
+        ? { version: version?.id ?? "cloudflare-workers", sha: env.RELEASE_SHA?.trim() || null }
+        : undefined,
       bots,
       ...(builder ? { builder } : {}),
       publicUrl,
