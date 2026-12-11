@@ -304,3 +304,34 @@ test('paths, referrers, campaign fields and cookie identity are normalized witho
   assert.equal(cookieValue('camel_attribution_id=one; camel_attribution_id=two', 'camel_attribution_id'), null);
   assert.equal(makeTouch(new URL('https://bots.camelai.com/new'), 'https://camelai.com/').referrer_host, null);
 });
+
+test('capture links a pre-existing signed-in session without inventing a signup', async () => {
+  await db.query("update users set created_at = now() - interval '1 day' where id = 'one'");
+  const response = await journey.capture(request(null, 'https://bots.camelai.com/new?gclid=session-recovery-click'), 'one');
+  assert.equal(response.status, 200);
+  const visitor = response.headers.get('set-cookie')!.match(/camel_attribution_id=([^;]+)/)![1]!;
+  const account = (await db.query(`select a.*, u.created_at as original_signup_at from bot_journey_accounts a
+    join users u on u.id = a.user_id where a.user_id = 'one'`)).rows[0];
+  assert.equal(account.active_visitor_id, visitor);
+  assert.equal(account.visitor_id, null);
+  assert.equal(account.acquisition_known, false);
+  assert.equal(account.first_touch, null);
+  assert.equal(account.signup_at.toISOString(), account.original_signup_at.toISOString());
+  assert.equal((await exported()).length, 0);
+  await journey.milestone('one', 'bot_created');
+  await journey.milestone('one', 'bot_created');
+  await journey.milestone('one', 'bot_added_to_server');
+  const events = await exported();
+  assert.deepEqual(events.map((event: { name: string }) => event.name), ['bot_created', 'bot_added_to_server']);
+  assert.equal(events[0].payload.schema_version, 2);
+  assert.equal(events[0].payload.latest_ad_touch.campaign.gclid, 'session-recovery-click');
+  assert.equal('ads_consent' in events[0].payload, false);
+  assert.equal('analytics_consent' in events[0].payload, false);
+  await journey.capture(request(visitor), 'one');
+  await journey.milestone('one', 'bot_created');
+  assert.equal((await exported()).length, 2);
+  const after = (await db.query("select account_ref, first_touch, acquisition_known from bot_journey_accounts where user_id = 'one'")).rows[0];
+  assert.equal(after.account_ref, account.account_ref);
+  assert.equal(after.first_touch, null);
+  assert.equal(after.acquisition_known, false);
+});
