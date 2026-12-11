@@ -2,7 +2,15 @@ import { randomInt, randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { redactOpsTokens, scrub } from "../ops/events.ts";
-import { ERROR_KIND_SQL, USAGE_SQL } from "../ops/queries.ts";
+import { ERROR_KIND_SQL, SIGNUP_SOURCE_SQL, USAGE_SQL } from "../ops/queries.ts";
+import { activeOwnerTier, creatorLimitsOnSql } from "../app/creator-sql.ts";
+import { isFounder } from "../app/founders.ts";
+import { BUILDER_BUCKET, type EndUserCredits } from "../app/credits.ts";
+import { lotsOf } from "../app/camelrun.ts";
+import { CREDIT_MICRO_USD } from "../app/credit-skus.ts";
+import { LOCAL_CREDIT_TENANT, MONTHLY_POOL_KEY, PLAN_LOT_KEY, utcDay, utcMonthStart } from "../app/local-end-user-credits.ts";
+import { helpBilling } from "./help-billing.ts";
+import type { HelpApp, HelpBotsSummary, HelpBrief, HelpCreditLot, HelpHeal, HelpSignal, HelpUsage } from "./help-emails.ts";
 import type { Bots } from "./bots.ts";
 import type { Builder } from "./builder.ts";
 import { emailOf } from "./contact-email.ts";
@@ -65,6 +73,7 @@ export interface HelpConfig {
   bots: Pick<Bots, "get">;
   /** The owner's AI budget for the current period. */
   builder?: Pick<Builder, "budget">;
+  credits?: Pick<EndUserCredits, "get" | "isMonthlyCovered">;
   /** Absent (or no `from`): requests are only stored. */
   mailer?: Mailer;
   /** The sender's address (ISSUE_REPORT_FROM): mail is from `camel bots <from>`. */
@@ -106,6 +115,38 @@ export function browserOf(ua: string | null | undefined): string | null {
 }
 
 const iso = (value: Date | null | undefined) => value ? value.toISOString() : null;
+const detail = (value: string | null | undefined) => value ? scrub(value, 200) : null;
+const formatSignalDetail = (kind: string, raw: unknown): string | null => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return detail(raw != null ? String(raw) : null);
+  const obj = raw as Record<string, unknown>;
+  const str = (key: string) => typeof obj[key] === "string" && obj[key].trim() ? obj[key].trim() : null;
+  if (kind === "paywall_shown") {
+    const trigger = str("trigger"), placement = str("placement");
+    if (trigger) return detail(placement ? `trigger=${trigger} (${placement})` : `trigger=${trigger}`);
+  } else if (kind === "paywall_buy") {
+    const product = str("product"), trigger = str("trigger");
+    if (product) return detail(trigger ? `product=${product} (${trigger})` : `product=${product}`);
+  } else if (kind === "app_error") {
+    const msg = str("message") ?? str("error");
+    if (msg) return detail(msg);
+  } else if (kind === "sqlite_cap_observed") {
+    const metric = str("metric") ?? str("kind") ?? str("limit"), msg = str("message");
+    if (metric) return detail(msg ? `${metric}: ${msg}` : metric);
+  }
+  const msg = str("message") ?? str("error") ?? str("reason");
+  if (msg) return detail(msg);
+  return detail(JSON.stringify(obj));
+};
+const appColumns = "a.application_id, a.name as app_name, a.status, a.status_detail, a.gateway_state, a.gateway_detail, a.commands_problem";
+interface AppHealthRow {
+  application_id: string; app_name: string; status: string; status_detail: string | null;
+  gateway_state: string | null; gateway_detail: string | null; commands_problem: string | null;
+}
+const helpApp = (row: AppHealthRow): HelpApp => ({
+  id: row.application_id, name: row.app_name, status: row.status, statusDetail: detail(row.status_detail),
+  gateway: row.gateway_state, gatewayDetail: detail(row.gateway_detail), commandsProblem: detail(row.commands_problem),
+});
+
 /** `promise`, or a failure after `ms`. */
 const within = <T>(promise: Promise<T>, ms: number): Promise<T> => {
   let timer: NodeJS.Timeout | undefined;
@@ -299,21 +340,25 @@ export class Help {
         return null;
       }
     };
-    const { builder } = this.config;
-    const [who, bot, errors, reports, usage] = await Promise.all([
+    const { credits, builder, db } = this.config;
+    const selected = input.botId ? part("bot", () => this.bot(owner, input.botId!)) : Promise.resolve(null);
+    const [who, bot, errors, reports, usage, billing, briefs, signals, heals] = await Promise.all([
       part("who", () => this.who(owner)),
-      input.botId ? part("bot", () => this.bot(owner, input.botId!)) : null,
+      selected,
       input.botId ? part("errors", () => this.errors(owner, input.botId!)) : null,
       part("reports", () => this.reports(owner)),
-      builder ? part("usage", async () => {
-        const budget = await within(builder.budget(owner), USAGE_WAIT_MS);
-        return { spentUsd: budget.spentUsd, dailyUsd: budget.dailyUsd, period: budget.period };
-      }) : null,
+      credits || builder ? part("usage", () => this.usage(owner)) : null,
+      part("billing", () => helpBilling(db, owner)),
+      selected.then(bot => part("briefs", () => this.briefs(owner, bot?.id))),
+      selected.then(bot => part("signals", () => this.signals(owner, bot?.id))),
+      selected.then(bot => bot ? part("heals", () => this.heals(bot.id)) : null),
     ]);
+    if (bot && briefs) bot.briefs = briefs;
+    if (bot && heals) bot.heals = heals;
     return {
       topic: input.topic, blocking: input.blocking, botId: input.botId,
       who: who ?? { id: owner, name: null, username: null, createdAt: null, lastSeenAt: null, builderAgent: null },
-      bot, errors: bot ? errors : null, reports, usage,
+      bot, errors: bot ? errors : null, reports, usage, billing, signals, ...(!bot ? { recentBriefs: briefs } : {}),
       page: this.page(input.page), browser: browserOf(userAgent), screen: input.screen ?? null,
       release: this.config.release ?? null, node: this.config.node ?? null,
       unavailable: unavailable.sort(),
@@ -330,13 +375,51 @@ export class Help {
   }
 
   private async who(owner: string): Promise<HelpContext["who"]> {
-    const { rows: [user] } = await this.config.db.query(`
-      select u.name, u.username, u.created_at, u.last_seen_at, (select agent from builder_agents a where a.owner = u.id) as builder_agent
-      from users u where u.id = $1`, [owner]);
+    const { db } = this.config;
+    const [profile, messages, botsSummary, apps] = await Promise.all([
+      db.query(`
+        select u.name, u.username, u.created_at, u.last_seen_at, ${SIGNUP_SOURCE_SQL("u")} as source,
+          coalesce(u.preferred_locale,u.locale) as locale, u.country, u.banned_at, u.ban_reason,
+          coalesce(a.v2_agent,a.agent) as builder_agent, a.open_bot,
+          c.status, c.code, c.active_until, ${creatorLimitsOnSql("c", "now()")} as active
+        from users u left join builder_agents a on a.owner=u.id left join creators c on c.user_id=u.id where u.id=$1`, [owner]),
+      db.query(`select coalesce(sum(messages),0) as total,
+        coalesce(sum(messages) filter (where day >= (now() at time zone 'utc')::date - 6),0) as recent
+        from builder_daily where owner=$1`, [owner]),
+      this.botsSummary(owner),
+      db.query<AppHealthRow>(`select ${appColumns} from discord_apps a where owner=$1 order by updated_at desc, application_id`, [owner]),
+    ]);
+    const user = profile.rows[0];
     return {
       id: owner, name: user?.name ?? null, username: user?.username ?? null, createdAt: iso(user?.created_at), lastSeenAt: iso(user?.last_seen_at),
-      builderAgent: user?.builder_agent ?? null,
+      builderAgent: user?.builder_agent ?? null, openBot: user?.open_bot ?? null, signupSource: user?.source ?? null,
+      locale: user?.locale ?? null, country: user?.country ?? null, founder: isFounder(owner),
+      banned: user?.banned_at ? { at: iso(user.banned_at)!, reason: detail(user.ban_reason) } : null,
+      creator: user?.status ? { status: user.status, code: user.code, activeUntil: iso(user.active_until), active: user.active } : null,
+      builderMessages: { total: Number(messages.rows[0].total), last7d: Number(messages.rows[0].recent) },
+      botsSummary, apps: apps.rows.map(helpApp),
     };
+  }
+
+  private async botsSummary(owner: string): Promise<HelpBotsSummary> {
+    const { db } = this.config;
+    const [counts, recent] = await Promise.all([
+      db.query(`select count(*)::int as total,
+        count(*) filter (where b.banned_at is null and r.version is not null and not b.paused)::int as live,
+        count(*) filter (where b.banned_at is null and r.version is null and not b.paused)::int as draft,
+        count(*) filter (where b.banned_at is null and b.paused)::int as paused,
+        count(b.banned_at)::int as banned, (select count(*)::int from bot_collaborators where person=$1) as collab
+        from app_bots b left join bot_releases r using (bot) where b.owner=$1`, [owner]),
+      db.query(`select b.bot, d.name, d.app, b.paused, b.banned_at, r.version,
+        (select count(*)::int from bot_events e where e.bot=b.bot and not e.ok and e.at > now()-interval '24 hours') as failed
+        from (select bot, paused, banned_at, updated_at from app_bots where owner=$1 order by updated_at desc, bot limit 5) b
+        join discord_bots d using (bot) left join bot_releases r using (bot) order by b.updated_at desc, b.bot`, [owner]),
+    ]);
+    const { total, live, draft, paused, banned, collab } = counts.rows[0];
+    return { total, live, draft, paused, banned, collab, list: recent.rows.map(b => ({
+      id: b.bot, name: b.name, status: b.banned_at ? "banned" : b.paused ? "paused" : b.version == null ? "draft" : "live",
+      ownApp: !!b.app, failed24h: b.failed,
+    })) };
   }
 
   /** The bot, when it is the user's (else null: a bot of someone else's, or a deleted one, is no bot at all here). */
@@ -348,14 +431,30 @@ export class Help {
     }
     if (!view) return null;
     const { db } = this.config;
-    const [release, worker, counts] = await Promise.all([
-      db.query("select version, released_at from bot_releases where bot = $1", [id]),
+    const [metadata, worker, counts, app] = await Promise.all([
+      db.query(`select b.owner, b.paused, b.banned_at, b.ban_reason, b.own_app_required, b.voice, b.realtime_voice, b.page_made_at,
+        r.version, r.released_at, v.manifest, jsonb_array_length(v.pages) > 0 as has_pages,
+        (r.version is not null and b.saved_hash is not null and b.saved_hash is distinct from v.source_hash) as draft,
+        exists(select 1 from bot_credit_out where bot=b.bot and day=(now() at time zone 'utc')::date) as credit_out,
+        exists(select 1 from bot_public_links where bot=b.bot and "on" and blocked_at is null) as public,
+        (select count(*)::int from bot_public_servers where bot=b.bot) as servers
+        from app_bots b left join bot_releases r using(bot) left join bot_versions v on v.bot=b.bot and v.version=r.version
+        where b.bot=$1 and (b.owner=$2 or exists(select 1 from bot_collaborators where bot=b.bot and person=$2))`, [id, owner]),
       db.query("select coalesce(v2_agent, agent) as agent from bot_managers where bot = $1", [id]),
       // As the operator API counts them (ops/queries.ts bot): used (quiet ones too) and failed.
       db.query(`
         select count(*) filter (where u.usage in ('used', 'quiet'))::int as used, count(*) filter (where u.usage = 'failed')::int as failed
         from bot_events e cross join lateral (select ${USAGE_SQL("e")} as usage) u where e.bot = $1 and e.at > now() - interval '24 hours'`, [id]),
+      db.query<AppHealthRow>(`select ${appColumns} from discord_bots d join discord_apps a on a.application_id=d.app where d.bot=$1`, [id]),
     ]);
+    const meta = metadata.rows[0];
+    if (!meta) return null;
+    const manifest = meta.manifest;
+    const features = [
+      (meta.voice || manifest?.voice || manifest?.listen || manifest?.speak || manifest?.playAudio || manifest?.recordVoice) && "voice",
+      (meta.realtime_voice || manifest?.speak) && "realtime voice", (meta.has_pages || meta.page_made_at || manifest?.ui) && "web page",
+      meta.public && `public link (${meta.servers} server${meta.servers === 1 ? "" : "s"})`, meta.own_app_required && "own-app required",
+    ].filter((feature): feature is string => typeof feature === "string");
     const servers = new Map<string, { name: string; channels: string[]; allChannels?: true }>();
     for (const binding of view.bindings) {
       const server = servers.get(binding.guildId) ?? { name: String(binding.guildName ?? binding.guildId), channels: [] as string[] };
@@ -365,8 +464,13 @@ export class Help {
     }
     return {
       id, name: view.name, emoji: view.avatarEmoji, status: view.status, servers: [...servers.values()],
-      app: view.app ? { id: view.app.id, name: view.app.name, status: view.app.status } : null,
-      release: release.rows[0] ? { version: release.rows[0].version, at: iso(release.rows[0].released_at)! } : null,
+      role: meta.owner === owner ? "owner" : "collaborator", ...(meta.owner !== owner ? { ownerId: meta.owner } : {}),
+      paused: meta.paused, banned: meta.banned_at ? { at: iso(meta.banned_at)!, reason: detail(meta.ban_reason) } : null,
+      creditOut: meta.credit_out, unreleasedDraft: meta.draft, features,
+      ...(manifest ? { manifest: { commands: manifest.commands?.length ?? 0, schedules: manifest.schedules?.length ?? 0,
+        agents: Object.keys(manifest.agents ?? {}).length, tools: manifest.tools?.length ?? 0 } } : {}),
+      app: app.rows[0] ? helpApp(app.rows[0]) : null,
+      release: meta.version != null ? { version: meta.version, at: iso(meta.released_at)! } : null,
       worker: worker.rows[0]?.agent ?? null,
       last24h: { used: counts.rows[0].used, failed: counts.rows[0].failed },
       ops: { url: `${this.origin}/ops`, command: `scripts/ops.ts bot ${id}` },
@@ -379,7 +483,8 @@ export class Help {
       select e.kind, coalesce(e.reason, 'error') as reason, ${ERROR_KIND_SQL("e.error")} as error_kind, count(*)::int as n, max(e.at) as last_at,
         (array_agg(e.error order by e.id desc))[1] as example
       from bot_events e
-      where e.bot = $1 and not e.ok and e.at > now() - interval '24 hours' and exists (select 1 from app_bots b where b.bot = $1 and b.owner = $2)
+      where e.bot = $1 and not e.ok and e.at > now() - interval '24 hours' and exists (select 1 from app_bots b where b.bot = $1 and (b.owner = $2
+        or exists(select 1 from bot_collaborators c where c.bot=b.bot and c.person=$2)))
       group by 1, 2, 3 order by n desc, last_at desc limit 5`, [bot, owner]);
     return rows.map(row => ({
       kind: row.kind, reason: row.reason, error: scrub(row.error_kind, 200), count: row.n, lastAt: iso(row.last_at)!,
@@ -387,11 +492,81 @@ export class Help {
     }));
   }
 
-  /** The user's last 3 reports from camel-builder (report_issue), and whether the team replied to each. */
+  private async usage(owner: string): Promise<HelpUsage> {
+    const { db, credits, builder } = this.config;
+    if (!credits) {
+      const { spentUsd, dailyUsd, period } = await within(builder!.budget(owner), USAGE_WAIT_MS);
+      return { spentUsd, dailyUsd, period };
+    }
+    const now = Date.now(), day = utcDay(now), monthly = credits.isMonthlyCovered(owner);
+    const [user, spend, runs, out] = await within(Promise.all([
+      credits.get(owner, [BUILDER_BUCKET], now),
+      db.query(`select sum(allowance_spent) as all_free, sum(paid_spent) as all_paid,
+        sum(allowance_spent) filter (where day >= $4::date) as period_free,
+        sum(paid_spent) filter (where day >= $4::date and bucket=$3) as builder_paid,
+        sum(paid_spent) filter (where day >= $4::date and bucket like 'bot:%') as bots_paid
+        from end_user_days where tenant=$1 and end_user=$2 and (bucket=$3 or bucket like 'bot:%') and day <= $5::date`,
+      [LOCAL_CREDIT_TENANT, owner, BUILDER_BUCKET, monthly ? utcMonthStart(day) : day, day]),
+      db.query("select count(*)::int as n, min(created_at) as oldest from end_user_v2_runs where end_user=$1", [owner]),
+      db.query("select count(*)::int as n from bot_credit_out where subject=$1 and day=$2::date", [owner, day]),
+    ]), USAGE_WAIT_MS);
+    const bucket = user.today.buckets.find(b => b.bucket === BUILDER_BUCKET);
+    if (!bucket) throw new Error("Missing builder credit bucket");
+    const pool = bucket.pool?.key === MONTHLY_POOL_KEY ? bucket.pool : user.today.pools?.find(p => p.key === MONTHLY_POOL_KEY);
+    const totals = spend.rows[0];
+    const allowance = monthly ? pool?.allowance ?? bucket.allowance : bucket.allowance;
+    const founder = isFounder(owner);
+    const tier = monthly && !founder && allowance === 0 ? await activeOwnerTier(db, owner, new Date(now)) : "free";
+    const lots: HelpCreditLot[] = lotsOf(user).map(lot => ({
+      kind: !lot.expiresAt ? "bought" : PLAN_LOT_KEY.test(lot.key ?? "") ? "plan" : /^(entry:|lot:)?welcome:/.test(lot.key ?? "") ? "welcome" : "expiring",
+      credits: lot.remaining / CREDIT_MICRO_USD, expiresAt: lot.expiresAt ? new Date(lot.expiresAt).toISOString() : null,
+    }));
+    return {
+      ...(monthly ? { period: "month" as const } : {}), founder, planReplacedFree: tier !== "free", ...(tier !== "free" ? { tier } : {}),
+      dailyUsd: allowance / 1e6, spentUsd: (monthly ? pool?.allowanceSpent ?? Number(totals.period_free) : bucket.allowanceSpent) / 1e6,
+      allowanceLeftUsd: (pool?.allowanceLeft ?? bucket.allowanceLeft) / 1e6,
+      paidSpentUsd: (Number(totals.builder_paid) + Number(totals.bots_paid)) / 1e6,
+      builderPaidUsd: Number(totals.builder_paid) / 1e6, botsPaidUsd: Number(totals.bots_paid) / 1e6,
+      allTimeFreeUsd: Number(totals.all_free) / 1e6, allTimePaidUsd: Number(totals.all_paid) / 1e6,
+      balanceCredits: user.balance / CREDIT_MICRO_USD, lots,
+      inFlightRuns: { count: runs.rows[0].n, oldestAt: iso(runs.rows[0].oldest) }, botsOutOfCredit: out.rows[0].n,
+    };
+  }
+
+  private async briefs(owner: string, bot?: string): Promise<HelpBrief[]> {
+    const { rows } = await this.config.db.query(`
+      select bot, id, status, state, created_at, error, released_version from manager_briefs
+      where ${bot ? "bot=$1" : "bot=any(array(select bot from app_bots where owner=$1))"}
+      order by created_at desc, id desc limit 3`, [bot ?? owner]);
+    return rows.map(b => ({ bot: b.bot, id: b.id, status: b.status, state: b.state, at: iso(b.created_at)!,
+      error: detail(b.error), releasedVersion: b.released_version }));
+  }
+
+  private async heals(bot: string): Promise<HelpHeal[]> {
+    const { rows } = await this.config.db.query(`select id, state, started_at, reason, summary from heal_attempts
+      where bot=$1 and started_at > now()-interval '7 days' order by started_at desc, id desc limit 3`, [bot]);
+    return rows.map(h => ({ id: String(h.id), state: h.state, at: iso(h.started_at)!, reason: detail(h.reason), summary: detail(h.summary) }));
+  }
+
+  private async signals(owner: string, bot?: string): Promise<HelpSignal[]> {
+    const read = async (subject: string, kinds: string[]) => {
+      const { rows } = await this.config.db.query(`select distinct on (kind) kind, at, detail, count(*) over (partition by kind)::int as n
+        from ops_events where kind=any($1::text[]) and subject=$2 and at > now()-interval '7 days'
+        order by kind, at desc, id desc`, [kinds, subject]);
+      return rows.map(s => ({ kind: s.kind, count: s.n, lastAt: iso(s.at)!, detail: formatSignalDetail(s.kind, s.detail) }));
+    };
+    const [userSignals, botSignals] = await Promise.all([
+      read(owner, ["builder_budget", "paywall_shown", "paywall_buy", "app_error", "v2_run_abandoned"]),
+      bot ? read(bot, ["sqlite_cap_observed"]) : [],
+    ]);
+    return [...userSignals, ...botSignals];
+  }
+
+  /** The user's last five reports and help requests, and whether the team replied to each. */
   private async reports(owner: string): Promise<NonNullable<HelpContext["reports"]>> {
     const { rows } = await this.config.db.query(`
       select r.id, r.kind, r.summary, r.created_at, exists (select 1 from team_messages m where m.report = r.id) as replied
-      from issue_reports r where r.owner = $1 and r.kind in ('bug', 'feedback') order by r.created_at desc limit 3`, [owner]);
+      from issue_reports r where r.owner = $1 and r.kind in ('bug', 'feedback', 'help') order by r.created_at desc, r.id desc limit 5`, [owner]);
     return rows.map(row => ({ id: row.id, kind: row.kind, summary: row.summary, at: iso(row.created_at)!, replied: row.replied }));
   }
 }

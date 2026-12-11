@@ -12,6 +12,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { HELP_PER_HOUR, Help, browserOf, firstLine, helpId, type HelpConfig, type HelpInput } from "../src/api/help.ts";
+import { EndUserCredits } from "../src/app/credits.ts";
+import { LOCAL_CREDIT_TENANT } from "../src/app/local-end-user-credits.ts";
+import { helpInternalEmail, type HelpContext } from "../src/api/help-emails.ts";
 import { notFound } from "../src/api/http.ts";
 import { reportEmail } from "../src/api/issue-reports.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
@@ -162,16 +165,23 @@ test("with an email: stored once as HR-XXXX (201, then 200 for the same requestI
   assert.deepEqual([stored.reply_email, stored.reply_email_source], ["ana@example.com", "discord"]);
   const { context } = stored;
   assert.deepEqual([context.topic, context.blocking], ["bot_not_working", "medium"]);
-  assert.deepEqual(context.who, { id: USERS.ana.id, name: "Ana", username: "ana", createdAt: context.who.createdAt, lastSeenAt: context.who.lastSeenAt, builderAgent: null });
+  assert.deepEqual([context.who.id, context.who.name, context.who.username, context.who.builderAgent], [USERS.ana.id, "Ana", "ana", null]);
+  assert.ok(context.who.createdAt && context.who.lastSeenAt);
+  assert.equal(context.who.botsSummary.total, 1);
+  assert.equal(context.who.botsSummary.list[0].id, anaBot);
   assert.equal(context.bot.id, anaBot);
   assert.equal(context.bot.name, "dice");
   assert.equal(context.bot.status, "draft");
+  assert.equal(context.bot.unreleasedDraft, false);
   assert.deepEqual(context.bot.ops, { url: `${publicUrl}/ops`, command: `scripts/ops.ts bot ${anaBot}` });
   assert.equal(context.page, `${publicUrl}/bots/${anaBot}`);
   assert.equal(context.browser, "Chrome 141 on macOS");
   assert.equal(context.screen, "1512x982");
   // Ana signed up today: a new account's first-days camel-builder amount.
-  assert.deepEqual(context.usage, { spentUsd: 0, dailyUsd: Math.round(FREE_TIER.firstDaysDailyUsd * 1_000_000) / 1_000_000 });
+  assert.equal(context.usage.spentUsd, 0);
+  assert.equal(context.usage.dailyUsd, Math.round(FREE_TIER.firstDaysDailyUsd * 1_000_000) / 1_000_000);
+  assert.equal(context.usage.paidSpentUsd, 0);
+  assert.equal(context.billing.everPaid, false);
   assert.deepEqual(context.release, { version: "0.0.0", sha: "0123456789ab" });
   assert.equal(context.node, "help-node");
   assert.deepEqual(context.unavailable, []);
@@ -288,7 +298,8 @@ test("the bot's errors (secrets removed) and the user's recent reports go to the
   assert.equal(context.errors.length, 2);
   assert.equal(context.errors[0].count, 2);
   assert.ok(context.errors[0].example.includes("[email removed]") && !JSON.stringify(context.errors).includes("pat@example.com"));
-  assert.deepEqual(context.reports.map((report: any) => [report.id, report.kind, report.replied]), [["rpt_old_bug", "bug", true]]);
+  assert.ok(context.reports.some((r: { id: string; kind: string; replied: boolean }) => r.id === "rpt_old_bug" && r.kind === "bug" && r.replied));
+  assert.ok(context.reports.some((r: { kind: string }) => r.kind === "help"));
   await help.settled();
   const [internal] = mailsFor(sentNow.body.id);
   // A link's query is removed too: it can carry a key (src/ops/events.ts redactSecrets).
@@ -642,4 +653,173 @@ test("a node whose claim was taken over writes nothing over the new holder's, an
     assert.deepEqual(await quietRow(id), taken, fails ? "failed" : "went");
     assert.deepEqual(kinds(got), fails ? [`${id} confirmation`, `${id} internal`] : [`${id} confirmation`, `${id} internal`, `${id} internal`]);
   }
+});
+
+test("monthly help reads shared free spend across upgrades, invoice payments, credit lots and unsettled runs", async () => {
+  const owner = await quietUser(null);
+  const credits = new EndUserCredits({ db: qdb, camelRun: { url: "https://unused.invalid", apiKey: "unused" },
+    builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1, paid: true, monthlyFreeTier: "on" });
+  const service = helpOn(null, { credits });
+  const submit = async () => quietRow((await service.submit(owner, input())).id);
+  await qdb.query("insert into stripe_customers(owner,customer_id) values ($1,'cus_help')", [owner]);
+  await qdb.query(`insert into credit_subscriptions(subscription,owner,provider,status,period_end,tier,stripe_status)
+    values ('sub_help',$1,'stripe',0,now()+interval '1 month','plus','active')`, [owner]);
+  await qdb.query(`insert into credit_purchases(entitlement,owner,sku,product,type,provider,subscription,amount_cents,granted_at)
+    values ('stripe:sub_help',$1,'plus','plan',0,'stripe','sub_help',999,now())`, [owner]);
+  await qdb.query(`insert into credit_plan_months(subscription,owner,entitlement,provider,tier,period_start,period_end,lot_key,credits,granted_at)
+    values ('sub_help',$1,'stripe:sub_help','stripe','plus',now(),now()+interval '1 month','stripe-plan:help',1000,now())`, [owner]);
+  await qdb.query(`insert into stripe_invoices(invoice,entitlement,product,credits,lot_key,amount_cents,amount_paid,period_start,period_end)
+    select 'in_help', entitlement,'plan',1000,lot_key,999,1050,period_start,period_end from credit_plan_months where subscription='sub_help'`);
+  const day = new Date().toISOString().slice(0, 10);
+  await qdb.query(`insert into end_user_days(tenant,end_user,day,bucket,allowance_spent,paid_spent) values
+    ($1,$2,$3,'builder',1411,25000),($1,$2,$3,'bot:help',0,10000),($1,$2,$3::date-interval '1 month','builder',1000000,0)`,
+  [LOCAL_CREDIT_TENANT, owner, day]);
+  await qdb.query("insert into end_users(tenant,id,balance,created_at,updated_at) values ($1,$2,5800000,0,0)", [LOCAL_CREDIT_TENANT, owner]);
+  await qdb.query(`insert into end_user_lots(tenant,end_user,key,amount,remaining,expires_at,created_at)
+    values ($1,$2,'entry:stripe-plan:help',10000000,5800000,$3,0)`, [LOCAL_CREDIT_TENANT, owner, Date.now() + 86_400_000]);
+  await qdb.query("insert into end_user_v2_runs(run_id,agent_id,end_user,bucket) values ('run_help','agt_help',$1,'builder')", [owner]);
+  await qdb.query("insert into bot_credit_out(bot,subject,day) values ('monthly-help',$1,$2)", [owner, day]);
+  const stored = await submit();
+  const { usage, billing, unavailable } = stored.context;
+  assert.deepEqual(unavailable, []);
+  assert.deepEqual([billing.subscriptionStatus, billing.tier, billing.provider, billing.everPaid], ["active", "plus", "stripe", true]);
+  assert.deepEqual([billing.totalPaidUsd, billing.planMonths, billing.monthsPaid, billing.stripeCustomerId], [10.5, 1, 1, "cus_help"]);
+  assert.deepEqual([usage.planReplacedFree, usage.dailyUsd, usage.spentUsd, usage.paidSpentUsd, usage.allTimeFreeUsd], [true, 0, 0.001411, 0.035, 1.001411]);
+  assert.deepEqual([usage.balanceCredits, usage.lots[0].kind, usage.lots[0].credits, usage.inFlightRuns.count, usage.botsOutOfCredit], [580, "plan", 580, 1, 1]);
+  const email = helpInternalEmail(stored);
+  assert.match(email.text, /replaced by camelBot Plus; 0.25 credits \/ \$0.0014 used earlier this month/);
+  assert.doesNotMatch(email.text, /\$0.00 of \$0.00/);
+
+  // An upgrade invoice changes gross paid within the same month. A failed renewal still has paid coverage.
+  await qdb.query(`insert into stripe_invoices(invoice,entitlement,product,credits,amount_paid,period_start,period_end)
+    select 'in_help_upgrade',entitlement,'pro',150,250,period_start + interval '1 day',period_end
+    from credit_plan_months where subscription='sub_help'`);
+  await qdb.query("update credit_subscriptions set status=2, stripe_status='past_due', paid_through=period_end where subscription='sub_help'");
+  const due = (await submit()).context.billing;
+  assert.deepEqual([due.subscriptionStatus, due.stripeStatus, due.planMonths, due.monthsPaid, due.totalPaidUsd], ["active", "past_due", 1, 1, 13]);
+  assert.ok(due.paidThrough && !due.renewsAt);
+  await qdb.query("update credit_subscriptions set status=2, cancel_at_period_end=true where subscription='sub_help'");
+  const cancel = (await submit()).context.billing;
+  assert.equal(cancel.subscriptionStatus, "canceling");
+  assert.ok(cancel.endsAt);
+  await qdb.query("update credit_purchases set ended_at=now(), deleted_at=now(), deleted=true, unrecovered=10000 where entitlement='stripe:sub_help'");
+  await qdb.query(`insert into stripe_refunds(payment,cumulative_cents,entitlement,cents,recovered,owed,full_refund,done_at)
+    values ('in_help',200,'stripe:sub_help',200,0,10000,false,now()),('in_help',500,'stripe:sub_help',300,0,0,false,now())`);
+  await qdb.query("insert into stripe_disputes(dispute,entitlement,status) values ('dp_help','stripe:sub_help','open'),('dp_lost','stripe:sub_help','lost')");
+  await qdb.query(`insert into stripe_refunds(payment,cumulative_cents,entitlement,cents,recovered,owed,full_refund,done_at,restored_at,dispute)
+    values ('in_help_upgrade',250,'stripe:sub_help',250,0,0,true,now(),now(),'dp_restored'),('in_help',600,'stripe:sub_help',100,0,0,false,now(),null,'dp_lost')`);
+  await qdb.query("update end_users set balance=-10000 where tenant=$1 and id=$2", [LOCAL_CREDIT_TENANT, owner]);
+  const past = (await submit()).context.billing;
+  assert.deepEqual([past.subscriptionStatus, past.tier, past.refunded, past.refunds, past.refundedUsd, past.totalPaidUsd, past.openDisputes, past.unrecoveredCredits, past.owedCredits],
+    ["past", "plus", true, 3, 6, 13, 1, 1, 1]);
+  assert.ok(past.endedAt);
+});
+
+test("abandoned checkouts and test packs have no paid history, real packs and Discord months use their own prices", async () => {
+  const owner = await quietUser(null);
+  const service = helpOn(null);
+  const billing = async () => (await quietRow((await service.submit(owner, input())).id)).context.billing;
+  await qdb.query(`insert into credit_subscriptions(subscription,owner,provider,status,stripe_status,requested_product)
+    values ('sub_abandoned',$1,'stripe',1,'incomplete_expired','plan')`, [owner]);
+  await qdb.query("insert into stripe_checkouts(session_id,owner,product) values ('cs_help',$1,'pro')", [owner]);
+  await qdb.query(`insert into credit_purchases(entitlement,owner,sku,product,type,provider,test,granted_at)
+    values ('test_pack',$1,'small','pack500',4,'discord',true,now())`, [owner]);
+  await qdb.query("insert into credit_subscriptions(subscription,owner,status) values ('dc_test',$1,1)", [owner]);
+  await qdb.query(`insert into credit_purchases(entitlement,owner,sku,product,type,test,subscription,ended_at)
+    values ('dc_test_ent',$1,'plan','plan',4,true,'dc_test',now())`, [owner]);
+  // A historical grant without its entitlement ID still belongs to the test subscription.
+  await qdb.query(`insert into credit_plan_months(subscription,period_start,owner,credits,granted_at)
+    values ('dc_test',now()-interval '1 month',$1,1000,now())`, [owner]);
+  const free = await billing();
+  assert.deepEqual([free.subscriptionStatus, free.everPaid, free.totalPaidUsd, free.testPurchases, free.pendingCheckout], ["none", false, 0, 2, "pro"]);
+  await qdb.query(`insert into credit_purchases(entitlement,owner,sku,product,type,provider,amount_cents,granted_at)
+    values ('real_pack',$1,'small','pack500',0,'stripe',299,null),('discord_pack',$1,'med','pack1000',1,'discord',null,now())`, [owner]);
+  const pack = await billing();
+  assert.deepEqual([pack.subscriptionStatus, pack.everPaid, pack.totalPaidUsd, pack.packs, pack.ungrantedPurchases],
+    ["none", true, 12.98, { pack500: 1, pack1000: 1 }, 1]);
+  assert.ok(pack.listEstimate && pack.firstPaidAt && pack.lastPaidAt);
+  await qdb.query(`insert into credit_purchases(entitlement,owner,sku,product,type,subscription,ended_at)
+    values ('dc_ent',$1,'pro','pro',1,'dc_sub',now())`, [owner]);
+  await qdb.query(`insert into credit_plan_months(subscription,period_start,owner,entitlement,tier,credits,granted_at)
+    values ('dc_sub',now()-interval '1 month',$1,'dc_ent','pro',2200,now())`, [owner]);
+  const former = await billing();
+  assert.deepEqual([former.subscriptionStatus, former.tier, former.provider, former.refunded, former.totalPaidUsd, former.monthsPaid],
+    ["past", "pro", "discord", false, 32.97, 1]);
+  await qdb.query("update credit_purchases set deleted=true, deleted_at=now() where entitlement='dc_ent'");
+  const refunded = await billing();
+  assert.deepEqual([refunded.refunded, refunded.refunds, refunded.refundedUsd, refunded.totalPaidUsd], [true, 1, 19.99, 32.97]);
+});
+
+test("help shows scrubbed diagnostics to collaborators and keeps inaccessible bot signals out", async () => {
+  const owner = USERS.ana.id, person = USERS.cy.id;
+  const message = "details for private@example.com";
+  await db.query("insert into bot_shares(bot) values ($1)", [anaBot]);
+  await db.query("insert into bot_collaborators(bot,person) values ($1,$2)", [anaBot, person]);
+  await db.query(`insert into builder_agents(owner,agent,setup,v2_agent,open_bot) values ($1,'client_old','setup','agt_current',$2)
+    on conflict(owner) do update set v2_agent=excluded.v2_agent,open_bot=excluded.open_bot`, [owner, anaBot]);
+  await db.query("update users set country='CA', locale='en', preferred_locale='fr', signup_ref='help-test' where id=$1", [owner]);
+  await db.query("insert into builder_daily(owner,day,source,messages) values ($1,(now() at time zone 'utc')::date,'web',4) on conflict(owner,day,source) do update set messages=4", [owner]);
+  await db.query(`insert into discord_apps(application_id,owner,bot_user_id,name,public_key,token,status,status_detail,gateway_state,gateway_detail,gateway_since,commands_problem)
+    values ('help-app',$1,'help-bot-user','Dice App','key','unused','ready',$2,'offline',$2,now(),$2)`, [owner, message]);
+  await db.query("update discord_bots set app='help-app' where bot=$1", [anaBot]);
+  await db.query("update app_bots set saved_hash='new', own_app_required=true, banned_at=now(), ban_reason=$2, paused=true, page_made_at=now() where bot=$1", [anaBot, message]);
+  await db.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,active_until)
+    values ($1,'approved','HELP','https://example.com/profile','https://example.com/video',now(),now()+interval '1 day')`, [owner]);
+  await db.query("insert into bot_public_links(bot,code,made_by) values ($1,'help-link',$2)", [anaBot, owner]);
+  await db.query("insert into bot_public_servers(bot,guild) values ($1,'help-server')", [anaBot]);
+  await db.query(`insert into bot_versions(bot,version,script,manifest,source_hash) values ($1,10,'', '{"listen":true,"speak":true}', 'old')`, [anaBot]);
+  await db.query("insert into bot_releases(bot,version) values ($1,10)", [anaBot]);
+  await db.query("insert into bot_credit_out(bot,subject,day) values ($1,$2,(now() at time zone 'utc')::date)", [anaBot, owner]);
+  await db.query(`insert into manager_briefs(id,bot,agent,person,builder_agent,request,notice,task,prompt,error)
+    values ('help-brief',$1,'manager',$2,'builder','req','notice','task','prompt',$3)`, [anaBot, owner, message]);
+  await db.query(`insert into heal_attempts(bot,version,class,kind,signature,mode,state,summary)
+    values ($1,10,'runtime','command','help-sig','on','error',$2)`, [anaBot, message]);
+  await db.query(`insert into ops_events(kind,subject,detail) values ('sqlite_cap_observed',$1,$3),('sqlite_cap_observed',$1,$3),
+    ('paywall_shown',$2,$3)`, [anaBot, person, JSON.stringify({ message })]);
+  await db.query(`insert into ops_events(kind,subject,at) values ('sqlite_cap_observed',$1,now()-interval '8 days'),
+    ('unrelated',$2,now())`, [anaBot, person]);
+  await db.query("insert into bot_events(bot,version,kind,ok,reason,error,wall_ms,node) values ($1,10,'command',false,'error',$2,0,'help')", [anaBot, message]);
+
+  const get = async (name: string, botId: string | null): Promise<HelpContext> => {
+    const response = await ask(name, request({ botId }));
+    assert.equal(response.status, 201);
+    return (await row(response.body.id)).context;
+  };
+  const shared = await get("cy", anaBot);
+  assert.deepEqual(shared.unavailable, []);
+  assert.deepEqual([shared.bot?.role, shared.bot?.ownerId, shared.bot?.creditOut, shared.bot?.unreleasedDraft], ["collaborator", owner, true, true]);
+  assert.ok(shared.errors?.some(e => e.example?.includes("[email removed]")));
+  assert.deepEqual(shared.bot?.features, ["voice", "realtime voice", "web page", "public link (1 server)", "own-app required"]);
+  assert.deepEqual(shared.bot?.manifest, { commands: 0, agents: 0, tools: 0, schedules: 0 });
+  assert.equal(shared.bot?.app?.gateway, "offline");
+  for (const field of [shared.bot?.banned?.reason, shared.bot?.app?.commandsProblem, shared.bot?.app?.gatewayDetail, shared.bot?.app?.statusDetail,
+    shared.bot?.briefs?.[0]?.error, shared.bot?.heals?.[0]?.summary, shared.signals?.find(s => s.kind === "sqlite_cap_observed")?.detail]) {
+    assert.match(field ?? "", /\[email removed\]/);
+  }
+  assert.equal(shared.signals?.find(s => s.kind === "sqlite_cap_observed")?.count, 2);
+  assert.ok(shared.signals?.some(s => s.kind === "paywall_shown"));
+  assert.ok(!shared.signals?.some(s => s.kind === "unrelated"));
+  assert.equal(shared.who.botsSummary?.collab, 1);
+  const denied = await get("bo", anaBot);
+  assert.equal(denied.bot, null);
+  assert.equal(denied.errors, null);
+  assert.ok(!denied.signals?.some(s => s.kind === "sqlite_cap_observed"));
+  assert.ok(!denied.recentBriefs?.some(b => b.bot === anaBot));
+  const account = await get("ana", null);
+  assert.deepEqual([account.who.builderAgent, account.who.openBot, account.who.signupSource, account.who.locale, account.who.country],
+    ["agt_current", anaBot, "help-test", "fr", "CA"]);
+  assert.ok(account.who.builderMessages!.last7d >= 4);
+  assert.deepEqual([account.who.creator?.status, account.who.creator?.code, account.who.creator?.active], ["approved", "HELP", true]);
+  assert.ok(account.who.creator?.activeUntil);
+  assert.equal(account.who.botsSummary?.banned, 1);
+  assert.equal(account.who.botsSummary?.paused, 0);
+  assert.equal(account.who.botsSummary?.live, 0);
+  assert.equal(account.who.botsSummary?.draft, 0);
+  assert.equal(account.who.botsSummary?.list[0].ownApp, true);
+  assert.ok(account.who.botsSummary!.list[0].failed24h > 0);
+  assert.equal(account.who.apps?.[0].gateway, "offline");
+  assert.equal(account.recentBriefs?.[0].id, "help-brief");
+  assert.ok(account.reports?.some(r => r.kind === "help"));
+  assert.ok(!JSON.stringify(account).includes("private@example.com"));
+  await help.settled();
 });

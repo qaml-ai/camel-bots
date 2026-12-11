@@ -1201,7 +1201,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
     const emails = new ContactEmails({ db, secret: config.web.sessionSecret, publicUrl, ...mail });
     help = new Help({
-      db, bots, builder, publicUrl, to: config.help?.to ?? HELP_TO_DEFAULT, ...mail, node: config.node,
+      db, bots, builder, credits, publicUrl, to: config.help?.to ?? HELP_TO_DEFAULT, ...mail, node: config.node,
       ...(config.issueReports?.release ? { release: config.issueReports.release } : {}), ...(config.help?.retryMs ? { retryMs: config.help.retryMs } : {}),
       ...(config.help?.intervalMs ? { intervalMs: config.help.intervalMs } : {}),
     });

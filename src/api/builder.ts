@@ -2268,7 +2268,8 @@ export class Builder {
     const monthly = this.config.credits.isMonthlyCovered?.(owner) === true;
     const bucket = monthly ? user.today.buckets.find(row => row.bucket === BUILDER_BUCKET) : undefined;
     const dailyUsd = bucketAllowance(user, BUILDER_BUCKET) ?? this.limits.dailyUsd;
-    const spentUsd = bucket ? (bucket.allowance - bucket.allowanceLeft) / 1e6 : bucketSpent(user, BUILDER_BUCKET);
+    const poolSpent = bucket?.pool?.allowanceSpent;
+    const spentUsd = bucket ? (poolSpent ?? (bucket.allowance - bucket.allowanceLeft)) / 1e6 : bucketSpent(user, BUILDER_BUCKET);
     // Previews' own: today's drawings are on the same row (draw_picture records them there), and are camel-builder's work.
     return { dailyUsd, spentUsd, previewsUsd: Math.round(Math.max(0, previews - drawings) * 1e6) / 1e6, ...(monthly ? { period: "month" as const } : {}), ...(freeLow ? { freeLow } : {}) };
   }

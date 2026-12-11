@@ -193,6 +193,16 @@ test("monthly builder budget counts the shared free pool used by the builder and
   assert.deepEqual(await app.budget(owner), { dailyUsd: 0.571429, spentUsd: 0.5, previewsUsd: 0, period: "month" });
 });
 
+test("monthly budget keeps free spend from before a paid plan replaced the allowance", async () => {
+  const { app } = builder(fetch, "v2", {
+    isMonthlyCovered: () => true,
+    today: async () => ({ today: { buckets: [
+      { bucket: "builder", allowance: 0, allowanceLeft: 0, allowanceSpent: 0, pool: { allowanceSpent: 1411 } },
+    ] } }),
+  });
+  assert.deepEqual(await app.budget(owner), { dailyUsd: 0, spentUsd: 0.001411, previewsUsd: 0, period: "month" });
+});
+
 test("native provisioning, send and abort mutations remain single attempt", async () => {
   let calls = 0;
   const fetcher: typeof fetch = async () => { calls++; throw failed(); };
