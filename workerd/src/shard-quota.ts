@@ -209,18 +209,24 @@ export class ShardQuotaTracker {
     }
   }
 
-  /**
-   * An enforced daily cap refuses an event that starts with the day's allowance already used (its first write fails,
-   * so nothing of it is saved), or one that alone goes past the whole allowance. An event that started under the cap
-   * finishes: on direct writes each statement commits by itself, so stopping it half way would leave the bot's data
-   * half changed. The day's total can so go past the cap by at most one event, and the next event is refused.
-   */
+  /** Crossing the daily total is allowed within an event. Check both prior totals even for a zero-read INSERT. */
   checkBeforeWrite(eventRowsWritten: number, override?: QuotaCheckOptions): void {
+    const read = effectiveLimit(override?.maxDailyRowsRead, this.maxDailyRowsRead);
+    if (read > 0 && override?.enforceCaps) {
+      this.ensureCurrentDay(true);
+      if (this.rowsRead >= read) this.check("daily_read", read, this.rowsRead, true, override);
+    }
     const limit = effectiveLimit(override?.maxDailyRowsWritten, this.maxDailyRowsWritten);
     if (limit <= 0) return;
     this.ensureCurrentDay(true);
     const value = this.rowsWritten + eventRowsWritten;
     this.check("daily_write", limit, value, value >= limit, override, this.rowsWritten >= limit || eventRowsWritten >= limit);
+  }
+
+  /** Inside the committing transaction, reject a single event exceeding the entire write allowance. */
+  checkAfterWrite(eventRowsWritten: number, override?: QuotaCheckOptions): void {
+    const limit = effectiveLimit(override?.maxDailyRowsWritten, this.maxDailyRowsWritten);
+    if (limit > 0 && eventRowsWritten > limit) this.check("daily_write", limit, this.rowsWritten + eventRowsWritten, true, override);
   }
 
   /** As checkBeforeWrite for the daily read cap. The per-event cap stops the event that crosses it. */

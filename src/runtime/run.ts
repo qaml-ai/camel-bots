@@ -1,3 +1,4 @@
+import { CAPACITY_REFUSAL } from "../shared/tiers.ts";
 import { resolveConfig } from "../shared/bot-config.ts";
 import { PAGE_LIMITS, READ_ONLY_REFUSAL, accessAllows, jsonValueProblem, pageCallProblem, type PageHandlerSpec } from "../shared/bot-ui.ts";
 import { serverCommandCaller } from "../discord/server-commands.ts";
@@ -19,8 +20,7 @@ import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
 import { mapStack } from "./source-map.ts";
 
-/** The words of a plan capacity refusal (workerd/src/shard-quota.ts capacityErrorMessage). */
-export const CAPACITY_REFUSAL = /reached its (?:daily database activity|database storage) capacity|exceeded the bot's per-event database activity capacity/;
+export { CAPACITY_REFUSAL };
 
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
