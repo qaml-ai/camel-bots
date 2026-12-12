@@ -19,6 +19,9 @@ import { EventSecrets, usesSecrets } from "./secrets.ts";
 import { EventClock } from "./event-clock.ts";
 import { mapStack } from "./source-map.ts";
 
+/** The words of a plan capacity refusal (workerd/src/shard-quota.ts capacityErrorMessage). */
+export const CAPACITY_REFUSAL = /reached its (?:daily database activity|database storage) capacity|exceeded the bot's per-event database activity capacity/;
+
 /** The sandbox's side of an event (prelude.js): a function expression, called with the event, script, handler and limits. */
 export const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
 
@@ -294,6 +297,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     if (/CPU limit exceeded|SIGXCPU/.test(message)) return outcome({ ok: false, reason: "cpu", error: `CPU limit exceeded: the handler used over ${limits.cpuMs} ms of CPU`, cpuMs: limits.cpuMs });
     if (/memory limit exceeded/i.test(message)) return outcome({ ok: false, reason: "memory", error: "Memory limit exceeded: the handler used over 128 MB of heap" });
     if (/timed out/.test(message)) return outcome({ ok: false, reason: "wall", error: `Time limit exceeded: the event took over ${clock.allowedMs()} ms${message.match(/ while .* still running/)?.[0] ?? ""}` });
+    // A plan capacity cap refusing the event's commit (workerd/src/shard-quota.ts capacityErrorMessage) is the bot's
+    // own limit, not the platform's: never retried as a host failure, which would only hit the cap again.
+    if (CAPACITY_REFUSAL.test(message)) return outcome({ ok: false, reason: "code", error: message.slice(0, 2000) });
     return outcome({ ok: false, reason: "host", error: message.slice(0, 2000) });
   } finally {
     clock.finish();

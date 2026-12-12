@@ -2650,6 +2650,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         maxEventRowsRead: limitParam("maxEventRowsRead"),
         maxStorageBytes,
         ...(enforceParam !== null ? { enforceCaps } : {}),
+        ...(url.searchParams.has("enforceStorage") ? { enforceStorage: url.searchParams.get("enforceStorage") === "1" } : {}),
         capacityLabel: url.searchParams.get("capacityLabel") || undefined,
         observations: { limits: [], warnings: [] },
       };

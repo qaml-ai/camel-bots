@@ -171,7 +171,6 @@ import { bioTestFromEnv } from "../../src/discord/bio-test.ts";
 import { breakerLimits } from "../../src/discord/breaker.ts";
 import { VersionBundleCache, Versions, type VersionMetadata } from "../../src/app/versions.ts";
 import { peekPurchasesSchema, primePurchasesSchema } from "../../src/app/creator-sql.ts";
-import type { PlanTier } from "../../src/shared/tiers.ts";
 import type { RouteCheckResult } from "../../src/app/dispatcher.ts";
 import { autoUpdatesBatchFromEnv, autoUpdatesFromEnv, templateUpdatesOrOff, type TemplateUpdates } from "../../src/templates/update.ts";
 import { TemplateUpdatesSweep } from "../../src/templates/update-sweep.ts";
@@ -221,7 +220,7 @@ import { PreviewFiles } from "../../src/app/preview-files.ts";
 import { PgServerCopies } from "../../src/app/server-copy.ts";
 import { PreviewServer } from "../../src/app/preview-server.ts";
 import { TestServerCounts } from "../../src/app/test-server-counts.ts";
-import { Dispatcher, type Dispatched, type DispatcherOptions } from "../../src/app/dispatcher.ts";
+import { Dispatcher, type BotTierCacheEntry, type Dispatched, type DispatcherOptions } from "../../src/app/dispatcher.ts";
 import { INBOX_LIMITS } from "../../src/app/inbox.ts";
 import { builderV2TenantFromEnv, v2RuntimeUrl, type BuilderV2Tenant } from "../../src/app/builder-v2.ts";
 import {
@@ -1565,7 +1564,7 @@ export interface OpsSpendRefreshResult {
  * - `knownShards`: 5-minute TTL cache of shards already registered in `bot_shard_storage`
  * - `knownMigrations`: 5-minute TTL cache of verified migration fingerprints per shard (skips redundant `/migrate` RPC)
  * - `lastRecordedSize`: 5-minute / 64 KiB throttle state for `bot_snapshots` writes
- * - `botTierCache`: 60s TTL `(bot -> { owner, tier })` cache for quota scoping
+ * - `botTierCache`: 60s TTL `(bot -> { owner, tier, overrides })` cache for quota scoping
  * - `appPublicKeys`: immutable `(applicationId -> Ed25519 publicKey)` map for fast `POST /interactions/:appId` verification
  *   (status & bot assignment are still read fresh before routing, avoiding cross-bot reassignment staleness)
  * - `purchasesSchemaReady`: avoids running `SELECT to_regclass('credit_purchases')` on every request
@@ -1575,7 +1574,7 @@ export interface WorkerIsolateCaches {
   readonly knownShards: Map<string, number>;
   readonly knownMigrations: Map<string, { fingerprint: string; verifiedAt: number }>;
   readonly lastRecordedSize: Map<string, { bytes: number; recordedAt: number }>;
-  readonly botTierCache: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  readonly botTierCache: Map<string, BotTierCacheEntry>;
   readonly appPublicKeys: Map<string, string>;
   readonly directory: DirectoryHotCache;
   readonly releasedMeta: Map<string, { value: VersionMetadata | null; expiresAt: number }>;
@@ -1598,7 +1597,7 @@ export function createWorkerIsolateCaches(): WorkerIsolateCaches {
     knownShards: new Map<string, number>(),
     knownMigrations: new Map<string, { fingerprint: string; verifiedAt: number }>(),
     lastRecordedSize: new Map<string, { bytes: number; recordedAt: number }>(),
-    botTierCache: new Map<string, { owner: string | null; tier: PlanTier; at: number }>(),
+    botTierCache: new Map<string, BotTierCacheEntry>(),
     appPublicKeys: new Map<string, string>(),
     directory: createDirectoryHotCache(15_000),
     releasedMeta: new Map<string, { value: VersionMetadata | null; expiresAt: number }>(),

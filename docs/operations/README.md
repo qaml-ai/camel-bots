@@ -22,6 +22,7 @@ Use the team ops MCP for application diagnostics and Cloudflare for Worker deplo
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [roblox.md](roblox.md) | ctx.roblox and the Roblox link page: turning on Roblox's sign-in (its OAuth app and secrets), rate limits, what is kept |
 | [camel-app-rules.md](camel-app-rules.md) | A bot on Camel's app had a DM or kick refused (`camel_app_*` limit hits), Discord stopped an app's DMs (`app_dms_stopped`), or the rules need changing |
+| [plan-capacity.md](plan-capacity.md) | A bot hit its plan's database capacity (`sqlite_cap_observed`, `bot_capacity_*` limit hits), an owner asks for more, or enforcement (`TIER_CAPACITY`) must be rolled back: what each cap does, `bot_capacity` overrides and the rollback switch |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
 | [bans.md](bans.md) | Banning or unbanning an account or a bot for abuse: what each ban does and doesn't, `scripts/ops.ts ban`/`unban`/`bans` and the ops MCP's `ban`, retrying a ban whose later steps failed |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |

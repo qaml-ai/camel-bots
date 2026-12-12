@@ -27,6 +27,8 @@ export interface QuotaCheckOptions {
   maxEventRowsRead?: number;
   maxStorageBytes?: number;
   enforceCaps?: boolean;
+  /** Whether the storage cap blocks, when it differs from enforceCaps (the plan storage cap is observed only for now). */
+  enforceStorage?: boolean;
   capacityLabel?: string;
   /** Read-only events can overlap. Each execution takes its own observations back to the host. */
   observations?: { limits: SqliteCapObservation[]; warnings: SqliteCapObservation[] };
@@ -193,24 +195,35 @@ export class ShardQuotaTracker {
     return (override?.observations?.warnings ?? this.pendingWarnings).splice(0);
   }
 
-  private check(cap: SqliteCapName, limit: number, value: number, over: boolean, override?: QuotaCheckOptions): void {
+  /**
+   * `over` records the crossing (observed in every mode). `refuse` (default: `over`) is when an enforced cap throws.
+   * The daily caps refuse less than they observe: see checkBeforeWrite.
+   */
+  private check(cap: SqliteCapName, limit: number, value: number, over: boolean, override?: QuotaCheckOptions, refuse = over): void {
     if (over) {
       const enforce = override?.enforceCaps ?? SQLITE_CAP_ENFORCEMENT;
       this.observeCap(cap, limit, value, enforce, override);
-      if (enforce) throw new Error(capacityErrorMessage(cap, override?.capacityLabel));
+      if (enforce && refuse) throw new Error(capacityErrorMessage(cap, override?.capacityLabel));
     } else if (value >= limit * WARNING_THRESHOLD_RATIO) {
       this.observeWarning(cap, limit, value, override);
     }
   }
 
+  /**
+   * An enforced daily cap refuses an event that starts with the day's allowance already used (its first write fails,
+   * so nothing of it is saved), or one that alone goes past the whole allowance. An event that started under the cap
+   * finishes: on direct writes each statement commits by itself, so stopping it half way would leave the bot's data
+   * half changed. The day's total can so go past the cap by at most one event, and the next event is refused.
+   */
   checkBeforeWrite(eventRowsWritten: number, override?: QuotaCheckOptions): void {
     const limit = effectiveLimit(override?.maxDailyRowsWritten, this.maxDailyRowsWritten);
     if (limit <= 0) return;
     this.ensureCurrentDay(true);
     const value = this.rowsWritten + eventRowsWritten;
-    this.check("daily_write", limit, value, value >= limit, override);
+    this.check("daily_write", limit, value, value >= limit, override, this.rowsWritten >= limit || eventRowsWritten >= limit);
   }
 
+  /** As checkBeforeWrite for the daily read cap. The per-event cap stops the event that crosses it. */
   checkAfterRead(eventRowsRead: number, override?: QuotaCheckOptions): void {
     const perEvent = effectiveLimit(override?.maxEventRowsRead, this.maxEventRowsRead);
     if (perEvent > 0) this.check("event_read", perEvent, eventRowsRead, eventRowsRead > perEvent, override);
@@ -218,11 +231,13 @@ export class ShardQuotaTracker {
     if (daily <= 0) return;
     this.ensureCurrentDay(true);
     const value = this.rowsRead + eventRowsRead;
-    this.check("daily_read", daily, value, value > daily, override);
+    this.check("daily_read", daily, value, value > daily, override, this.rowsRead >= daily || eventRowsRead > daily);
   }
 
   checkStorageBytes(currentBytes: number, maxStorageBytes: number, override?: QuotaCheckOptions): void {
-    if (maxStorageBytes > 0) this.check("storage_bytes", maxStorageBytes, currentBytes, currentBytes >= maxStorageBytes, override);
+    if (maxStorageBytes <= 0) return;
+    const options = override?.enforceStorage === undefined ? override : { ...override, enforceCaps: override.enforceStorage };
+    this.check("storage_bytes", maxStorageBytes, currentBytes, currentBytes >= maxStorageBytes, options);
   }
 
   recordEvent(eventRowsWritten: number, eventRowsRead: number, override?: QuotaCheckOptions): void {

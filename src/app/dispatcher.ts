@@ -15,7 +15,7 @@ import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
-import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
+import { TIER_LIMITS, parseRolloutMode, tierCapacityEnforced, tierRank, type PlanTier, type TierRolloutMode } from "../shared/tiers.ts";
 import { activeOwnerTier } from "./creator-sql.ts";
 import { OPS_MCP_USERS } from "../ops/mcp.ts";
 import { isFounder } from "./founders.ts";
@@ -162,7 +162,7 @@ export interface DispatcherOptions {
   team?: readonly string[];
   resolvePlanTier?: (owner: string, now?: Date) => Promise<PlanTier>;
   /** Optional plain-data `(bot -> { owner, tier, at })` cache shared across requests in a Worker isolate (60s TTL). */
-  botTierCache?: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  botTierCache?: Map<string, BotTierCacheEntry>;
   /** Optional plain-data short-TTL (15s) cache for `Dispatcher.route()` pause/app_status/public_blocked check. */
   routeCheckCache?: Map<string, { value: RouteCheckResult; expiresAt: number }>;
   /** TTL for `routeCheckCache` entries (default: 15,000 ms). */
@@ -349,6 +349,32 @@ export function commitReason(error: unknown): "code" | "host" {
  * ours (`commitReason`); `platform` is a host call Postgres refused (EventOutcome.platform). Out of CPU, time or
  * memory, and the bot's own errors, are the bot's: running those again would fail again.
  */
+/** Whether an enforced rollout also enforces the plan storage cap. Off until deleting data is shown to free room. */
+export const ENFORCE_STORAGE_CAP = false;
+
+/** The team's capacity exception for one bot, or for every bot ('*'): migrations/202612071800_bot_capacity_overrides.sql. */
+export type BotCapacityOverride = "plus" | "pro" | "observe";
+export interface BotTierCacheEntry {
+  owner: string | null;
+  tier: PlanTier;
+  at: number;
+  /** This bot's own override, and the one for every bot. */
+  capacity?: BotCapacityOverride | null;
+  allBots?: BotCapacityOverride | null;
+}
+
+/**
+ * The caps and enforcement a bot gets from its owner's tier, the rollout mode and the team's overrides. An `observe`
+ * override (the bot's, or '*' for every bot) never enforces; `plus` or `pro` raises the bot to that plan's caps, never
+ * lowers them. Founders' bots are never enforced (src/app/founders.ts).
+ */
+export function botCapacity(entry: Pick<BotTierCacheEntry, "owner" | "tier" | "capacity" | "allBots">, mode: TierRolloutMode, team: readonly string[]): { tier: PlanTier; enforceCaps: boolean } {
+  const raised = entry.capacity === "plus" || entry.capacity === "pro" ? entry.capacity : null;
+  const tier = raised && tierRank(raised) > tierRank(entry.tier) ? raised : entry.tier;
+  const observed = entry.capacity === "observe" || entry.allBots === "observe";
+  return { tier, enforceCaps: !observed && !isFounder(entry.owner) && tierCapacityEnforced(mode, entry.owner, team) };
+}
+
 export function alarmRetried(outcome: EventOutcome): boolean {
   return !outcome.ok && (outcome.reason === "host" || outcome.platform === true);
 }
@@ -482,7 +508,7 @@ export class Dispatcher {
   /** This node is draining (Node.drain): its forwards don't wait for another owner to let a bot go. */
   draining = false;
   private readonly options: DispatcherOptions;
-  private readonly botTierCache: Map<string, { owner: string | null; tier: PlanTier; at: number }>;
+  private readonly botTierCache: Map<string, BotTierCacheEntry>;
   private tierCachePrunedAt = Date.now();
   /** Events running here, for drain. */
   readonly running = new Set<Promise<unknown>>();
@@ -1011,10 +1037,13 @@ export class Dispatcher {
     try {
       let entry = this.botTierCache.get(bot);
       if (!entry || entry.at <= expiresBefore) {
-        const { rows } = await db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+        const { rows } = await db.query<{ owner: string | null; capacity: BotCapacityOverride | null; all_bots: BotCapacityOverride | null }>(`
+          select (select owner from app_bots where bot = $1) as owner,
+            (select capacity from bot_capacity_overrides where bot = $1 and (expires_at is null or expires_at > now())) as capacity,
+            (select capacity from bot_capacity_overrides where bot = '*' and (expires_at is null or expires_at > now())) as all_bots`, [bot]);
         owner = rows[0]?.owner ?? null;
         if (owner) tier = resolvePlanTier ? await resolvePlanTier(owner) : await activeOwnerTier(db, owner);
-        entry = { owner, tier, at: now };
+        entry = { owner, tier, at: now, capacity: rows[0]?.capacity ?? null, allBots: rows[0]?.all_bots ?? null };
         if (this.botTierCache.has(bot)) this.botTierCache.delete(bot);
         else if (this.botTierCache.size >= 4_096) {
           const oldest = this.botTierCache.keys().next().value;
@@ -1022,12 +1051,14 @@ export class Dispatcher {
         }
         this.botTierCache.set(bot, entry);
       }
-      ({ owner, tier } = entry);
+      owner = entry.owner;
       const mode = this.options.tierCapacity ?? parseRolloutMode(typeof process !== "undefined" ? process.env?.TIER_CAPACITY : undefined, "off");
-      // Even where TIER_CAPACITY enforces the caps, the founders' bots have none (src/app/founders.ts).
-      enforceCaps = !isFounder(owner) && tierCapacityEnforced(mode, owner, this.options.team ?? OPS_MCP_USERS);
+      // Even where TIER_CAPACITY enforces the caps, the founders' bots have none (src/app/founders.ts), and the team's
+      // overrides raise or lift one bot's (docs/operations/plan-capacity.md).
+      ({ tier, enforceCaps } = botCapacity(entry, mode, this.options.team ?? OPS_MCP_USERS));
     } catch (error) {
       tier = "free";
+      enforceCaps = false;
       console.error(JSON.stringify({ type: "bot_capacity_lookup_failed", bot, error: error instanceof Error ? error.message : String(error) }));
     }
     const limits = TIER_LIMITS[tier];
@@ -1037,6 +1068,9 @@ export class Dispatcher {
       maxEventRowsRead: limits.sqliteMaxEventRowsRead,
       maxStorageBytes: limits.sqliteMaxStorageBytes,
       enforceCaps,
+      // The storage cap stays observed while the others are enforced: a bot already over it couldn't save anything,
+      // and SQLite keeps a database's size after a delete, so deleting may not free room (docs/operations/plan-capacity.md).
+      ...(enforceCaps && !ENFORCE_STORAGE_CAP ? { enforceStorage: false } : {}),
       capacityLabel: limits.capacityLabel,
       capReport: { owner, db, node, ...(this.options.background ? { background: this.options.background } : {}) },
     };
