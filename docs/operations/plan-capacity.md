@@ -18,9 +18,9 @@ carries its owner's plan caps. The rollout and exemptions below determine whethe
 
 [`cloudflare-worker/wrangler.jsonc`](../../cloudflare-worker/wrangler.jsonc) sets one of three values:
 
-- `off`: caps are only observed. Hits are recorded, but nothing is refused and owners are not told.
+- `off` (production): caps are only observed. Hits are recorded, but nothing is refused and owners are not told.
 - `team`: caps are enforced for `pw_` test accounts and the ops team.
-- `on` (production): caps are enforced for bots with a resolved owner.
+- `on`: caps are enforced for bots with a resolved owner.
 
 In every mode, the founders' bots ([src/app/founders.ts](../../src/app/founders.ts)) are never enforced.
 Bots without an owner and bots whose plan lookup fails stay in observe mode, even with `on`.
@@ -62,7 +62,7 @@ Two switches turn enforcement off. Both keep observing the caps.
    `bot_capacity` `{ "action": "set", "bot": "*", "capacity": "observe", "reason": "…" }`.
    - Every bot's caps go back to observe-only.
    - Owners who hit a cap after this get the observe-only notice, without "paused".
-   - To turn enforcement back on, run `{ "action": "clear", "bot": "*", "reason": "…" }`.
+   - To return to the configured rollout mode, run `{ "action": "clear", "bot": "*", "reason": "…" }`.
 2. **With a deploy:** set `"TIER_CAPACITY": "off"` in `cloudflare-worker/wrangler.jsonc` and deploy, or change the
    var on `camel-bots-worker` in the Cloudflare dashboard. With `off`, no capacity notices are sent.
 
