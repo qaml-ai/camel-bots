@@ -1,3 +1,4 @@
+import { CAPACITY_REFUSAL } from "../shared/tiers.ts";
 import { healExample } from "./heal-verdict.ts";
 import type { Db } from "../db.ts";
 import type { BotEvent, Json } from "../types.ts";
@@ -107,6 +108,7 @@ const ABUSE_REASONS = new Set(["mass_damage", "fake_accounts", "steals_logins", 
 
 /** In order: the first that matches decides. `reason` is bot_events.reason, `error` its text. */
 const RULES: Array<[FailureClass, (reason: string, error: string) => boolean]> = [
+  [{ class: "not_fixable", kind: "capacity" }, (_, error) => CAPACITY_REFUSAL.test(error)],
   [{ class: "not_fixable", kind: "host" }, reason => reason === "host"],
   [{ class: "not_fixable", kind: "discord_permissions" }, (_, error) => /\(50013\)|Missing Permissions|lacks the .{1,60} permission/.test(error)],
   [{ class: "not_fixable", kind: "ai_budget" }, (_, error) => /used (?:today's|this month's) (?:AI budget|free AI)|used all their AI credits|daily AI budget/i.test(error)],

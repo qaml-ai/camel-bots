@@ -78,6 +78,7 @@ test("platform, provider, Discord, and unknown failures never count toward a pau
     ["host", "no such table: feeds"], ["code", "The AI run failed: unavailable"],
     ["code", "Discord POST /messages failed: 503"], ["code", "Rate limit exceeded"],
     ["code", "Discord POST /messages timed out after 30000 ms"],
+    ["code", "Error: This bot reached its daily database activity capacity (Standard). It resets at midnight UTC."],
     ["code", "Missing Permissions"], ["code", "used today's AI budget"],
     ["code", "content_filter"], ["code", "only in servers it is added to"],
     ["code", "The event's writes were not saved: connection lost"],

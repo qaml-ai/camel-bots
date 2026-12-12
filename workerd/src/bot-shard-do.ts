@@ -1281,8 +1281,10 @@ export class NativeSqlSession {
     const read = cursor.rowsRead;
     const written = cursor.rowsWritten;
     if (Number.isFinite(written) && written > 0) {
-      if (writeBucket === "committed") this.rowsWritten += written;
-      else if (writeBucket === "dry") this.dryRowsWritten += written;
+      if (writeBucket === "committed") {
+        this.rowsWritten += written;
+        this.quota?.checkAfterWrite(this.rowsWritten, this.quotaLimits);
+      } else if (writeBucket === "dry") this.dryRowsWritten += written;
       else this.deliveryRowsWritten += written;
     }
     if (Number.isFinite(read) && read > 0) {

@@ -12,7 +12,7 @@ Each bot's database has daily and per-action limits set by its owner's plan
 
 The `WORKERD_DAILY_MAX_*` and `WORKERD_EVENT_MAX_ROWS_READ` vars in [`workerd/wrangler.jsonc`](../../workerd/wrangler.jsonc)
 only apply to calls that carry no plan caps, such as the team's own `/sql` calls, and they never block. Every bot event
-carries its owner's plan caps. Whether those caps block comes from `TIER_CAPACITY` alone.
+carries its owner's plan caps. The rollout and exemptions below determine whether those caps block.
 
 ## The switch: `TIER_CAPACITY`
 
@@ -20,21 +20,21 @@ carries its owner's plan caps. Whether those caps block comes from `TIER_CAPACIT
 
 - `off`: caps are only observed. Hits are recorded, but nothing is refused and owners are not told.
 - `team`: caps are enforced for `pw_` test accounts and the ops team.
-- `on`: caps are enforced for everyone. Production is `off` (observe only) until the founder approves turning it on.
+- `on`: caps are enforced for bots with a resolved owner. Production is `off` (observe only) until the founder approves turning it on.
 
 In every mode, the founders' bots ([src/app/founders.ts](../../src/app/founders.ts)) are never enforced.
+Bots without an owner and bots whose plan lookup fails stay in observe mode, even with `on`.
 
 When a cap is enforced, the bot behaves as follows:
 
 - **Daily caps.**
-  - An event that starts after the day's allowance is used up gets its first write (or read) refused, so nothing from
-    that event is saved. Its error says: "This bot reached its daily database activity capacity (Standard). It resets at
-    midnight UTC, or the owner can upgrade for higher capacity."
-  - An event that started under the cap is allowed to finish. With direct writes, each statement commits on its own,
-    so stopping an event part way would leave the bot's data half changed. The daily total can therefore go past the
-    cap by at most one event.
-  - An event that on its own goes past the whole daily allowance is stopped.
-  - A bot that hits its write cap can still read, so it keeps answering from what it has saved.
+  - Once the daily read allowance is exhausted, the next event cannot read rows or write, even with an insert
+    that reads zero rows. Exhausting only the write allowance still allows reads.
+  - Crossing the daily total during an event does not by itself stop that event. A single event cannot commit
+    more changes than the entire daily allowance, even in one bulk statement.
+  - A refusal rolls back the current SQLite transaction. A batch or explicit transaction rolls back together.
+    With direct writes, earlier statements outside that transaction stay committed. Quota counters still count
+    work performed, including rolled-back writes.
 - **Per-action read cap.** The action that crosses the cap is stopped. Ask camel-builder to make that command check
   less.
 - **Storage: observed only for now.** `ENFORCE_STORAGE_CAP` in [src/app/dispatcher.ts](../../src/app/dispatcher.ts) is
@@ -44,8 +44,8 @@ When a cap is enforced, the bot behaves as follows:
     database's size after a delete, so deleting may not free room.
   - Turn it on only after deletes are let through and are shown to free room.
   - The hard 400 MiB ceiling still applies to every bot.
-- **No retry loop.** The refusal counts as the bot's own failure, not the platform's. A schedule is not retried
-  (`alarmRetried`, [src/app/dispatcher.ts](../../src/app/dispatcher.ts); a refusal at commit is classified as the bot's failure by `CAPACITY_REFUSAL` in [src/runtime/run.ts](../../src/runtime/run.ts)), and the next event tries again.
+- **Schedules and healing.** Capacity refusals do not trigger retries, automatic schedule pauses or code repairs.
+  The runtime treats them as bot failures and [healing](../../src/ops/heal.ts) classifies them as `not_fixable`.
 - **Owner notices.** The owner gets one DM or email per bot, cap and UTC day at 80% and another at 100%
   ([owner-notices.md](owner-notices.md), `deliverCapacityNotices`). Each notice says:
   - which limit was reached;

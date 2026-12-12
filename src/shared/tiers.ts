@@ -136,10 +136,13 @@ export function tierRank(tier: PlanTier): number {
   return tier === "pro" ? 2 : tier === "plus" ? 1 : 0;
 }
 
+/** The words of a plan capacity refusal (workerd/src/shard-quota.ts capacityErrorMessage). */
+export const CAPACITY_REFUSAL = /reached its (?:daily database activity|database storage) capacity|exceeded the bot's per-event database activity capacity/;
+
 export type TierRolloutMode = "off" | "team" | "on";
 
 export function tierCapacityEnforced(mode: TierRolloutMode, owner: string | null, team: readonly string[]): boolean {
-  return mode === "on" || (mode === "team" && owner !== null && (owner.startsWith("pw_") || team.includes(owner)));
+  return owner !== null && (mode === "on" || (mode === "team" && (owner.startsWith("pw_") || team.includes(owner))));
 }
 
 export function parseRolloutMode(value: string | undefined, fallback: TierRolloutMode = "off"): TierRolloutMode {

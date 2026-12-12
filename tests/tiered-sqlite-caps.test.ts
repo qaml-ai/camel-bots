@@ -18,6 +18,7 @@ import { execWebSocketUrl, type WorkerdScopeOptions } from "../src/runtime/worke
 import { PLAN_TIERS, TIER_LIMITS, type PlanTier, type TierRolloutMode } from "../src/shared/tiers.ts";
 import { recordCapObserved, reportCapsObserved, setCapObservedSink, setCapWarningSink } from "../src/storage/cap-observed.ts";
 import { CAPACITY_REFUSAL } from "../src/runtime/run.ts";
+import { classifyFailure } from "../src/ops/heal.ts";
 import { capacityErrorMessage, checkStorageCeiling, DEFAULT_MAX_STORAGE_BYTES, ShardQuotaTracker, type QuotaCheckOptions, type QuotaStorage, type SqliteCapName } from "../workerd/src/shard-quota.ts";
 
 const jargon = /durable object|\bDO\b|sqlite|rows written|rows read|shard|full-table scan/i;
@@ -129,7 +130,11 @@ test("enforceStorage false keeps the storage cap observed while the daily caps b
 });
 
 test("every capacity refusal is recognised as the bot's own failure, never a retried host failure", () => {
-  for (const cap of caps) for (const label of [undefined, "Standard", "Scale"]) assert.match(capacityErrorMessage(cap, label), CAPACITY_REFUSAL);
+  for (const cap of caps) for (const label of [undefined, "Standard", "Scale"]) {
+    const error = capacityErrorMessage(cap, label);
+    assert.match(error, CAPACITY_REFUSAL);
+    assert.deepEqual(classifyFailure("code", error), { class: "not_fixable", kind: "capacity" });
+  }
   assert.doesNotMatch("connection reset by peer", CAPACITY_REFUSAL);
 });
 
@@ -228,7 +233,7 @@ test("both transports serialize tier fields and keep reporting context private; 
   assert.deepEqual(seen, ["bot:limit:daily_read", "bot:warning:event_read", "failed:limit:daily_read", "failed:warning:event_read"]);
 });
 
-function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, resolvePlanTier: DispatcherOptions["resolvePlanTier"], team?: string[], serverStorage = false,
+function dispatcherFixture(owner: string | null, mode: TierRolloutMode | undefined, resolvePlanTier: DispatcherOptions["resolvePlanTier"], team?: string[], serverStorage = false,
   overrides: { capacity?: BotCapacityOverride | null; all_bots?: BotCapacityOverride | null } = {}) {
   const scopes: WorkerdScopeOptions[] = [];
   const executor = new CfWorkerdExec({ fetcher: binding({ result: success }) });
@@ -251,7 +256,8 @@ function dispatcherFixture(owner: string, mode: TierRolloutMode | undefined, res
 }
 
 test("live dispatch resolves the tier and rollout for the execution pool", async () => {
-  const cases: Array<[PlanTier, TierRolloutMode, string, boolean, string[]?]> = [
+  const cases: Array<[PlanTier, TierRolloutMode, string | null, boolean, string[]?]> = [
+    ["free", "on", null, false],
     ["free", "on", "ordinary", true],
     ["free", "off", FOUNDER_IDS[0], false], ["plus", "team", "ordinary", false], ["pro", "on", "ordinary", true],
     ["free", "team", "pw_team", true], ["plus", "team", "pwXteam", false], ["plus", "team", "custom", true, ["custom"]],
@@ -524,6 +530,29 @@ test("native execution returns crossings on successful writes, guest errors and 
           check(report.warningObserved?.some(o => o.cap === "storage_bytes"), read);
           check(gate === "0" || read.error.includes("activity capacity (Scale)"), read);
         }
+      }
+      const selectRows = 'return await tools.sql_query({sql:"select n from data"})';
+      const enforced = { directWrites: "1", enforceCaps: "1", capacityLabel: "Standard" };
+      const seed = await execute("exhausted", {}, create + "; return " + insert);
+      check(seed.result?.sqlWrote && seed.result.sqlStats.stmts === 2, seed);
+      const exhausted = { ...enforced, maxDailyRowsRead: "1" };
+      const lastRead = await execute("exhausted", exhausted, selectRows);
+      check(JSON.parse(lastRead.result.output[lastRead.result.returned.index]).length === 1, lastRead);
+      check(lastRead.result?.capsObserved?.some(o => o.cap === "daily_read"), lastRead);
+      const refused = await execute("exhausted", exhausted, insert + ";" + selectRows);
+      check(refused.error?.includes("daily database activity capacity"), refused);
+      const unchanged = await execute("exhausted", {}, selectRows);
+      check(JSON.parse(unchanged.result.output[unchanged.result.returned.index]).length === 1, unchanged);
+
+      for (const directWrites of ["0", "1"]) {
+        const shard = "bulk-" + directWrites;
+        const init = await execute(shard, {}, create);
+        check(init.result?.sqlWrote, init);
+        const bulk = await execute(shard, { ...enforced, directWrites, maxDailyRowsWritten: "2" },
+          'return await tools.sql_exec({sql:"insert into data values (1),(2),(3)"})');
+        check(bulk.error?.includes("daily database activity capacity"), bulk);
+        const empty = await execute(shard, {}, selectRows);
+        check(JSON.parse(empty.result.output[empty.result.returned.index]).length === 0, empty);
       }
       const setup = await execute("commit", {}, create);
       check(setup.result?.sqlWrote, setup);
