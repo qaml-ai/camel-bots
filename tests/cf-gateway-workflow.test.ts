@@ -95,6 +95,7 @@ class MockWebSocket implements WebSocketLike {
 
 class MemoryStorage implements DurableObjectStorageLike {
   readonly data = new Map<string, unknown>();
+  readonly writes: string[] = [];
   alarm: number | null = null;
 
   async get<T = unknown>(key: string): Promise<T | undefined> {
@@ -102,10 +103,12 @@ class MemoryStorage implements DurableObjectStorageLike {
   }
 
   async put<T = unknown>(key: string, value: T): Promise<void> {
+    this.writes.push(key);
     this.data.set(key, structuredClone(value));
   }
 
   async delete(key: string | string[]): Promise<boolean | number> {
+    this.writes.push(...(Array.isArray(key) ? key : [key]));
     if (Array.isArray(key)) {
       let n = 0;
       for (const k of key) if (this.data.delete(k)) n++;
@@ -442,6 +445,7 @@ describe("Unified GatewayBucketEngine (shared shards + BYO apps in one code path
     assert.equal(checkpoint.connections["shared:0"]!.seq, 2);
 
     // Step 2 hydrates checkpoint (including separate voiceSnapshots), connects to resume_gateway_url, sends OP 6 RESUME, and retains VoiceStates!
+    let periodic = 0;
     const engine2 = new GatewayBucketEngine({
       bucketName: "shared-shard-0",
       kind: "shared",
@@ -450,6 +454,8 @@ describe("Unified GatewayBucketEngine (shared shards + BYO apps in one code path
       jitter: false,
       useInternalTimers: false,
       connectWaveDelayMs: 0,
+      checkpointIntervalMs: 30_000,
+      onCheckpoint: () => { periodic++; },
       now: () => clock,
       createWebSocket: (url) => {
         const ws = new MockWebSocket(url);
@@ -488,6 +494,13 @@ describe("Unified GatewayBucketEngine (shared shards + BYO apps in one code path
     const occ = engine2.channelOccupants("shared:0", "g1", "vc1");
     assert.equal(occ.found, true);
     assert.deepEqual(occ.occupants, [{ userId: "u1", channelId: "vc1", bot: false, name: "Bob" }]);
+
+    clock += 25_000;
+    await engine2.tickWatchdog();
+    assert.equal(periodic, 0, "rotation must not cause an immediate periodic checkpoint");
+    clock += 5_000;
+    await engine2.tickWatchdog();
+    assert.equal(periodic, 1);
   });
 
   it("handles BYO 4004 needs_token (serialized after state), 4014 downgrade, OP 8 60/min cap, and 50/day IDENTIFY budget", async () => {
@@ -650,6 +663,69 @@ describe("Unified GatewayBucketEngine (shared shards + BYO apps in one code path
 });
 
 describe("GatewayControlDO (Hibernating) + runGatewayWorkflow end-to-end", () => {
+  for (const [path, bucket, field, args] of [
+    ["start", "shared-shard-0", "totalShards", { shardId: 0 }],
+    ["reconcile", "app-bucket-0", "poolCount", { poolIndex: 0, apps: [], complete: false }],
+  ] as const) {
+    it(`/${path} writes bucket metadata only on creation and configuration changes`, async () => {
+      let clock = 1_700_000_000_000;
+      const { fetchControl, storage } = createControlDoHarness(bucket, { now: () => clock });
+      for (const count of [1, 1, 2]) {
+        clock += 60_000;
+        const response = await fetchControl(`https://control.internal/${path}`, {
+          method: "POST",
+          headers: { "x-internal-secret": "secret-123" },
+          body: JSON.stringify({ ...args, [field]: count }),
+        });
+        assert.equal(response.status, 200);
+        assert.equal(storage.writes.filter(k => k === "bucket_meta").length, count);
+        assert.equal((await storage.get<Record<string, number>>("bucket_meta"))?.[field === "poolCount" ? "bucketCount" : field], count);
+      }
+    });
+  }
+
+  it("skips empty and unchanged voice writes, preserves seeded guilds and clears once", async () => {
+    const bucketName = "shared-shard-0";
+    const { doRef, storage, fetchControl } = createControlDoHarness(bucketName);
+    const engine = new GatewayBucketEngine({
+      bucketName, kind: "shared", useInternalTimers: false,
+      createWebSocket: url => new MockWebSocket(url),
+    });
+    await engine.reconcile([sharedSpecFromConfig({ shardId: 0, totalShards: 1, token: "test", intents: EDGE_INTENTS })]);
+    const checkpoint = engine.checkpoint();
+    const conn = checkpoint.connections["shared:0"]!;
+    const voice = checkpoint.voiceSnapshots!["shared:0"]!;
+    const save = async () => {
+      storage.writes.length = 0;
+      await doRef.webSocketMessage({ send() {}, close() {} }, JSON.stringify({ kind: "checkpoint", checkpoint }));
+      return storage.writes.filter(k => k.startsWith("v")).sort();
+    };
+    const occupants = async () => (await fetchControl("https://control.internal/voice/occupants", {
+      method: "POST",
+      headers: { "x-internal-secret": "secret-123" },
+      body: JSON.stringify({ guild: "g", channel: "c" }),
+    })).json();
+    const keys = ["vchunk:shared:0:0", "vmeta:shared:0"];
+    assert.deepEqual(await save(), []);
+    voice.snapshot.seeded.push("g");
+    conn.seq = conn.voiceSeq = voice.seq = 1;
+    assert.deepEqual(await save(), keys);
+    assert.deepEqual(await save(), []);
+    conn.seq = conn.voiceSeq = voice.seq = 2;
+    assert.deepEqual(await save(), ["vmeta:shared:0"]);
+    assert.deepEqual(await occupants(), { ok: true, complete: true, occupants: [] });
+    conn.seq = 3;
+    await doRef.webSocketMessage({ send() {}, close() {} }, JSON.stringify({
+      kind: "checkpoint", checkpoint: { ...checkpoint, voiceSnapshots: undefined },
+    }));
+    assert.deepEqual(await occupants(), { ok: true, complete: false, occupants: null });
+    voice.snapshot.seeded.length = 0;
+    conn.voiceSeq = voice.seq = 3;
+    assert.deepEqual(await save(), keys);
+    for (const key of keys) assert.equal(storage.data.has(key), false);
+    assert.deepEqual(await save(), []);
+  });
+
   it("enforces fail-closed auth, fences stale generations, relays OP 4 commands, survives control WS drop, and rolls over via continue-as-new", async () => {
     const harness = createControlDoHarness("shared-shard-0", { internalSecret: "sec-1" });
 

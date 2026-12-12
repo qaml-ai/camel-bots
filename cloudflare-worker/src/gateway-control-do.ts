@@ -169,6 +169,11 @@ function voiceChunkKey(id: string, index: number): string {
   return `${VOICE_CHUNK_PREFIX}${id}:${index}`;
 }
 
+// Reconcile time is diagnostic only. Status uses the in-memory value between durable changes.
+function durableMetaSignature(meta: PersistedBucketMeta): string {
+  return JSON.stringify({ ...meta, lastReconcileAt: undefined });
+}
+
 /** Canonical durable fields used for dirty-diffing `conn:<id>` writes so unchanged connections perform 0 SQLite writes. */
 function durableConnSignature(conn: GatewayPersistedConnection): string {
   return JSON.stringify([
@@ -245,6 +250,7 @@ export class GatewayControlDO {
   #loadPromise: Promise<void> | null = null;
   #spawnInFlight: Promise<{ spawned: boolean; workflowId: string | null }> | null = null;
   #meta!: PersistedBucketMeta;
+  #persistedMetaSig?: string;
   #wf!: PersistedWorkflowState;
   readonly #persistedConns = new Map<string, GatewayPersistedConnection>();
   readonly #persistedConnSigs = new Map<string, string>();
@@ -299,6 +305,7 @@ export class GatewayControlDO {
     const envBucketCount =
       Number.isInteger(rawBuckets) && rawBuckets >= 1 && rawBuckets <= 256 ? rawBuckets : DEFAULT_GATEWAY_APP_BUCKETS;
 
+    if (savedMeta) this.#persistedMetaSig = durableMetaSignature(savedMeta);
     this.#meta = savedMeta ?? {
       bucketName: identity.bucketName,
       kind: identity.kind,
@@ -362,7 +369,10 @@ export class GatewayControlDO {
   }
 
   async #saveMeta(): Promise<void> {
+    const sig = durableMetaSignature(this.#meta);
+    if (sig === this.#persistedMetaSig) return;
     await this.#ctx.storage.put(META_KEY, this.#meta);
+    this.#persistedMetaSig = sig;
   }
 
   async #saveWf(): Promise<void> {
@@ -447,28 +457,39 @@ export class GatewayControlDO {
   // --- Chunked VoiceStates storage (always <= 90 KiB per DO KV key) ---
 
   async #saveVoiceSnapshot(id: string, entry: { seq: number | null; snapshot: VoiceStatesSnapshot }): Promise<void> {
+    const { seeded, guilds } = entry.snapshot;
+    // A seeded guild with no occupants is a known-empty channel, not an unknown one.
+    if (!seeded.length && !Object.keys(guilds).length) return this.#deleteVoiceSnapshot(id);
+
     const encoded = JSON.stringify(entry.snapshot);
-    const totalChunks = Math.max(1, Math.ceil(encoded.length / VOICE_CHUNK_CHARS));
+    const totalChunks = Math.ceil(encoded.length / VOICE_CHUNK_CHARS);
     const prevMeta = await this.#ctx.storage.get<VoiceChunkMeta>(voiceMetaKey(id));
+    const previous = prevMeta ? await this.#readVoiceChunks(id, prevMeta.chunks) : [];
     const writes: Promise<unknown>[] = [];
     for (let i = 0; i < totalChunks; i++) {
-      writes.push(this.#ctx.storage.put(voiceChunkKey(id, i), encoded.slice(i * VOICE_CHUNK_CHARS, (i + 1) * VOICE_CHUNK_CHARS)));
+      const chunk = encoded.slice(i * VOICE_CHUNK_CHARS, (i + 1) * VOICE_CHUNK_CHARS);
+      if (chunk !== previous[i]) writes.push(this.#ctx.storage.put(voiceChunkKey(id, i), chunk));
     }
-    writes.push(this.#ctx.storage.put(voiceMetaKey(id), { seq: entry.seq, chunks: totalChunks } satisfies VoiceChunkMeta));
+    // Non-voice dispatches can advance seq without changing any chunks. Restore requires an exact match.
+    if (prevMeta?.seq !== entry.seq || prevMeta.chunks !== totalChunks) {
+      writes.push(this.#ctx.storage.put(voiceMetaKey(id), { seq: entry.seq, chunks: totalChunks } satisfies VoiceChunkMeta));
+    }
     if (prevMeta && prevMeta.chunks > totalChunks) {
       const stale: string[] = [];
       for (let i = totalChunks; i < prevMeta.chunks; i++) stale.push(voiceChunkKey(id, i));
-      if (stale.length > 0) writes.push(this.#ctx.storage.delete(stale));
+      writes.push(this.#ctx.storage.delete(stale));
     }
     await Promise.all(writes);
+  }
+
+  #readVoiceChunks(id: string, chunks: number) {
+    return Promise.all(Array.from({ length: chunks }, (_, i) => this.#ctx.storage.get<string>(voiceChunkKey(id, i))));
   }
 
   async #loadVoiceSnapshot(id: string): Promise<{ seq: number | null; snapshot: VoiceStatesSnapshot } | null> {
     const meta = await this.#ctx.storage.get<VoiceChunkMeta>(voiceMetaKey(id));
     if (!meta || !Number.isInteger(meta.chunks) || meta.chunks < 1) return null;
-    const parts = await Promise.all(
-      Array.from({ length: meta.chunks }, (_, i) => this.#ctx.storage.get<string>(voiceChunkKey(id, i))),
-    );
+    const parts = await this.#readVoiceChunks(id, meta.chunks);
     if (parts.some((p) => typeof p !== "string")) return null;
     try {
       const snapshot = JSON.parse(parts.join("")) as VoiceStatesSnapshot;
@@ -480,8 +501,9 @@ export class GatewayControlDO {
 
   async #deleteVoiceSnapshot(id: string): Promise<void> {
     const meta = await this.#ctx.storage.get<VoiceChunkMeta>(voiceMetaKey(id));
+    if (!meta) return;
     const keys = [voiceMetaKey(id)];
-    if (meta && Number.isInteger(meta.chunks)) {
+    if (Number.isInteger(meta.chunks)) {
       for (let i = 0; i < meta.chunks; i++) keys.push(voiceChunkKey(id, i));
     }
     await this.#ctx.storage.delete(keys);

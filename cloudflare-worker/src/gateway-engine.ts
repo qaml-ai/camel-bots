@@ -419,7 +419,7 @@ export class GatewayBucketEngine {
   #openingSockets = false;
   #nextConnectWaveAt = 0;
   #lastReconcileAt: number | null = null;
-  #lastCheckpointAt = 0;
+  #lastCheckpointAt: number;
   #durableDirty = false;
   #bootstrapped = false;
   #stopped = false;
@@ -444,6 +444,7 @@ export class GatewayBucketEngine {
     this.#jitter = options.jitter ?? true;
     this.#useInternalTimers = options.useInternalTimers ?? true;
     this.#now = options.now ?? (() => Date.now());
+    this.#lastCheckpointAt = this.#now();
     this.#createWebSocket = options.createWebSocket ?? defaultCreateWebSocket;
     this.#onError =
       options.onError ??
