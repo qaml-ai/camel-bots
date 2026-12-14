@@ -51,6 +51,7 @@ test("migration transport failures reach live stats and previews as host failure
   const client = new CfWorkerdClient({ retryBaseMs: 0, fetcher: { async fetch(input) {
     assert.match(String(input), /\/migrate$/);
     calls++;
+    if (status === 400) return Response.json({ error: 'no such table: "workerd unavailable"' }, { status });
     if (status) return Response.json({ error: "workerd unavailable (internal details)" }, { status });
     await new Promise(resolve => setTimeout(resolve, 5));
     throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
@@ -63,11 +64,11 @@ test("migration transport failures reach live stats and previews as host failure
   const bot = "timeout", guild = "100000000000000001", channel = "200000000000000001";
   await node.directory.upsertBot({ id: bot, name: bot, description: "test" });
   await node.directory.bind(bot, guild, [channel]);
-  const { script, manifest } = await bundleBot({ "bot.ts": `
+  const { script, manifest, handlers } = await bundleBot({ "bot.ts": `
     export const manifest = { storage: "server", migrations: ["create table t (x int)"] };
     export default { async message() { throw new Error("handler ran"); } };
   ` }, "bot.ts", { pool: v8 });
-  await node.release(bot, (await node.versions.create(bot, script, manifest)).version);
+  await node.release(bot, (await node.versions.create(bot, script, manifest, { handlers })).version);
   const event: MessageEvent = { kind: "message", bot, guild, channel, at: Date.now(),
     user: { id: "300000000000000001", name: "test" }, message: { id: snowflake(), content: "test", mentionsBot: true } };
   const result = await node.dispatcher.dispatch(event);
@@ -88,6 +89,15 @@ test("migration transport failures reach live stats and previews as host failure
   assert.match(preview.outcome.error!, /temporarily unavailable/);
   assert.doesNotMatch(preview.outcome.error!, /internal details/);
   assert.deepEqual(preview.actions, []);
+
+  // Reuse the same shard. A timed-out migration must not have populated its success cache.
+  status = 400;
+  calls = 0;
+  const invalid = await node.dispatcher.dispatch(event);
+  assert.ok(invalid.ran && !invalid.outcome.ok);
+  assert.equal(invalid.outcome.reason, "code");
+  assert.match(invalid.outcome.error!, /no such table: "workerd unavailable"/);
+  assert.equal(calls, 1);
 });
 
 test("server stores, shared fallback, previews, append-only migrations and legacy data", { timeout: 120_000 }, async () => {
