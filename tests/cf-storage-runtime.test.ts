@@ -430,6 +430,50 @@ test("CfWorkerdClient: HTTP shard endpoints, auth headers, and error handling ov
   );
 });
 
+test("migration retries preserve the exact list after a DO reset without replaying ordinary writes", async () => {
+  function setup(status: number, error: string, recover = true) {
+    const bodies: string[] = [];
+    const client = new CfWorkerdClient({
+      baseUrl: "https://workerd.example.com",
+      retryBaseMs: 0, maxAttempts: 3,
+      fetch: async (_input, init) => {
+        bodies.push(String(init?.body));
+        if (recover && bodies.length === 2) {
+          return Response.json({ ok: true, applied: 0, total: 1, shardId: "s", databaseSizeBytes: 4096 });
+        }
+        return Response.json({ ok: false, error }, { status });
+      },
+    });
+    const migrate = () => client.shardMigrate("s", ["create table t(id integer)"], { maxStorageBytes: 8192 });
+    return { client, bodies, migrate };
+  }
+  for (const [status, error] of [
+    [500, "internal error; reference = example"],
+    [500, "Internal error in Durable Object storage caused object to reset"],
+    [400, "Durable Object reset because its code was updated."],
+  ] as const) {
+    const { client, bodies, migrate } = setup(status, error);
+    assert.equal((await migrate()).applied, 0);
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1], bodies[0]);
+    bodies.length = 0;
+    await assert.rejects(client.shardSql("s", [{ sql: "insert into t values (1)", kind: "exec" }]), CfWorkerdHttpError);
+    assert.equal(bodies.length, 1);
+  }
+  for (const [status, error] of [
+    [409, "Migration 1 changed after it was applied"],
+    [400, "no such table: t"],
+    [500, "unexpected application error"],
+  ] as const) {
+    const { bodies, migrate } = setup(status, error);
+    await assert.rejects(migrate(), CfWorkerdHttpError);
+    assert.equal(bodies.length, 1);
+  }
+  const persistent = setup(500, "internal error; reference = example", false);
+  await assert.rejects(persistent.migrate(), CfWorkerdHttpError);
+  assert.equal(persistent.bodies.length, 3);
+});
+
 test("CfWorkerdExec & CfWorkerdClient: zero-ws WebSocket upgrade via Service Binding fetch(), buffering, scoping, and concurrency", async () => {
   const upgradeRequests: Array<{ url: string; headers: Headers; ws: FakeCfWebSocket }> = [];
   let failFirstUpgrade = true;

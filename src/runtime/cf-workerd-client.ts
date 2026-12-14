@@ -234,6 +234,22 @@ function isRetryableStatus(status: number | undefined): boolean {
   return status === 502 || status === 503 || status === 504;
 }
 
+// A DO reset can surface through the migration transaction's catch (400) or
+// the shard router (500). Only replay the checksum-verified migration list.
+// Ordinary SQL writes may already have committed when the response was lost.
+function isMigrationInterruption(status: number, body: string): boolean {
+  if (status !== 400 && status !== 500) return false;
+  try {
+    const { ok, error } = JSON.parse(body);
+    if (ok !== false || typeof error !== "string") return false;
+    if (status === 400) return /^Durable Object reset because its code was updated\b/.test(error);
+    return /^internal error; reference\b/i.test(error) ||
+      /^Internal error\b.*Durable Object storage\b.*\breset\b/.test(error);
+  } catch {
+    return false;
+  }
+}
+
 function isRetryableConnectError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   if (
@@ -945,7 +961,8 @@ export class CfWorkerdClient implements CodeExecutor {
         });
         if (!response.ok) {
           const text = await response.text().catch(() => "");
-          if (isRetryableStatus(response.status) && attempt < maxAttempts) {
+          if (attempt < maxAttempts && (isRetryableStatus(response.status) ||
+              (method === "POST" && path.endsWith("/migrate") && isMigrationInterruption(response.status, text)))) {
             await waitBackoff(attempt);
             continue;
           }
