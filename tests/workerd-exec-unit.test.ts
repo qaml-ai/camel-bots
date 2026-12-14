@@ -807,7 +807,7 @@ describe("WorkerdClient", () => {
     await assert.rejects(client.shardMigrate("bot", []), (e: unknown) => e instanceof WorkerdHttpError && e.status === 504);
     assert.equal(calls, 3, "only one timeout retry even with a DO reset in between");
     for (const id of ["bot--preview-1", "bot--preview-1--g123", "preview:bot:1"]) {
-      const before = calls;
+      const before: number = calls;
       await assert.rejects(client.shardMigrate(id, []), WorkerdHttpError);
       assert.equal(calls, before + 1);
     }
