@@ -455,6 +455,42 @@ describe("BotShardDO POST /v1/shards/:shardId/sql quota tracking & trusted exemp
   });
 });
 
+describe("BotShardDO migration ordering", () => {
+  it("verifies an unchanged schema during a handler but never overtakes a queued migration", async () => {
+    const { storage } = makeSqliteStorage();
+    const shard = new BotShardDO({ storage }, {});
+    const migrate = (sqls: string[]) => shard.fetch(new Request("https://do.internal/v1/shards/bot-1/migrate", {
+      method: "POST", body: JSON.stringify({ sqls }),
+    }));
+    const initial = ["create table items (id integer primary key)"];
+    assert.equal((await migrate(initial)).status, 200);
+    const handler = shard.createExecSession({
+      nativeSql: true, readOnly: false, maxStorageBytes: 1024 * 1024, directWrites: false,
+    });
+    await handler.onBeforeExecute!(new AbortController().signal, () => {});
+    try {
+      // Let the request's body and microtasks settle, keeping the turn held across an event-loop tick.
+      const pending = Symbol("waiting");
+      const poll = (response: Promise<Response>) =>
+        Promise.race([response, new Promise<typeof pending>(resolve => setImmediate(() => resolve(pending)))]);
+      const verified = await poll(migrate(initial));
+      assert.ok(verified instanceof Response, "an already applied migration should not wait for a handler");
+      assert.deepEqual(await verified.json(), {
+        ok: true, shardId: "bot-1", applied: 0, total: 1, databaseSizeBytes: storage.sql.databaseSize,
+      });
+      const append = migrate([...initial, "alter table items add column label text"]);
+      assert.equal(await poll(append), pending);
+      const stale = migrate(initial);
+      assert.equal(await poll(stale), pending);
+      await handler.onCleanup!();
+      assert.equal((await append).status, 200);
+      assert.equal((await stale).status, 409, "the previous schema is now missing a migration");
+    } finally {
+      await handler.onCleanup!();
+    }
+  });
+});
+
 describe("BotShardDO failed handler delivery recording (staged vs directWrites)", () => {
   const failedPreludeResult = (): Record<string, unknown> => ({
     output: [JSON.stringify({ ok: false, error: "handler boom" })],
