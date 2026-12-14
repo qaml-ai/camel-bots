@@ -1,3 +1,8 @@
+/** Whether `id` identifies a preview shard (`<bot>--preview-<gen>[--g<guild>]` or `preview:<bot>:<id>`). */
+export function isPreviewShard(id: string): boolean {
+  return id.includes("--preview-") || id.startsWith("preview:");
+}
+
 /** Shared by the Workers binding and standalone HTTP clients. */
 export class WorkerdRequestError extends Error {
   readonly status: number;
@@ -23,10 +28,10 @@ export class WorkerdRequestError extends Error {
   isMigrationInterruption(): boolean {
     if (this.status !== 400 && this.status !== 500) return false;
     try {
-      const { ok, error } = JSON.parse(this.body);
-      if (ok !== false || typeof error !== "string") return false;
-      if (this.status === 400) return /^Durable Object reset because its code was updated\.?$/.test(error);
-      return /^internal error; reference\b/i.test(error) ||
+      const { ok, error, sqlError } = JSON.parse(this.body);
+      if (ok !== false || typeof error !== "string" || sqlError || /: SQLITE_/.test(error)) return false;
+      return /^Durable Object reset because its code was updated\.?$/.test(error) ||
+        /^internal error; reference\b/i.test(error) ||
         /^Internal error\b.*Durable Object storage\b.*\breset\b/.test(error);
     } catch {
       return false;
@@ -83,7 +88,7 @@ export async function requestWorkerd<T>(
   const migration = migrationShard !== undefined;
   // resetPreviewServer can erase a preview guild's history on another isolate and reuse
   // the same ID. Don't replay old draft SQL into a new database at either HTTP hop.
-  const resettable = migration && /--preview-\d+--g\d+$/.test(migrationShard);
+  const resettable = migration && isPreviewShard(migrationShard);
   if (resettable) headers["x-camel-no-replay"] = "1";
   let retriedTimeout = false;
   for (let attempt = 1; ; attempt++) {
@@ -95,7 +100,9 @@ export async function requestWorkerd<T>(
         signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       });
       if (!response.ok) throw new client.httpError(response.status, await response.text().catch(() => ""));
-      return await response.json() as T;
+      const result = await response.json() as T;
+      signal?.throwIfAborted();
+      return result;
     } catch (error) {
       signal?.throwIfAborted();
       if (resettable || attempt >= client.maxAttempts) throw error;

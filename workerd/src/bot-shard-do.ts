@@ -2948,13 +2948,19 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     if (migrateMatch && request.method === "POST") {
       const shardId = decodeURIComponent(migrateMatch[1]!);
       await this.ensureHydratedFromR2(shardId);
+      let text: string;
+      try {
+        text = await request.text();
+      } catch {
+        return Response.json({ ok: false, error: "Failed to read migration request" }, { status: 503 });
+      }
       let body: { sqls?: unknown; maxStorageBytes?: number };
       try {
-        body = (await request.json()) as typeof body;
+        body = JSON.parse(text);
       } catch {
         return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
       }
-      if (!Array.isArray(body.sqls) || !body.sqls.every((s) => typeof s === "string")) {
+      if (!Array.isArray(body?.sqls) || !body.sqls.every((s) => typeof s === "string")) {
         return Response.json(
           { ok: false, error: "Body must include a `sqls` array of SQL strings" },
           { status: 400 },
@@ -2996,7 +3002,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
         try {
           if (verifiedPrefixLength() === hashes.length) {
             return Response.json({
-              ok: true, shardId, applied: 0, total: sqls.length, databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+              ok: true, shardId, queueWaitMs: 0, applied: 0, total: sqls.length, databaseSizeBytes: this.ctx.storage.sql.databaseSize,
             });
           }
         } catch {
@@ -3059,7 +3065,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             : message.includes("append-only") || message.includes("changed after it was applied")
               ? 409
               : 400;
-          return Response.json({ ok: false, error: message, queueWaitMs }, { status });
+          // A trigger can RAISE arbitrary text, including a platform reset message.
+          const sqlError = /: SQLITE_/.test(message) || (err as { code?: string })?.code === "ERR_SQLITE_ERROR";
+          return Response.json({ ok: false, error: message, queueWaitMs, sqlError }, { status });
         }
       }, "migrate", shardId);
     }

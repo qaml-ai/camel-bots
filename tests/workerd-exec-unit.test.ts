@@ -795,6 +795,36 @@ describe("LocalWorkerdExec", () => {
 });
 
 describe("WorkerdClient", () => {
+  it("shares the migration retry budget across timeouts and resets and never replays previews", async () => {
+    let calls = 0;
+    const client = new WorkerdClient({
+      url: "http://127.0.0.1:8787", retryBaseMs: 0, maxAttempts: 5,
+      fetch: async () => {
+        if (++calls === 2) return Response.json({ ok: false, error: "Durable Object reset because its code was updated." }, { status: 400 });
+        return new Response(null, { status: 504 });
+      },
+    });
+    await assert.rejects(client.shardMigrate("bot", []), (e: unknown) => e instanceof WorkerdHttpError && e.status === 504);
+    assert.equal(calls, 3, "only one timeout retry even with a DO reset in between");
+    for (const id of ["bot--preview-1", "bot--preview-1--g123", "preview:bot:1"]) {
+      const before = calls;
+      await assert.rejects(client.shardMigrate(id, []), WorkerdHttpError);
+      assert.equal(calls, before + 1);
+    }
+  });
+
+  it("discards a late migration response after the caller cancels", async () => {
+    const caller = new AbortController();
+    const client = new WorkerdClient({
+      url: "http://127.0.0.1:8787",
+      fetch: async () => {
+        caller.abort(new Error("fenced"));
+        return Response.json({ ok: true, applied: 0 });
+      },
+    });
+    await assert.rejects(client.shardMigrate("bot", [], { signal: caller.signal }), /fenced/);
+  });
+
   it("calls health, ready, shardInfo, shardSql, and wipeShard with Bearer auth and handles errors", async () => {
     const requests: Array<{ method: string; url: string; auth?: string; body?: unknown }> = [];
     const server = createServer(async (req, res) => {

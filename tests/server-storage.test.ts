@@ -47,12 +47,11 @@ test("migration transport failures reach live stats and previews as host failure
   const rest = await new FakeRest().start();
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   let calls = 0;
-  let status = 0;
+  let failure: { status: number; error: string } | undefined;
   const client = new CfWorkerdClient({ retryBaseMs: 0, fetcher: { async fetch(input) {
     assert.match(String(input), /\/migrate$/);
     calls++;
-    if (status === 400) return Response.json({ error: 'no such table: "workerd unavailable"' }, { status });
-    if (status) return Response.json({ error: "workerd unavailable (internal details)" }, { status });
+    if (failure) return Response.json({ ok: false, error: failure.error }, { status: failure.status });
     await new Promise(resolve => setTimeout(resolve, 5));
     throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
   } } });
@@ -81,23 +80,47 @@ test("migration transport failures reach live stats and previews as host failure
   assert.deepEqual(rows, [{ reason: "host", wall_ms: result.outcome.wallMs, error: result.outcome.error }]);
   assert.deepEqual(classifyFailure(rows[0].reason, rows[0].error), { class: "not_fixable", kind: "host" });
 
-  status = 503;
-  calls = 0;
-  const preview = await node.dispatcher.preview({ bot, store: bot + "--preview-1", script, manifest, event: { ...event, guild: null } });
-  assert.equal(calls, client.maxAttempts);
-  assert.equal(preview.outcome.reason, "host");
-  assert.match(preview.outcome.error!, /temporarily unavailable/);
-  assert.doesNotMatch(preview.outcome.error!, /internal details/);
-  assert.deepEqual(preview.actions, []);
-
   // Reuse the same shard. A timed-out migration must not have populated its success cache.
-  status = 400;
-  calls = 0;
-  const invalid = await node.dispatcher.dispatch(event);
-  assert.ok(invalid.ran && !invalid.outcome.ok);
-  assert.equal(invalid.outcome.reason, "code");
-  assert.match(invalid.outcome.error!, /no such table: "workerd unavailable"/);
-  assert.equal(calls, 1);
+  for (const unavailable of [
+    { status: 503, error: "workerd unavailable (internal details)" },
+    { status: 400, error: "Durable Object reset because its code was updated." },
+  ]) {
+    failure = unavailable;
+    calls = 0;
+    const live = await node.dispatcher.dispatch(event);
+    assert.ok(live.ran && !live.outcome.ok);
+    assert.equal(calls, client.maxAttempts);
+    assert.equal(live.outcome.reason, "host");
+    assert.match(live.outcome.error!, /temporarily unavailable/);
+    assert.doesNotMatch(live.outcome.error!, /internal details|Durable Object/);
+
+    for (const previewGuild of [null, guild]) {
+      calls = 0;
+      const preview = await node.dispatcher.preview({ bot, store: bot + "--preview-1", script, manifest, event: { ...event, guild: previewGuild } });
+      assert.equal(calls, 1, "neither shared nor server previews may replay migrations");
+      assert.equal(preview.outcome.ok, false);
+      assert.equal(preview.outcome.reason, "host");
+      assert.match(preview.outcome.error!, /temporarily unavailable/);
+      assert.doesNotMatch(preview.outcome.error!, /internal details|Durable Object/);
+      assert.deepEqual(preview.actions, []);
+    }
+  }
+
+  for (const refusal of [
+    { status: 400, error: 'no such table: "workerd unavailable"' },
+    { status: 400, error: "Durable Object reset because its code was updated.: SQLITE_CONSTRAINT" },
+    { status: 409, error: "Migration 1 changed after it was applied" },
+    { status: 409, error: "Migrations are append-only: an applied migration was removed" },
+    { status: 507, error: "The database is full (8192 bytes at most)" },
+  ]) {
+    failure = refusal;
+    calls = 0;
+    const invalid = await node.dispatcher.dispatch(event);
+    assert.ok(invalid.ran && !invalid.outcome.ok);
+    assert.equal(invalid.outcome.reason, "code");
+    assert.equal(invalid.outcome.error, `Database migration failed (${guild}): Storage migration failed: ${refusal.error}`);
+    assert.equal(calls, 1);
+  }
 });
 
 test("server stores, shared fallback, previews, append-only migrations and legacy data", { timeout: 120_000 }, async () => {
