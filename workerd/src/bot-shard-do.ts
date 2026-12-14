@@ -51,6 +51,7 @@ export { DEFAULT_MAX_STORAGE_BYTES };
 const MAX_TRANSACTIONS = 16;
 const MAX_ROWS = 10_000;
 const MAX_RESULT_BYTES = 4 * 1024 * 1024;
+const SLOW_TURN_MS = 10_000;
 const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
 const OUT_OF_ORDER =
   "ctx.sql: a transaction ended out of order (two ran side by side, or one wasn't awaited), so this event's writes are undone: run transactions one after another, each awaited";
@@ -2236,34 +2237,48 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     return found;
   }
 
-  private acquireTurn(): Promise<() => void> {
-    this.turnDepth++;
-    let done = false;
+  private acquireTurn(operation?: "exec" | "migrate" | "hydrate", shardId?: string) {
+    const ahead = this.turnDepth++;
+    const queuedAt = operation && ahead ? Date.now() : 0;
     let resolveNext!: () => void;
     const next = new Promise<void>((r) => {
       resolveNext = r;
     });
-    const release = () => {
-      if (done) return;
-      done = true;
-      this.turnDepth = Math.max(0, this.turnDepth - 1);
-      resolveNext();
+    const grant = () => {
+      const acquiredAt = operation ? Date.now() : 0;
+      const queueWaitMs = ahead ? Math.max(0, acquiredAt - queuedAt) : 0;
+      let done = false;
+      const release = () => {
+        if (done) return;
+        done = true;
+        this.turnDepth = Math.max(0, this.turnDepth - 1);
+        resolveNext();
+        // The HTTP caller may already have timed out. Keep the wait visible on the shard
+        // and separate from elapsed time holding the lock (including any I/O).
+        if (!operation) return;
+        const heldMs = Math.max(0, Date.now() - acquiredAt);
+        if ((operation === "migrate" && ahead > 0) || queueWaitMs >= SLOW_TURN_MS || heldMs >= SLOW_TURN_MS) {
+          console.log(JSON.stringify({ type: "workerd_shard_turn", operation, shardId, ahead, queueWaitMs, heldMs }));
+        }
+      };
+      return { release, queueWaitMs };
     };
     const prev = this.turnTail;
     this.turnTail = prev.then(
       () => next,
       () => next,
     );
-    return prev.then(
-      () => release,
-      () => release,
-    );
+    return prev.then(grant, grant);
   }
 
-  private async withTurn<T>(fn: () => Promise<T> | T): Promise<T> {
-    const release = await this.acquireTurn();
+  private async withTurn<T>(
+    fn: (queueWaitMs: number) => Promise<T> | T,
+    operation?: "migrate" | "hydrate",
+    shardId?: string,
+  ): Promise<T> {
+    const { release, queueWaitMs } = await this.acquireTurn(operation, shardId);
     try {
-      return await fn();
+      return await fn(queueWaitMs);
     } finally {
       release();
     }
@@ -2401,7 +2416,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           dbBytes: this.ctx.storage.sql.databaseSize,
         }),
       );
-    }).finally(() => {
+    }, "hydrate", shardId).finally(() => {
       this.r2HydrationPromise = null;
     });
 
@@ -2440,6 +2455,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
    * session lifecycle directly under Node without mocking Cloudflare's `WebSocketPair`.
    */
   createExecSession(opts: {
+    shardId?: string;
     nativeSql: boolean;
     readOnly: boolean;
     maxStorageBytes: number;
@@ -2468,7 +2484,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       onBeforeExecute: needsWriteTurn
         ? async (signal, notifyQueued) => {
             if (this.turnDepth > 0) notifyQueued();
-            releaseTurn = await this.acquireTurn();
+            releaseTurn = (await this.acquireTurn("exec", opts.shardId)).release;
             if (signal.aborted) return;
             if (delivery && this.hasDelivery(delivery)) {
               // Include a legacy-compatible no-op prelude result alongside `alreadyDelivered: true` so older
@@ -2676,6 +2692,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
       attachExecWebSocket(
         server,
         this.createExecSession({
+          shardId: shardParam ?? undefined,
           nativeSql,
           readOnly,
           maxStorageBytes,
@@ -2958,7 +2975,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
 
       const hashes = sqls.map((s) => sha256Hex(s));
 
-      return await this.withTurn(() => {
+      return await this.withTurn((queueWaitMs) => {
         try {
           const summary = this.ctx.storage.transactionSync(() => {
             const exists =
@@ -3017,6 +3034,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
           return Response.json({
             ok: true,
             shardId,
+            queueWaitMs,
             applied: summary.applied,
             total: summary.total,
             databaseSizeBytes: this.ctx.storage.sql.databaseSize,
@@ -3028,9 +3046,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
             : message.includes("append-only") || message.includes("changed after it was applied")
               ? 409
               : 400;
-          return Response.json({ ok: false, error: message }, { status });
+          return Response.json({ ok: false, error: message, queueWaitMs }, { status });
         }
-      });
+      }, "migrate", shardId);
     }
 
     // 6. Paginated logical export with deterministic SHA-256 checksums: POST /v1/shards/:shardId/export

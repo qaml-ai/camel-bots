@@ -102,7 +102,9 @@ export async function fetchShardWithRetry(
   }
 
   const idempotent = options.isWebSocket === true || isIdempotentShardRequest(method, options.subpath, bodyBytes);
-  const delays = options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
+  // A resettable preview server can lose its migration history between attempts.
+  const singleAttempt = options.subpath === "migrate" && request.headers.get("x-camel-no-replay") === "1";
+  const delays = singleAttempt ? [] : options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
   const maxAttempts = delays.length + 1;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -153,7 +155,7 @@ export async function fetchShardWithRetry(
 
       if (info.transient) {
         return Response.json(
-          { ok: false, error: info.message, retryable: info.explicitRetryable || idempotent },
+          { ok: false, error: info.message, retryable: !singleAttempt && (info.explicitRetryable || idempotent) },
           { status: 503, headers: { "retry-after": "1" } },
         );
       }
