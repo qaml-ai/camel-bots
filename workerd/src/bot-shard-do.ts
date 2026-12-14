@@ -1014,6 +1014,41 @@ function encodeSqlRow(row: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+function collectRows(
+  cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
+): Record<string, unknown>[] {
+  const rows: Record<string, unknown>[] = [];
+  let bytes = 0;
+  try {
+    for (const row of cursor) {
+      if (rows.length >= MAX_ROWS) {
+        throw new Error(`The query returned more than ${MAX_ROWS} rows`);
+      }
+      for (const value of Object.values(row)) {
+        bytes +=
+          typeof value === "string"
+            ? value.length
+            : value instanceof ArrayBuffer
+              ? value.byteLength
+              : ArrayBuffer.isView(value)
+                ? value.byteLength
+                : 8;
+      }
+      if (bytes > MAX_RESULT_BYTES) {
+        throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
+      }
+      rows.push(encodeSqlRow(row as Record<string, unknown>));
+    }
+  } catch (error) {
+    // Leaving workerd's iterator early can block later DDL with SQLITE_LOCKED.
+    // The pinned workerd has close() but our workers-types predates it. Never
+    // drain a potentially unbounded query just to release its statement.
+    if ("close" in cursor && typeof cursor.close === "function") cursor.close();
+    throw error;
+  }
+  return rows;
+}
+
 const MAX_WORKERD_SQL_PARAMS = 100;
 const MAX_KEPT_BOUND_PARAMS = 90;
 const LARGE_PARAM_INLINE_THRESHOLD = 4096;
@@ -1334,33 +1369,6 @@ export class NativeSqlSession {
     }
   }
 
-  private collectRows(
-    cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
-  ): Record<string, unknown>[] {
-    const rows: Record<string, unknown>[] = [];
-    let bytes = 0;
-    for (const row of cursor) {
-      if (rows.length >= MAX_ROWS) {
-        throw new Error(`The query returned more than ${MAX_ROWS} rows`);
-      }
-      for (const value of Object.values(row)) {
-        bytes +=
-          typeof value === "string"
-            ? value.length
-            : value instanceof ArrayBuffer
-              ? value.byteLength
-              : ArrayBuffer.isView(value)
-                ? value.byteLength
-                : 8;
-      }
-      if (bytes > MAX_RESULT_BYTES) {
-        throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
-      }
-      rows.push(encodeSqlRow(row as Record<string, unknown>));
-    }
-    return rows;
-  }
-
   private runDry<T>(fn: () => T): T {
     let result!: T;
     let hasResult = false;
@@ -1505,7 +1513,7 @@ export class NativeSqlSession {
     if (!isWrite && this.pendingOps.length === 0) {
       const cursor = this.execStatementInternal(sql, params);
       try {
-        return this.collectRows(cursor);
+        return collectRows(cursor);
       } finally {
         this.recordCursor(cursor, "dry", true);
       }
@@ -1520,7 +1528,7 @@ export class NativeSqlSession {
           const cursor = this.execStatementInternal(sql, params);
           let collected: Record<string, unknown>[];
           try {
-            collected = this.collectRows(cursor);
+            collected = collectRows(cursor);
           } finally {
             this.recordCursor(cursor, "committed", true);
           }
@@ -1540,7 +1548,7 @@ export class NativeSqlSession {
       const cursor = this.execStatementInternal(sql, params);
       let collected: Record<string, unknown>[];
       try {
-        collected = this.collectRows(cursor);
+        collected = collectRows(cursor);
       } finally {
         this.recordCursor(cursor, "dry", true);
         if (isWrite && Number.isFinite(cursor.rowsWritten) && cursor.rowsWritten > 0) {
@@ -1590,7 +1598,7 @@ export class NativeSqlSession {
           const cursor = this.execStatementInternal(item.sql, params);
           let rows: Record<string, unknown>[];
           try {
-            rows = this.collectRows(cursor);
+            rows = collectRows(cursor);
           } finally {
             this.recordCursor(cursor, isWrite ? "committed" : "dry", true);
           }
@@ -1644,7 +1652,7 @@ export class NativeSqlSession {
         const cursor = this.execStatementInternal(item.sql, params);
         let rows: Record<string, unknown>[];
         try {
-          rows = this.collectRows(cursor);
+          rows = collectRows(cursor);
         } finally {
           this.recordCursor(cursor, "dry", true);
         }
@@ -2813,28 +2821,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               const prepared = prepareSqlWithParamOverflow(sql, params);
               const cursor = this.ctx.storage.sql.exec(prepared.sql, ...prepared.bindParams);
               if (isBatch || isQuery) {
-                const rows: Record<string, unknown>[] = [];
-                let bytes = 0;
+                let rows: Record<string, unknown>[];
                 try {
-                  for (const row of cursor) {
-                    if (rows.length >= MAX_ROWS) {
-                      throw new Error(`The query returned more than ${MAX_ROWS} rows`);
-                    }
-                    for (const value of Object.values(row)) {
-                      bytes +=
-                        typeof value === "string"
-                          ? value.length
-                          : value instanceof ArrayBuffer
-                            ? value.byteLength
-                            : ArrayBuffer.isView(value)
-                              ? value.byteLength
-                              : 8;
-                    }
-                    if (bytes > MAX_RESULT_BYTES) {
-                      throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
-                    }
-                    rows.push(encodeSqlRow(row as Record<string, unknown>));
-                  }
+                  rows = collectRows(cursor);
                 } finally {
                   recordCursor(cursor, true);
                 }
