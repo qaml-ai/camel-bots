@@ -986,7 +986,7 @@ export class Dispatcher {
       if (signal?.aborted) return { ran: false, reason: "invocation lease fenced", retry: true };
       if (error instanceof TurnExpired) return { ran: false, reason: "page_call_expired" };
       if (!(error instanceof MigrationError)) throw error;
-      const outcome: EventOutcome = { ok: false, reason: "code", error: error.message, wallMs: 0, logs: [] };
+      const outcome = error.outcome();
       if (error.version) await this.record(error.version, event, outcome, false, false);
       await this.giveUp(event);
       return { ran: true, node: this.options.node, outcome };
@@ -1106,7 +1106,7 @@ export class Dispatcher {
     }
     const version = await versions.shared(event.bot, metadata.version);
     if (!version) return { ran: false, reason: "the bot has no released version" };
-    const stores = new EventStores(store, event.bot, version.manifest, event.guild, pageRead(event));
+    const stores = new EventStores(store, event.bot, version.manifest, event.guild, pageRead(event), signal);
     // Routing gives a bot that takes only messages addressed to it no others (src/discord/messages.ts); this catches a
     // release since, and a retry.
     if (event.kind === "message" && !event.message.mentionsBot && addressedOnly(version.manifest)) {
@@ -1359,7 +1359,7 @@ export class Dispatcher {
       outcome = { ...outcome, reason: "page_calls_queued", retryAfterMs: pageRetryAfterMs(discord.busyMs ?? 0) };
     }
     try { if (await stores.finish(outcome.ok)) worked = true; }
-    catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
+    catch (error) { outcome = { ...outcome, ok: false, reason: error instanceof MigrationError ? error.reason : "code", error: (error as Error).message }; }
     if (pageRead(event)) {
       database.abortEvent();
       if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
@@ -1646,7 +1646,7 @@ export class Dispatcher {
     catch (error) {
       if (error instanceof TurnExpired) return { outcome: { ok: false, reason: "page_call_expired", error: error.message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
       if (!(error instanceof MigrationError)) throw error;
-      return { outcome: { ok: false, reason: "code", error: error.message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
+      return { outcome: error.outcome(), actions: [], costUsd: 0 };
     } finally { queue.users--; if (releaseTurn) this.releaseStorageQueue(request.store, queue, releaseTurn); else if (!queue.users && !queue.queued) this.storageTurns.delete(request.store); release(); }
   }
 
@@ -1901,7 +1901,7 @@ export class Dispatcher {
       throw error;
     }
     try { await stores.finish(outcome.ok); }
-    catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
+    catch (error) { outcome = { ...outcome, ok: false, reason: error instanceof MigrationError ? error.reason : "code", error: (error as Error).message }; }
     if (pageRead(event)) {
       database.abortEvent();
       if (outcome.databaseSizeBytes !== undefined) database.recordSize?.(outcome.databaseSizeBytes);
