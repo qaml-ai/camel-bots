@@ -1,3 +1,4 @@
+import { requestWorkerd, WorkerdRequestError, type WorkerdRequestOptions } from "./workerd-http.ts";
 import type { CodeExecutor, Guest } from "./codemode.ts";
 import type { WireMessage } from "./rpc.ts";
 import { reportCapsObserved, type CapObservation } from "../storage/cap-observed.ts";
@@ -59,7 +60,7 @@ export interface CfWorkerdClientOptions {
   authToken?: string;
   /** Default HTTP request timeout in milliseconds (default: 45_000). */
   timeoutMs?: number;
-  /** Maximum HTTP request attempts on transient 502/503/504 or network errors (default: 5). */
+  /** Maximum HTTP attempts on transient failures (default: 5). Migrations may retry one timeout within this budget. */
   maxAttempts?: number;
   /** Base exponential backoff delay in ms between HTTP retries (default: 200). */
   retryBaseMs?: number;
@@ -103,17 +104,7 @@ export interface CfWorkerdExecOptions extends WorkerdScopeOptions {
   onCapObserved?: (bot: string, observation: CapObservation) => void;
 }
 
-export class CfWorkerdHttpError extends Error {
-  readonly status: number;
-  readonly body: string;
-
-  constructor(status: number, body: string, message?: string) {
-    super(message ?? `Workerd request failed with HTTP ${status}${body ? `: ${body.slice(0, 300)}` : ""}`);
-    this.name = "WorkerdHttpError";
-    this.status = status;
-    this.body = body;
-  }
-}
+export class CfWorkerdHttpError extends WorkerdRequestError {}
 
 const TEXT_DECODER = new TextDecoder();
 
@@ -896,73 +887,12 @@ export class CfWorkerdClient implements CodeExecutor {
   private async request<T>(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    options: { auth?: boolean; body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {},
+    options: WorkerdRequestOptions = {},
   ): Promise<T> {
-    const endpoint = httpEndpointUrl(this.url, path);
-    const headers: Record<string, string> = {};
-    if (options.auth && this.authToken) {
-      headers.Authorization = `Bearer ${this.authToken}`;
-    }
-    let body: string | undefined;
-    if (options.body !== undefined) {
-      headers["content-type"] = "application/json";
-      body = JSON.stringify(options.body);
-    }
-    const timeout = options.timeoutMs ?? this.timeoutMs;
-    const maxAttempts = this.maxAttempts;
-
-    const waitBackoff = async (attempt: number) => {
-      const delayMs = Math.min(1_500, Math.round(this.retryBaseMs * 2 ** (attempt - 1)));
-      if (delayMs <= 0) return;
-      await new Promise<void>((resolve, reject) => {
-        if (options.signal?.aborted) {
-          reject(options.signal.reason ?? new Error("Aborted"));
-          return;
-        }
-        // Not unref'd: the request waits on it. With nothing else to keep Node running (a script, a test), an unref'd
-        // timer let the process end mid-retry with the request never settled.
-        const timer = setTimeout(() => {
-          options.signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, delayMs);
-        const onAbort = () => {
-          clearTimeout(timer);
-          reject(options.signal?.reason ?? new Error("Aborted"));
-        };
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-      });
-    };
-
-    for (let attempt = 1; ; attempt++) {
-      const timeoutSignal = AbortSignal.timeout(timeout);
-      const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
-      try {
-        const response = await this.fetchImpl(endpoint, {
-          method,
-          headers,
-          ...(body !== undefined ? { body } : {}),
-          signal,
-        });
-        if (!response.ok) {
-          const text = await response.text().catch(() => "");
-          if (isRetryableStatus(response.status) && attempt < maxAttempts) {
-            await waitBackoff(attempt);
-            continue;
-          }
-          throw new CfWorkerdHttpError(response.status, text);
-        }
-        return await response.json() as T;
-      } catch (err) {
-        if (err instanceof CfWorkerdHttpError || options.signal?.aborted || attempt >= maxAttempts) {
-          throw err;
-        }
-        const errName = (err as { name?: string } | null)?.name;
-        if (errName === "TimeoutError" || errName === "AbortError") {
-          throw err;
-        }
-        await waitBackoff(attempt);
-      }
-    }
+    return requestWorkerd<T>(httpEndpointUrl(this.url, path), method, options, {
+      fetch: this.fetchImpl, httpError: CfWorkerdHttpError, authToken: this.authToken,
+      timeoutMs: this.timeoutMs, maxAttempts: this.maxAttempts, retryBaseMs: this.retryBaseMs,
+    });
   }
 
   health(options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<WorkerdHealth> {
@@ -1014,6 +944,7 @@ export class CfWorkerdClient implements CodeExecutor {
     const { maxStorageBytes, ...reqOpts } = options ?? {};
     return this.request<WorkerdMigrateResult>("POST", `/v1/shards/${encodeURIComponent(shardId)}/migrate`, {
       ...reqOpts,
+      migrationShard: shardId,
       auth: true,
       body: {
         sqls: [...sqls],

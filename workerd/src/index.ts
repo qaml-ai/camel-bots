@@ -96,13 +96,20 @@ export async function fetchShardWithRetry(
     try {
       bodyBytes = await request.arrayBuffer();
     } catch (err) {
+      // No migration reached the shard. A broken request stream is a transport failure,
+      // distinct from invalid JSON or SQL rejected by BotShardDO.
+      if (options.subpath === "migrate") {
+        return Response.json({ ok: false, error: "Failed to read migration request" }, { status: 503 });
+      }
       const message = err instanceof Error ? err.message : String(err);
       return Response.json({ ok: false, error: `Failed to read request body: ${message}` }, { status: 400 });
     }
   }
 
   const idempotent = options.isWebSocket === true || isIdempotentShardRequest(method, options.subpath, bodyBytes);
-  const delays = options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
+  // A resettable preview server can lose its migration history between attempts.
+  const singleAttempt = options.subpath === "migrate" && request.headers.get("x-camel-no-replay") === "1";
+  const delays = singleAttempt ? [] : options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
   const maxAttempts = delays.length + 1;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -153,7 +160,7 @@ export async function fetchShardWithRetry(
 
       if (info.transient) {
         return Response.json(
-          { ok: false, error: info.message, retryable: info.explicitRetryable || idempotent },
+          { ok: false, error: info.message, retryable: !singleAttempt && (info.explicitRetryable || idempotent) },
           { status: 503, headers: { "retry-after": "1" } },
         );
       }

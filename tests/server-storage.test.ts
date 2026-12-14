@@ -1,7 +1,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, Schedules } from "../src/app/index.ts";
-import { bundleBot, LocalWorkerdExec } from "../src/runtime/index.ts";
+import { bundleBot, LocalWorkerdExec, type WorkerdClient } from "../src/runtime/index.ts";
 import { MemoryObjectStore, type WorkerdBotStore } from "../src/storage/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import type { StorageTurns } from "../src/app/storage-turns.ts";
@@ -12,6 +12,8 @@ import { crc32, inflateRawSync } from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CfWorkerdClient } from "../src/runtime/cf-workerd-client.ts";
+import { classifyFailure } from "../src/ops/heal.ts";
 import { exportBotData } from "../src/app/export.ts";
 
 /** A zip's files by path (its local headers: deflated or stored), each checked against its checksum. */
@@ -38,6 +40,65 @@ function read(file: Buffer, sql: string): unknown[][] {
   const db = new DatabaseSync(path, { readOnly: true });
   try { return db.prepare(sql).all().map(row => Object.values(row as object)); } finally { db.close(); }
 }
+
+test("migration transport failures reach live stats and previews as host failures without running the handler", async t => {
+  const { pool } = await testDatabase();
+  const v8 = new LocalWorkerdExec();
+  const rest = await new FakeRest().start();
+  rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  let calls = 0;
+  let status = 0;
+  const client = new CfWorkerdClient({ retryBaseMs: 0, fetcher: { async fetch(input) {
+    assert.match(String(input), /\/migrate$/);
+    calls++;
+    if (status === 400) return Response.json({ error: 'no such table: "workerd unavailable"' }, { status });
+    if (status) return Response.json({ error: "workerd unavailable (internal details)" }, { status });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  } } });
+  const node = await createNode({ node: "timeout-test", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
+    pool: v8, workerdClient: client as unknown as WorkerdClient,
+    discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
+  const bot = "timeout", guild = "100000000000000001", channel = "200000000000000001";
+  await node.directory.upsertBot({ id: bot, name: bot, description: "test" });
+  await node.directory.bind(bot, guild, [channel]);
+  const { script, manifest, handlers } = await bundleBot({ "bot.ts": `
+    export const manifest = { storage: "server", migrations: ["create table t (x int)"] };
+    export default { async message() { throw new Error("handler ran"); } };
+  ` }, "bot.ts", { pool: v8 });
+  await node.release(bot, (await node.versions.create(bot, script, manifest, { handlers })).version);
+  const event: MessageEvent = { kind: "message", bot, guild, channel, at: Date.now(),
+    user: { id: "300000000000000001", name: "test" }, message: { id: snowflake(), content: "test", mentionsBot: true } };
+  const result = await node.dispatcher.dispatch(event);
+  assert.ok(result.ran && !result.outcome.ok);
+  assert.equal(calls, 2, "only one extra long wait");
+  assert.equal(result.outcome.reason, "host");
+  assert.ok(result.outcome.wallMs > 0);
+  assert.match(result.outcome.error!, /^Database migration failed \(100000000000000001\): Bot storage timed out/);
+  const { rows } = await node.db.query("select reason, wall_ms, error from bot_events where bot = $1", [bot]);
+  assert.deepEqual(rows, [{ reason: "host", wall_ms: result.outcome.wallMs, error: result.outcome.error }]);
+  assert.deepEqual(classifyFailure(rows[0].reason, rows[0].error), { class: "not_fixable", kind: "host" });
+
+  status = 503;
+  calls = 0;
+  const preview = await node.dispatcher.preview({ bot, store: bot + "--preview-1", script, manifest, event: { ...event, guild: null } });
+  assert.equal(calls, client.maxAttempts);
+  assert.equal(preview.outcome.reason, "host");
+  assert.match(preview.outcome.error!, /temporarily unavailable/);
+  assert.doesNotMatch(preview.outcome.error!, /internal details/);
+  assert.deepEqual(preview.actions, []);
+
+  // Reuse the same shard. A timed-out migration must not have populated its success cache.
+  status = 400;
+  calls = 0;
+  const invalid = await node.dispatcher.dispatch(event);
+  assert.ok(invalid.ran && !invalid.outcome.ok);
+  assert.equal(invalid.outcome.reason, "code");
+  assert.match(invalid.outcome.error!, /no such table: "workerd unavailable"/);
+  assert.equal(calls, 1);
+});
 
 test("server stores, shared fallback, previews, append-only migrations and legacy data", { timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
@@ -107,6 +168,8 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   await release(source('server',['create table items (id integer primary key, value text)', 'alter table items add column extra text', 'invalid SQL']));
   const failed = await node.dispatcher.dispatch(event(guildA,'never'));
   assert.ok(failed.ran && !failed.outcome.ok && failed.outcome.error?.includes('migration'),JSON.stringify(failed));
+  assert.equal(failed.outcome.reason, 'code');
+  assert.equal(failedShared.outcome.reason, 'code');
   assert.deepEqual(await rows('scoped--g'+guildA,'select value from items'),[['A'],['A2']]);
   const omittedShared = source('server', ['create table items (id integer primary key, value text)', 'alter table items add column extra text'])
     .replace(',"sharedMigrations":["create table items (id integer primary key, value text)"]', '');
@@ -131,8 +194,9 @@ test("server stores, shared fallback, previews, append-only migrations and legac
     assert.ok(!expired.ran && expired.reason === 'page_call_expired', JSON.stringify(expired));
     assert.equal(queue.queued, 1, 'the expired page leaves only the active event in the bot queue');
   } finally { queueHost.releaseStorageQueue('scoped', queue, releaseBusy); }
-  const recorded = await node.db.query("select error from bot_events where bot='scoped' and not ok order by at desc limit 1");
+  const recorded = await node.db.query("select reason, error from bot_events where bot='scoped' and not ok order by at desc limit 1");
   assert.match(recorded.rows[0].error,/migration/);
+  assert.equal(recorded.rows[0].reason, "code");
 });
 
 test("a queued server event opens its database after idle eviction and keeps its data", { timeout: 30_000 }, async t => {

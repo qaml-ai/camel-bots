@@ -6,7 +6,8 @@ import {
   type WorkerdSqlStatement,
 } from "../runtime/workerd-exec.ts";
 import type { BotHost, BotStorage, SqlBatchResult, SqlBatchStatement, SqlRow, SqlValue } from "../types.ts";
-import { QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
+import { WorkerdRequestError } from "../runtime/workerd-http.ts";
+import { MigrationUnavailable, QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
 import {
   decodeWorkerdSqlRow,
   encodeWorkerdSqlValue,
@@ -95,7 +96,7 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
   ): Promise<void>;
   commitEvent(options?: { delivery?: string; page?: PageCallRecord }): Promise<{ seq: number | null; wrote: boolean }>;
   abortEvent(): void;
-  migrate(sqls?: string[]): Promise<void>;
+  migrate(sqls?: string[], signal?: AbortSignal): Promise<void>;
   delivered(delivery: string): Promise<boolean>;
   pageCall(id: string): Promise<PageCallRecord | null>;
   recordSize?(bytes: number): void;
@@ -135,11 +136,7 @@ interface ActiveWorkerdEvent {
 
 function translateWorkerdError(error: unknown): Error {
   if (error instanceof WorkerdHttpError) {
-    let message = error.message;
-    try {
-      const parsed = JSON.parse(error.body) as { error?: unknown };
-      if (typeof parsed.error === "string" && parsed.error) message = parsed.error;
-    } catch {}
+    const message = error.detail();
     if (error.status === 507 || message.startsWith("The database is full")) {
       return new QuotaExceeded(message);
     }
@@ -405,7 +402,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     return this.event;
   }
 
-  async migrate(sqls: string[] = []): Promise<void> {
+  async migrate(sqls: string[] = [], signal?: AbortSignal): Promise<void> {
     const fingerprint = createHash("sha256").update(JSON.stringify(sqls)).digest("hex");
     if (this.lastMigrationFingerprint === fingerprint) return;
     if (this.knownMigrations) {
@@ -418,6 +415,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     try {
       const client = await this.getClient();
       const res = await client.shardMigrate(this.bot, sqls, {
+        signal,
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
       this.lastMigrationFingerprint = fingerprint;
@@ -431,8 +429,15 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
       }
       if (typeof res.databaseSizeBytes === "number") this.recordSize(res.databaseSizeBytes);
     } catch (error) {
-      const translated = translateWorkerdError(error);
-      throw new Error(`Storage migration failed: ${translated.message}`);
+      // Only the shard's SQL, history and size refusals implicate the migration. Never
+      // inspect SQL error text for words like "timeout", or surface a gateway response.
+      if (error instanceof WorkerdRequestError && [400, 409, 507].includes(error.status)) {
+        throw new Error(`Storage migration failed: ${error.detail()}`, { cause: error });
+      }
+      const timedOut = error instanceof WorkerdRequestError ? error.status === 408 || error.status === 504
+        : error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      const issue = timedOut ? "Bot storage timed out" : "Bot storage is temporarily unavailable";
+      throw new MigrationUnavailable(`${issue}. Please try again shortly.`, { cause: error });
     }
   }
 
