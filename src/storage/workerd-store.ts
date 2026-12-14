@@ -431,7 +431,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     } catch (error) {
       // Only the shard's SQL, history and size refusals implicate the migration. Never
       // inspect SQL error text for words like "timeout", or surface a gateway response.
-      if (error instanceof WorkerdRequestError && [400, 409, 507].includes(error.status)) {
+      if (error instanceof WorkerdRequestError && [400, 409, 507].includes(error.status) && !error.isMigrationInterruption()) {
         throw new Error(`Storage migration failed: ${error.detail()}`, { cause: error });
       }
       const timedOut = error instanceof WorkerdRequestError ? error.status === 408 || error.status === 504

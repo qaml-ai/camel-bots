@@ -598,6 +598,48 @@ const mainWorker :Workerd.Worker = (
     await client.wipeShard(shardId);
   });
 
+  await t.test("nativeSql releases a query over the row limit before the next DROP TABLE", async () => {
+    const shard = "e2e-cursor-rows";
+    await client.shardSql(shard, [{ sql: "CREATE TABLE scratch(n)" }, { sql: "INSERT INTO scratch VALUES (1)" }]);
+    const src = `
+      export const manifest = { commands: [{ name: "cleanup", description: "Clean up" }] };
+      export default {
+        async command(_event: any, ctx: any) {
+          let error = "";
+          try {
+            await ctx.sql.query("WITH RECURSIVE seq(n) AS (SELECT n FROM scratch UNION ALL SELECT n+1 FROM seq WHERE n < 10005) SELECT n FROM seq");
+          } catch (e) { error = String(e); }
+          if (!error.includes("more than 10000 rows")) throw new Error("Expected row limit, got " + error);
+          await ctx.sql.exec("DROP TABLE scratch");
+        },
+      };
+    `;
+    const bundled = await bundleBot({ "bot.ts": src }, "bot.ts", { pool });
+    const out = await runEvent({
+      version: { ...bundled, bot: shard, version: 1, createdAt: Date.now() },
+      event: {
+        kind: "command", bot: shard, name: "cleanup", guild: "g1", channel: "c1", at: Date.now(),
+        user: { id: "u1", name: "ada" }, options: {}, interaction: { id: "i-cleanup", token: "test" },
+      },
+      host: makeFakeHost().host,
+      pool: pool.scoped({ shard, nativeSql: true }),
+    });
+    assert.equal(out.ok, true, out.error);
+  });
+
+  await t.test("shardSql releases a query over the byte limit before the next DROP TABLE", async () => {
+    const shard = "e2e-cursor-bytes";
+    await client.shardSql(shard, [
+      { sql: "CREATE TABLE scratch(n)" },
+      { sql: "INSERT INTO scratch VALUES (1),(2),(3),(4),(5),(6),(7)" },
+    ]);
+    await assert.rejects(
+      client.shardSql(shard, [{ sql: "SELECT hex(zeroblob(500000)) FROM scratch" }]),
+      /more than 4194304 bytes/,
+    );
+    await client.shardSql(shard, [{ sql: "DROP TABLE scratch" }]);
+  });
+
   await t.test("nativeSql reports sqlWrote accurately for writes, reads, 0-row updates, and rolled-back transactions", async () => {
     const shardId = `e2e-sql-wrote-${Date.now()}`;
     const src = `

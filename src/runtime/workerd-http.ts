@@ -17,6 +17,21 @@ export class WorkerdRequestError extends Error {
     } catch {}
     return this.message;
   }
+
+  // Older shards can return a DO reset through the migration transaction's 400 catch.
+  // Only recognize the platform envelope, never a substring of a SQL diagnostic.
+  isMigrationInterruption(): boolean {
+    if (this.status !== 400 && this.status !== 500) return false;
+    try {
+      const { ok, error } = JSON.parse(this.body);
+      if (ok !== false || typeof error !== "string") return false;
+      if (this.status === 400) return /^Durable Object reset because its code was updated\.?$/.test(error);
+      return /^internal error; reference\b/i.test(error) ||
+        /^Internal error\b.*Durable Object storage\b.*\breset\b/.test(error);
+    } catch {
+      return false;
+    }
+  }
 }
 
 export interface WorkerdRequestOptions {
@@ -87,10 +102,11 @@ export async function requestWorkerd<T>(
       const name = (error as { name?: string } | null)?.name;
       const aborted = deadline.aborted || name === "TimeoutError" || name === "AbortError";
       const status = error instanceof WorkerdRequestError ? error.status : undefined;
-      if (status !== undefined) {
+      if (error instanceof WorkerdRequestError) {
         // /migrate reports SQL and checksum errors as 400/409 and storage exhaustion as 507.
         const transient = status === 502 || status === 503 || status === 504;
-        if (!transient && !(migration && (status === 408 || status === 500))) throw error;
+        const interrupted = migration && (status === 408 || (status === 500 && !error.body) || error.isMigrationInterruption());
+        if (!transient && !interrupted) throw error;
       } else if (aborted && !migration) throw error;
       // Allow one extra long queue wait, within the same budget as fast failures.
       if (migration && (aborted || status === 408 || status === 504)) {

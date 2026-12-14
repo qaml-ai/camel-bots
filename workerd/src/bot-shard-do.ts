@@ -1015,6 +1015,41 @@ function encodeSqlRow(row: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
+function collectRows(
+  cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
+): Record<string, unknown>[] {
+  const rows: Record<string, unknown>[] = [];
+  let bytes = 0;
+  try {
+    for (const row of cursor) {
+      if (rows.length >= MAX_ROWS) {
+        throw new Error(`The query returned more than ${MAX_ROWS} rows`);
+      }
+      for (const value of Object.values(row)) {
+        bytes +=
+          typeof value === "string"
+            ? value.length
+            : value instanceof ArrayBuffer
+              ? value.byteLength
+              : ArrayBuffer.isView(value)
+                ? value.byteLength
+                : 8;
+      }
+      if (bytes > MAX_RESULT_BYTES) {
+        throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
+      }
+      rows.push(encodeSqlRow(row as Record<string, unknown>));
+    }
+  } catch (error) {
+    // Leaving workerd's iterator early can block later DDL with SQLITE_LOCKED.
+    // The pinned workerd has close() but our workers-types predates it. Never
+    // drain a potentially unbounded query just to release its statement.
+    if ("close" in cursor && typeof cursor.close === "function") cursor.close();
+    throw error;
+  }
+  return rows;
+}
+
 const MAX_WORKERD_SQL_PARAMS = 100;
 const MAX_KEPT_BOUND_PARAMS = 90;
 const LARGE_PARAM_INLINE_THRESHOLD = 4096;
@@ -1335,33 +1370,6 @@ export class NativeSqlSession {
     }
   }
 
-  private collectRows(
-    cursor: SqlStorageCursor<Record<string, SqlStorageValue>>,
-  ): Record<string, unknown>[] {
-    const rows: Record<string, unknown>[] = [];
-    let bytes = 0;
-    for (const row of cursor) {
-      if (rows.length >= MAX_ROWS) {
-        throw new Error(`The query returned more than ${MAX_ROWS} rows`);
-      }
-      for (const value of Object.values(row)) {
-        bytes +=
-          typeof value === "string"
-            ? value.length
-            : value instanceof ArrayBuffer
-              ? value.byteLength
-              : ArrayBuffer.isView(value)
-                ? value.byteLength
-                : 8;
-      }
-      if (bytes > MAX_RESULT_BYTES) {
-        throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
-      }
-      rows.push(encodeSqlRow(row as Record<string, unknown>));
-    }
-    return rows;
-  }
-
   private runDry<T>(fn: () => T): T {
     let result!: T;
     let hasResult = false;
@@ -1506,7 +1514,7 @@ export class NativeSqlSession {
     if (!isWrite && this.pendingOps.length === 0) {
       const cursor = this.execStatementInternal(sql, params);
       try {
-        return this.collectRows(cursor);
+        return collectRows(cursor);
       } finally {
         this.recordCursor(cursor, "dry", true);
       }
@@ -1521,7 +1529,7 @@ export class NativeSqlSession {
           const cursor = this.execStatementInternal(sql, params);
           let collected: Record<string, unknown>[];
           try {
-            collected = this.collectRows(cursor);
+            collected = collectRows(cursor);
           } finally {
             this.recordCursor(cursor, "committed", true);
           }
@@ -1541,7 +1549,7 @@ export class NativeSqlSession {
       const cursor = this.execStatementInternal(sql, params);
       let collected: Record<string, unknown>[];
       try {
-        collected = this.collectRows(cursor);
+        collected = collectRows(cursor);
       } finally {
         this.recordCursor(cursor, "dry", true);
         if (isWrite && Number.isFinite(cursor.rowsWritten) && cursor.rowsWritten > 0) {
@@ -1591,7 +1599,7 @@ export class NativeSqlSession {
           const cursor = this.execStatementInternal(item.sql, params);
           let rows: Record<string, unknown>[];
           try {
-            rows = this.collectRows(cursor);
+            rows = collectRows(cursor);
           } finally {
             this.recordCursor(cursor, isWrite ? "committed" : "dry", true);
           }
@@ -1645,7 +1653,7 @@ export class NativeSqlSession {
         const cursor = this.execStatementInternal(item.sql, params);
         let rows: Record<string, unknown>[];
         try {
-          rows = this.collectRows(cursor);
+          rows = collectRows(cursor);
         } finally {
           this.recordCursor(cursor, "dry", true);
         }
@@ -2184,6 +2192,8 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
   // WITHOUT holding workerd's blockConcurrencyWhile input/output gates).
   private turnTail: Promise<void> = Promise.resolve();
   private turnDepth = 0;
+  // Includes queued admin work. A schema check must never pass an earlier migration, wipe or import.
+  private adminTurns = 0;
   // Cached per DO lifetime: avoids re-running CREATE TABLE/INDEX IF NOT EXISTS on every delivery commit.
   private deliveriesReady = false;
   // Throttle expired _camel_deliveries pruning to cold start + once per 15m or 250 delivery writes.
@@ -2276,10 +2286,12 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
     operation?: "migrate" | "hydrate",
     shardId?: string,
   ): Promise<T> {
+    this.adminTurns++;
     const { release, queueWaitMs } = await this.acquireTurn(operation, shardId);
     try {
       return await fn(queueWaitMs);
     } finally {
+      this.adminTurns--;
       release();
     }
   }
@@ -2830,28 +2842,9 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
               const prepared = prepareSqlWithParamOverflow(sql, params);
               const cursor = this.ctx.storage.sql.exec(prepared.sql, ...prepared.bindParams);
               if (isBatch || isQuery) {
-                const rows: Record<string, unknown>[] = [];
-                let bytes = 0;
+                let rows: Record<string, unknown>[];
                 try {
-                  for (const row of cursor) {
-                    if (rows.length >= MAX_ROWS) {
-                      throw new Error(`The query returned more than ${MAX_ROWS} rows`);
-                    }
-                    for (const value of Object.values(row)) {
-                      bytes +=
-                        typeof value === "string"
-                          ? value.length
-                          : value instanceof ArrayBuffer
-                            ? value.byteLength
-                            : ArrayBuffer.isView(value)
-                              ? value.byteLength
-                              : 8;
-                    }
-                    if (bytes > MAX_RESULT_BYTES) {
-                      throw new Error(`The query returned more than ${MAX_RESULT_BYTES} bytes`);
-                    }
-                    rows.push(encodeSqlRow(row as Record<string, unknown>));
-                  }
+                  rows = collectRows(cursor);
                 } finally {
                   recordCursor(cursor, true);
                 }
@@ -2975,33 +2968,53 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
 
       const hashes = sqls.map((s) => sha256Hex(s));
 
+      const verifiedPrefixLength = () => {
+        const exists =
+          this.ctx.storage.sql
+            .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_migrations'")
+            .toArray().length > 0;
+        const existing = exists
+          ? (this.ctx.storage.sql
+              .exec("SELECT id, checksum FROM _camel_migrations ORDER BY id ASC")
+              .toArray() as Array<{ id: number; checksum: string }>)
+          : [];
+        if (existing.length > sqls.length) {
+          throw new Error("Migrations are append-only: an applied migration was removed");
+        }
+        for (let i = 0; i < existing.length; i++) {
+          if (Number(existing[i]!.id) !== i || existing[i]!.checksum !== hashes[i]) {
+            throw new Error(`Migration ${i + 1} changed after it was applied`);
+          }
+        }
+        return existing.length;
+      };
+
+      // A handler can hold the turn across tool calls longer than the HTTP migration timeout.
+      // Only handlers may be ahead of us here, and their SQL cannot change _camel_migrations.
+      // Verify synchronously against committed rows. Anything else is re-read under the lock.
+      if (this.turnDepth > 0 && this.adminTurns === 0) {
+        try {
+          if (verifiedPrefixLength() === hashes.length) {
+            return Response.json({
+              ok: true, shardId, applied: 0, total: sqls.length, databaseSizeBytes: this.ctx.storage.sql.databaseSize,
+            });
+          }
+        } catch {
+          // Preserve the migration endpoint's normal conflict and error responses below.
+        }
+      }
+
       return await this.withTurn((queueWaitMs) => {
         try {
           const summary = this.ctx.storage.transactionSync(() => {
-            const exists =
-              this.ctx.storage.sql
-                .exec("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_camel_migrations'")
-                .toArray().length > 0;
-            const existing = exists
-              ? (this.ctx.storage.sql
-                  .exec("SELECT id, checksum FROM _camel_migrations ORDER BY id ASC")
-                  .toArray() as Array<{ id: number; checksum: string }>)
-              : [];
-            if (existing.length > sqls.length) {
-              throw new Error("Migrations are append-only: an applied migration was removed");
-            }
-            for (let i = 0; i < existing.length; i++) {
-              if (Number(existing[i]!.id) !== i || existing[i]!.checksum !== hashes[i]) {
-                throw new Error(`Migration ${i + 1} changed after it was applied`);
-              }
-            }
-            if (existing.length === sqls.length) {
+            const applied = verifiedPrefixLength();
+            if (applied === sqls.length) {
               return { applied: 0, total: sqls.length };
             }
             this.ctx.storage.sql.exec(
               "CREATE TABLE IF NOT EXISTS _camel_migrations (id INTEGER PRIMARY KEY, checksum TEXT NOT NULL)",
             );
-            for (let i = existing.length; i < sqls.length; i++) {
+            for (let i = applied; i < sqls.length; i++) {
               const statements = splitSqlStatements(sqls[i]!);
               for (const stmt of statements) {
                 const { isWrite } = checkSqlStatement(stmt, false, { trusted: false });
@@ -3029,7 +3042,7 @@ export class BotShardDO extends DurableObject<BotShardEnv> {
                 hashes[i]!,
               );
             }
-            return { applied: sqls.length - existing.length, total: sqls.length };
+            return { applied: sqls.length - applied, total: sqls.length };
           });
           return Response.json({
             ok: true,

@@ -2698,7 +2698,14 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
         blobsStore,
         analytics: analyticsSink,
         nodeName,
-        accept: (key, events) => inbox!.accept(key, events),
+        accept: async (key, events) => {
+          const event = events[0];
+          if (event?.kind !== "recording" || event.recording.endedBy !== "callEnded") return inbox!.accept(key, events);
+          // ctx.voice.leave holds the bot's turn. Persist the notification before returning, but let the
+          // invocation track its dispatch: the recording handler needs that same turn to run.
+          const dispatch = await inbox!.prepare(key, events, db, options.background);
+          dispatch();
+        },
         released: (bot) => versions.released(bot),
       });
       voice = voiceController;
