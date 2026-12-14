@@ -96,6 +96,11 @@ export async function fetchShardWithRetry(
     try {
       bodyBytes = await request.arrayBuffer();
     } catch (err) {
+      // No migration reached the shard. A broken request stream is a transport failure,
+      // distinct from invalid JSON or SQL rejected by BotShardDO.
+      if (options.subpath === "migrate") {
+        return Response.json({ ok: false, error: "Failed to read migration request" }, { status: 503 });
+      }
       const message = err instanceof Error ? err.message : String(err);
       return Response.json({ ok: false, error: `Failed to read request body: ${message}` }, { status: 400 });
     }

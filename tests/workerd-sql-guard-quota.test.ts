@@ -439,6 +439,28 @@ describe("BotShardDO migration retries", () => {
     ]);
   });
 
+  it("retries a broken migration request stream before the shard sees it", async () => {
+    const router = (await import(new URL("../workerd/src/index.ts", import.meta.url).href)).default;
+    let requests = 0, forwarded = 0;
+    const env = {
+      WORKERD_ALLOW_UNAUTHENTICATED_DEV: "1",
+      BOT_SHARD_DO: { getByName: () => ({ async fetch() {
+        forwarded++;
+        return Response.json({ ok: true, applied: 1 });
+      } }) },
+    };
+    const client = new CfWorkerdClient({
+      baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async (input, init) => {
+        const request = new Request(input, init);
+        if (++requests === 1) request.arrayBuffer = async () => { throw new DOMException("aborted", "AbortError"); };
+        return router.fetch(request, env);
+      },
+    });
+    assert.equal((await client.shardMigrate("bot", ["create table t (x int)"])).applied, 1);
+    assert.equal(requests, 2);
+    assert.equal(forwarded, 1);
+  });
+
   it("does not replay across a preview server reset at either HTTP hop", async t => {
     const router = (await import(new URL("../workerd/src/index.ts", import.meta.url).href)).default;
     t.mock.method(console, "error", () => {});
