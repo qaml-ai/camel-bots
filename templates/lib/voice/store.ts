@@ -114,10 +114,14 @@ export async function ignoreList(ctx: Ctx, guild: string): Promise<string[]> {
 
 /** Keep a post for the call's next speech: OUTBOX_MAX wait at most, the oldest dropped. */
 export async function queuePost(ctx: Ctx, guild: string, channel: string, message: Message, now: number): Promise<void> {
-  const posts: Post[] = [...waitingPosts(await getCall(ctx, guild)), { channel, message, at: now }];
-  while (posts.length > OUTBOX_MAX) posts.shift();
-  // A server's first call may have no row yet (nobody has spoken in it).
-  await ctx.sql.exec("insert into voice_calls (guild_id, channel_id, outbox) values (?, ?, ?) on conflict (guild_id) do update set outbox = excluded.outbox", guild, channel, JSON.stringify(posts));
+  // Append in SQLite so only the new post crosses the 128 KiB call boundary, even with five long posts waiting.
+  await ctx.sql.exec(
+    `insert into voice_calls (guild_id, channel_id, outbox) values (?, ?, ?)
+     on conflict (guild_id) do update set outbox = json_insert(
+       case when outbox = '' then '[]' when json_array_length(outbox) >= ? then json_remove(outbox, '$[0]') else outbox end,
+       '$[#]', json_extract(excluded.outbox, '$[0]'))`,
+    guild, channel, JSON.stringify([{ channel, message, at: now }]), OUTBOX_MAX,
+  );
 }
 
 /** The posts waiting for this call's chat (none older than OUTBOX_MS), taken out. */

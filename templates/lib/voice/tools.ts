@@ -3,7 +3,7 @@
 // gives a tool the server (`call.guild`) but not who asked or which channel; the memory tools take the asker's name
 // from camel's request ("asked by Ana") and match it (people.ts).
 import type { Ctx, ToolCall } from "camel-bots";
-import { fitText, type ModuleTool } from "../core/index.ts";
+import type { ModuleTool } from "../core/index.ts";
 import { callIn, leaveCall, postInCall, whyNotInCall } from "./calls.ts";
 import { IN_CALL_MS, POST_CHARS, POST_COOLDOWN_MS } from "./config.ts";
 import { TOOL } from "./copy.ts";
@@ -63,15 +63,15 @@ export const TOOLS = {
       return { forgot: await forgetNotes(ctx, core, guild, who.id, args.all === true ? undefined : text(args.note)) };
     }),
 
-  post_in_chat: tool("Post in the call's text chat: links, lists, recipes, steps, anything better read than heard. Then say you put it in the chat.",
-    { type: "object", properties: { text: { type: "string", maxLength: POST_CHARS, description: "What to post (markdown)" } }, required: ["text"] },
+  post_in_chat: tool("Post links, lists, recipes or steps in the call's text chat. Long posts are split into messages. Then say you put it in the chat.",
+    { type: "object", properties: { text: { type: "string", maxLength: POST_CHARS, description: `Markdown to post (up to ${POST_CHARS} characters). Long posts are split automatically.` } }, required: ["text"] },
     async (args, guild, ctx, call, core) => {
       if (!fromCall(call)) return { posted: false, why: TOOL.textChat };
       const here = await callIn(ctx, guild);
       if (!here) return { posted: false, why: TOOL.noCall };
       if (await core.cooldown(guild, "server", "post", POST_COOLDOWN_MS)) return { posted: false, why: TOOL.wait };
       // Mentions shown as written, never pinging anyone.
-      return { posted: await postInCall(ctx, guild, here.channel, { content: fitText(text(args.text).replace(/@/g, "@​"), POST_CHARS) || "…" }) };
+      return { posted: await postInCall(ctx, guild, here.channel, text(args.text).replace(/@/g, "@\u200b") || "…") };
     }),
 
   keep_score: tool("Keep score in a voice game: start it with its players, give or take points, read the scores, or end it and post the final scores.",

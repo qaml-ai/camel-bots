@@ -2,7 +2,7 @@
 // server, tuning people out of it, posting in its chat). camel does the call itself: joining, its notice, leaving by
 // itself and saying why.
 import type { CommandEvent, Ctx, Message, ToolCall, VoiceCall } from "camel-bots";
-import { isDayBudget, errorText, isBusy, privately, type Timer } from "../core/index.ts";
+import { isDayBudget, errorText, isBusy, LIMITS, privately, type Timer } from "../core/index.ts";
 import { commandWords } from "./commands.ts";
 import { BUSY_CALL_MS, CLOCK_SKEW_MS, GREET_EVERY_MS, GREET_ON_JOIN, JOIN_COOLDOWN_MS, QUIET_RETRY_MS, TALKS } from "./config.ts";
 import { CALL, JOIN, resting, TOOL } from "./copy.ts";
@@ -49,19 +49,38 @@ export async function applyIgnore(ctx: Ctx, core: VoiceCore, live: VoiceCall | n
   });
 }
 
+/** Count the invisible characters after @ too. Prefer a paragraph, line or word break, then a whole code point. */
+function postPart(text: Message): [Message, string] {
+  if (typeof text !== "string") return [text, ""];
+  if (text.length <= LIMITS.content) return [{ content: text }, ""];
+  const room = LIMITS.content - 100;
+  for (const mark of ["\n\n", "\n", " "]) {
+    const at = text.lastIndexOf(mark, room);
+    if (at > 0) return [{ content: text.slice(0, at).trimEnd() }, text.slice(at).trimStart()];
+  }
+  // Keep a surrogate pair or a neutralized @ together.
+  const end = /[@\ud800-\udbff]/.test(text[room - 1]!) ? room - 1 : room;
+  return [{ content: text.slice(0, end) }, text.slice(end).trimStart()];
+}
+
 /**
- * Post in a call's chat from a tool, which has no channel of its own: straight there when the voice channel is one of
- * the bot's channels, else it waits for the call's next speech event (whose channel it is). true, or "soon". `waits`
- * false (a text channel, which no speech event comes from): a refused post is false, and the voice says it itself.
+ * A tool can send directly only in the bot's channels. Otherwise the next speech event can reply in the call.
+ * Send one part at a time so a refusal leaves just the unsent suffix in one outbox slot. Text chats have no speech.
  */
-export async function postInCall(ctx: Ctx, guild: string, channel: string, message: Message, waits = true): Promise<boolean | "soon"> {
-  try {
-    await ctx.discord.send(channel, message);
-    return true;
-  } catch {
-    if (!waits) return false;
-    await queuePost(ctx, guild, channel, message, Date.now());
-    return "soon";
+export async function postInCall(ctx: Ctx, guild: string, channel: string, message: Message, via: "tool" | "speech" | "text" = "tool"): Promise<boolean | "soon"> {
+  while (true) {
+    const [part, rest] = postPart(message);
+    try {
+      if (via === "speech") await ctx.reply(part);
+      else await ctx.discord.send(channel, part);
+    } catch (error) {
+      if (via === "text") return false;
+      if (via === "speech" && !isBusy(error)) throw error;
+      await queuePost(ctx, guild, channel, message, Date.now());
+      return "soon";
+    }
+    if (!rest) return true;
+    message = rest;
   }
 }
 
