@@ -109,7 +109,7 @@ export type OpsEventKind =
   | "alarms_repaired"
   // Paid credits (src/app/purchases.ts): CREDIT_SKUS names an id Discord doesn't list with its product's type, so that
   // product's purchases are held (which, and what Discord said); a purchase event given up after failing its every try.
-  | "credit_skus_wrong" | "purchase_event_abandoned" | "stripe_event_abandoned" | "stripe_dispute_clawback"
+  | "credit_skus_wrong" | "purchase_event_abandoned" | "stripe_reconcile_failed" | "stripe_event_abandoned" | "stripe_dispute_clawback"
   | "stripe_plan_canceled" // A refund or dispute stopped future plan payments.
   | "stripe_partial_refund" // Part of a payment and its credits were returned.
   | "stripe_dispute_closed" // The dispute result and the credits and debt restored.

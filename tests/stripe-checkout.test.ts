@@ -12,6 +12,7 @@ import { CreditLedger, historyKind } from "../src/app/credit-ledger.ts";
 import { Purchases } from "../src/app/purchases.ts";
 import { resolveDbPlanTier } from "../src/app/tier-gates.ts";
 import { ownerBuyRow, microOfCredits, parseCreditSkus } from "../src/app/credit-skus.ts";
+import { classOf, detect } from "../src/ops/watcher.ts";
 import { moneyReport } from "../src/ops/money.ts";
 import { supportTools } from "../src/ops/support.ts";
 import { ApiError } from "../src/api/http.ts";
@@ -386,10 +387,36 @@ describe("Stripe checkout in Postgres", () => {
     assert.equal((await db.query("select done_at from credit_events where key='stripe:evt_later'")).rows[0].done_at, null);
   });
 
+  it("reports failed Stripe polls until a clean empty poll", async t => {
+    missed = [];
+    const findings = async () => (await detect(db)).filter(f => f.check === "stripe_reconcile");
+    const failures = async () => (await db.query("select detail from ops_events where kind='stripe_reconcile_failed' order by id")).rows;
+    const state = async () => JSON.parse((await db.query("select value from ops_state where key='stripe_reconcile'")).rows[0].value);
+    await stripe.reconcileRecent();
+    assert.equal((await state()).ok, true);
+    assert.deepEqual(await failures(), []);
+    const list = t.mock.method(client, "listEvents");
+    for (const status of [401, 403]) {
+      list.mock.mockImplementationOnce(async () => { throw new StripeApiError(status, { message: "Invalid Bearer sensitivefixture" }); });
+      await assert.rejects(stripe.reconcileRecent(), /list_events/);
+      const detail = { ok: false, failures: { list_events: { count: 1, error: `HTTP ${status}: Invalid Bearer [removed]` } } };
+      assert.deepEqual((await failures()).at(-1)?.detail, detail);
+      assert.deepEqual(await state(), detail);
+      const open = await findings();
+      assert.equal(open.length, 1);
+      assert.equal(classOf(open[0]), "platform_fault");
+      assert.deepEqual(open[0].detail, detail);
+    }
+    await stripe.reconcileRecent();
+    assert.equal((await state()).ok, true);
+    assert.equal((await failures()).length, 2);
+    assert.deepEqual(await findings(), []);
+  });
+
   it("abandons a persistently failing Stripe event after its thirtieth attempt", async () => {
     const broken = event("checkout.session.completed", { ...pack(owner, "broken", "card"), payment_intent: null });
     await db.query("insert into credit_events(key,type,data,tries) values($1,$2,$3,29)", ["stripe:" + broken.id, broken.type, JSON.stringify(broken)]);
-    await stripe.reconcileRecent();
+    await assert.rejects(stripe.reconcileRecent(), /retry_event/);
     const row = (await db.query("select tries,done_at,error from credit_events where key=$1", ["stripe:" + broken.id])).rows[0];
     assert.equal(row.tries, 30);
     assert.ok(row.done_at && row.error);
@@ -484,6 +511,10 @@ describe("Stripe checkout in Postgres", () => {
     assert.equal((await call(failure, signature(failure))).status, 500);
     assert.deepEqual(sent, [[{ kind: "purchases_reconcile" }, { delaySeconds: 10 }]]);
     assert.equal((await db.query("select tries from credit_events where key='stripe:evt_transient'")).rows[0].tries, 1);
+    offers.set("charges/ch_fetch", { id: "ch_fetch", payment_intent: "pi_foreign", amount: 999 });
+    await db.query("update credit_events set next_at=now() where key='stripe:evt_transient'");
+    await stripe.reconcileRecent();
+    assert.ok((await db.query("select done_at from credit_events where key='stripe:evt_transient'")).rows[0].done_at);
   });
 
   it("passes STRIPE_PORTAL_CONFIGURATION through createPortal and preserves pack and Plus credits on upgrade", async () => {
@@ -983,6 +1014,9 @@ describe("Stripe checkout in Postgres", () => {
       const { rows: [deferred] } = await db.query("select tries,next_at from credit_events where key=$1", ["stripe:" + replay.id]);
       assert.equal(deferred.tries, 0);
       assert.equal(deferred.next_at.getTime(), (await a.state()).cancel_next_at.getTime());
+      await db.query("update credit_events set next_at=now() where key=$1", ["stripe:" + replay.id]);
+      await stripe.reconcileRecent();
+      assert.equal((await db.query("select next_at from credit_events where key=$1", ["stripe:" + replay.id])).rows[0].next_at.getTime(), deferred.next_at.getTime());
       assert.equal(a.cancels().length, 1);
       const delay = async () => Number((await db.query(
         "select extract(epoch from cancel_next_at-now()) as seconds from credit_subscriptions where subscription=$1", [a.sub])).rows[0].seconds);
@@ -992,16 +1026,16 @@ describe("Stripe checkout in Postgres", () => {
       await db.query("update credit_purchases set ends_at=now()-interval '1 second' where subscription=$1", [c.sub]);
       stripeErrors.set("GET events", { status: 503, code: "unavailable" });
       try {
-        await stripe.reconcileRecent();
+        await assert.rejects(stripe.reconcileRecent(), /list_events.*cancel_retry/);
         assert.equal((await a.state()).cancel_attempts, 2);
         assert.ok(await delay() > 230 && await delay() <= 240);
         assert.equal(b.cancels().length, 1);
         assert.ok((await c.state()).ended_at);
-        await stripe.reconcileRecent();
+        await assert.rejects(stripe.reconcileRecent(), /list_events/);
         assert.equal(a.cancels().length, 2);
         assert.deepEqual(await a.ops("stripe_action_failed"), [{ action: "cancel", subscription: a.sub, status: 403, code: "permission_denied" }]);
         await db.query("update credit_subscriptions set cancel_attempts=12,cancel_next_at=now() where subscription=$1", [a.sub]);
-        await stripe.reconcileRecent();
+        await assert.rejects(stripe.reconcileRecent(), /list_events.*cancel_retry/);
         assert.ok(await delay() > 21590 && await delay() <= 21600);
       } finally {
         stripeErrors.delete(key);
@@ -1033,6 +1067,9 @@ describe("Stripe checkout in Postgres", () => {
         const { rows: [row] } = await db.query(`select tries,error,done_at,received_at,extract(epoch from next_at-now()) as delay
           from credit_events where key=$1`, [key]);
         assert.equal(row.tries, 31);
+        await db.query("update credit_events set next_at=now() where key=$1", [key]);
+        await stripe.reconcileRecent();
+        assert.equal((await db.query("select tries from credit_events where key=$1", [key])).rows[0].tries, 32);
         assert.equal(row.done_at, null);
         assert.ok(Number(row.delay) > 3590 && Number(row.delay) <= 3600);
         assert.equal(row.error, pendingGrant ? "Its credits are still being granted" : "Original Stripe payment has not been recorded");
