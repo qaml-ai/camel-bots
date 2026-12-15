@@ -280,7 +280,7 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
   // testServer: a bot in no server, so the made-up one (docs/test-server-copy.md).
   // inDiscord: on Camel's app, with no page yet (camelBot's Activities are off on this node).
-  assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null,
+  assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["NOTES.md", "bot.ts"], notes: "# Notes\n", status: "draft", app: null,
     inDiscord: { opens: false, app: "camelBot", nothingToSetUp: true, firstPage: null, pages: "none: it needs a page first (work_on_bot)", camelBotOff: true },
     testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." } });
   const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
@@ -441,7 +441,7 @@ test("results stay small: problems, ignored files, files, versions and log lines
   const lines = saved.value.split("\n").slice(1);
   assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^bad\d+\.ts: Not UTF-8 text/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
   const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
-  assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);
+  assert.deepEqual([opened.files.length, opened.moreFiles], [200, 13]);
   camelRun.commitRepo(diceRepo, { "bot.ts": initial });
   // Saved, a bot never released says so (#215): no version runs live.
   const clean = (await managerSave(dice.id)).value;

@@ -16,10 +16,10 @@ await db.query("insert into users (id, name) values ('u1', 'Ana')");
 await db.query("insert into app_bots (bot, owner) values ('bnew', 'u1')");
 
 test("a bot never saved has the template as its saved code; camelRun not answering is a 503, not a crash", async () => {
-  assert.deepEqual(await drafts.saved("bnew"), { files: { "bot.ts": TEMPLATE }, snapshot: null, commit: null });
+  assert.deepEqual(await drafts.saved("bnew"), { files: { "NOTES.md": "# Notes\n", "bot.ts": TEMPLATE }, snapshot: null, commit: null });
   const { commit } = await drafts.write("bnew", [{ path: "bot.ts", content: "export default {};" }], { message: "save" });
   assert.ok(commit);
-  assert.deepEqual((await drafts.saved("bnew")).files, { "bot.ts": "export default {};" });
+  assert.deepEqual((await drafts.saved("bnew")).files, { "NOTES.md": "# Notes\n", "bot.ts": "export default {};" });
   camelRun.down("GET", /\/v2\/repos\/repo_\w+\/read-all$/);
   await assert.rejects(drafts.saved("bnew"), (error: { status?: number; code?: string }) => error.status === 503 && error.code === "source_unavailable");
   camelRun.heal();

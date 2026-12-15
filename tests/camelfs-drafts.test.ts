@@ -227,14 +227,28 @@ test("Drafts backed by CamelFS repos collapses draft/saved/live to HEAD + live c
   await db.query("insert into discord_bots (bot, name) values ('b_cfs1', 'mochi')");
   await db.query("insert into app_bots (bot, owner) values ('b_cfs1', '100000000000000001')");
 
-  // Before repo creation, saved() returns TEMPLATE.
-  assert.deepEqual((await drafts.saved("b_cfs1")).files, { [ENTRY]: TEMPLATE });
+  // Before provisioning, reads show the same files as the first commit.
+  const starter = { "NOTES.md": "# Notes\n", [ENTRY]: TEMPLATE };
+  assert.deepEqual((await drafts.saved("b_cfs1")).files, starter);
+  const listed = await drafts.listFiles("b_cfs1");
+  assert.equal((await drafts.readFile("b_cfs1", "NOTES.md"))?.content, starter["NOTES.md"]);
+  assert.equal(await drafts.repoIdOf("b_cfs1"), null);
   assert.equal(await drafts.unsaved("b_cfs1"), false);
 
   // ensureRepo creates and seeds a CamelFS repo and stores app_bots.repo_id.
   const repoId = await drafts.ensureRepo("b_cfs1");
   assert.equal(await drafts.repoIdOf("b_cfs1"), repoId);
   assert.equal(await drafts.ensureRepo("b_cfs1"), repoId); // idempotent
+  assert.deepEqual((await drafts.read("b_cfs1")).files, starter);
+  assert.deepEqual(await drafts.listFiles("b_cfs1"), listed);
+  assert.equal(cfs.repos.get(repoId)!.seq, 1);
+
+  // An existing repo without notes stays that way when reopened.
+  await drafts.removeFile("b_cfs1", "NOTES.md");
+  const head = await drafts.headCommit("b_cfs1");
+  assert.deepEqual(await drafts.glance("b_cfs1", { files: 10, notesBytes: 100 }), { files: [ENTRY], notes: null });
+  assert.equal(await drafts.readFile("b_cfs1", "NOTES.md"), null);
+  assert.equal(await drafts.headCommit("b_cfs1"), head);
 
   // Write a file -> HEAD advances immediately and saved() reflects HEAD with no separate save step.
   const v1Code = "export const manifest = { name: 'v1' };";
