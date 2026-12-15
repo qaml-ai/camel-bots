@@ -98,16 +98,21 @@ export function personWords(prompt: string | undefined): string | null {
   let rest = prompt;
   for (let found = LEAD_BLOCK.exec(rest); found; found = LEAD_BLOCK.exec(rest)) rest = rest.slice(found[0].length);
   rest = rest.trim();
-  return rest ? rest.slice(0, 8_000) : null;
+  // The message limit applies to the person's text. Keep the upload metadata appended after it intact.
+  const attached = rest.search(/(?:^|\n\n)(?:<attached>|Attachments in workspace:)\n/);
+  if (attached >= 0) return rest.slice(0, attached).slice(0, 8_000) + rest.slice(attached);
+  return rest.slice(0, 8_000) || null;
 }
+
+const briefBody = (words: string | null, task: string) =>
+  (words ? `Their words:\n${words}\n\n` : "") + `camel-builder's brief:\n${task}`;
 
 /** The brief as the manager agent gets it: which bot, who asked (their role), their words, then camel-builder's brief. */
 export function managerBrief(input: { bot: string; person: { id: string; name: string }; owner: boolean; words: string | null; task: string }): string {
   return [
     `Your bot: ${input.bot} (pass bot: "${input.bot}").`,
     `From ${input.person.name} (Discord user ${input.person.id}, ${input.owner ? "the bot's owner" : "a collaborator on it"}), through their camel-builder.`,
-    ...(input.words ? [`Their words:\n${input.words}`] : []),
-    `camel-builder's brief:\n${input.task}`,
+    briefBody(input.words, input.task),
   ].join("\n\n");
 }
 
@@ -192,6 +197,8 @@ export interface ManagersConfig {
   managerToolsUrl?: string;
   /** Ensure the bot has a CamelFS repository and return its `repoId`. */
   ensureRepo: (bot: string) => Promise<string>;
+  /** Copy builder uploads into the bot repo and return the prompt with manager-local references. */
+  prepareAttachments?: (bot: string, builderAgent: string, prompt: string) => Promise<string>;
   /** Read the current CamelFS HEAD commit SHA for `bot` (for recording brief `base_commit` / `end_commit`). */
   headCommit?: (bot: string) => Promise<string | null>;
   sendNotice: (notice: ManagerNotice) => Promise<void>;
@@ -434,8 +441,18 @@ export class BotManagers {
         await db.query("update manager_briefs set base_commit = coalesce(base_commit, $2) where id = $1", [brief.id, baseCommit]).catch(() => {});
       }
 
+      // Wait for this brief's turn before changing HEAD. Save the rewritten prompt for delivery retries.
+      let prompt: string = brief.prompt;
+      if (this.config.prepareAttachments && prompt.includes("uploads/")) {
+        const body = briefBody(brief.words, brief.task);
+        if (prompt.endsWith(body)) {
+          const prepared = await this.config.prepareAttachments(brief.bot, brief.builder_agent, body);
+          prompt = prompt.slice(0, -body.length) + prepared;
+          await db.query("update manager_briefs set prompt = $2 where id = $1", [brief.id, prompt]);
+        }
+      }
       const run = await this.v2Call<V2Run>("POST", `/agents/${encodeURIComponent(brief.agent)}/runs`, {
-        prompt: brief.prompt,
+        prompt,
         actor: brief.person,
         idempotencyKey: brief.request,
         // Always "queue": preserves per-bot FIFO ordering and is mandatory whenever spendLimitUsd is set.

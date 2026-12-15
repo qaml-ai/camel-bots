@@ -14,6 +14,8 @@ import { LocalWorkerdExec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { BotConfig } from "../src/app/bot-config.ts";
+import { BuilderV2 } from "../src/app/builder-v2.ts";
+import { attachedBlock } from "../src/shared/attached.ts";
 import { Builder, BUILDER_INSTRUCTIONS, builderInstructions, sharedCollaboratorNote, sharedOpenNote, sharedSent } from "../src/api/builder.ts";
 import { Sharing } from "../src/api/sharing.ts";
 import { WORKER_TOOLS } from "../src/api/bot-workers.ts";
@@ -1140,6 +1142,59 @@ test("a compaction failure and a placeholder each notify the requester while a b
   await call("open_bot", { bot }, builders.ana);
   assert.equal(await openBotOf("ana"), bot);
   assert.equal((await db.query("select count(*)::int as n from manager_briefs where bot = $1", [bot])).rows[0].n, 3);
+  await api("ana", "DELETE", `/api/bots/${bot}`);
+});
+
+test("work_on_bot copies web and DM uploads into the manager's repo and flags missing files", async () => {
+  const bot = (await call("create_bot", { name: "brief-files", description: "Read screenshots" }, builders.ana)).value.bot.id;
+  const source = (await BuilderV2.getState(camelRun.v2Tenant, builders.ana.agent, camelRun.fetch)).repoId!;
+  const repo = camelRun.repos.get(await repoIdOf(bot))!;
+  const send = async (words: string, task: string) =>
+    (await call("work_on_bot", { bot, task }, builders.ana, { run: runOf("ana", words) })).value;
+  const finish = async ({ agentId, brief }: { agentId: string; brief: string }) => {
+    const manager = camelRun.agent(agentId)!;
+    assert.equal(manager.body.repoId, repo.repoId);
+    await until(() => manager.requests.has(brief), "brief dispatched");
+    const prompt = manager.prompts.at(-1)!.text;
+    endBrief(agentId, brief, { summary: "Reviewed", saved: false, checks: "passed", questions: [] });
+    await until(async () => (await briefOf(brief)).state === "delivered", "review delivered");
+    return prompt;
+  };
+  const path = "uploads/web/14fe1a0b-shot.jpg";
+  const shot = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const commit = camelRun.writeRepoFile(source, path, shot);
+  camelRun.writeRepoFile(source, path, "changed since the message");
+  const block = (file: string) => attachedBlock([{ path: `/workspace/${file}`, name: "shot.jpg", contentType: "image/jpeg", size: shot.length }], true)
+    + `\nWorkspace attachment "${file}" at commit ${commit} (image/jpeg, 4 bytes).`;
+  const head = repo.head;
+  const plain = await send("Make it blue", "Update the theme");
+  const queued = await send(`${"x".repeat(8_000)}\n\n${block(path)}`, `Use ${path}.`);
+  assert.equal(repo.head, head, "a queued brief must not change the running manager's workspace");
+  assert.ok((await finish(plain)).endsWith("Their words:\nMake it blue\n\ncamel-builder's brief:\nUpdate the theme"));
+  const prompt = await finish(queued);
+  assert.ok(prompt.includes(`Their words:\n${"x".repeat(8_000)}\n\n<attached>`));
+  assert.equal(repo.commits.get(repo.head)!.get(path)?.base64, shot.toString("base64"));
+  assert.ok(prompt.includes(`Workspace attachment "${path}" at commit ${repo.head}`));
+  assert.ok(!prompt.includes(commit));
+
+  const missing = "uploads/web/12345678-gone.jpg";
+  const failed = await finish(await send(block(missing), `Read /workspace/${missing}`));
+  assert.match(failed, /unavailable to the manager/i);
+  assert.doesNotMatch(failed, /in your workspace|Workspace attachment|uploads\/web/);
+
+  const dm = "uploads/dm_1234567890abcdef12345678/photo.png";
+  const code = "uploads/web/01234567-example.ts";
+  camelRun.writeRepoFile(source, dm, shot);
+  camelRun.writeRepoFile(source, code, "sample, not bot code");
+  const mixed = await finish(await send(`Attachments in workspace:\n/workspace/${dm}`, `See also \`${code}\` and ${missing}.`));
+  const files = repo.commits.get(repo.head)!;
+  assert.equal(files.get(dm)?.base64, shot.toString("base64"));
+  assert.equal(files.has(code), false);
+  assert.equal(files.get(code + ".attachment")?.content, "sample, not bot code");
+  assert.ok(mixed.includes(code + ".attachment"));
+  assert.match(mixed, /unavailable to the manager.*gone\.jpg/);
+  assert.ok(!mixed.includes(missing));
+
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
 

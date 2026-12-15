@@ -803,6 +803,7 @@ export class Builder {
       ...(config.camelRun.fetch ? { v2Fetch: config.camelRun.fetch } : {}),
       managerToolsUrl,
       ensureRepo: bot => this.drafts.ensureRepo(bot),
+      prepareAttachments: (bot, agent, prompt) => this.managerAttachments(bot, agent, prompt),
       headCommit: bot => this.drafts.headCommit(bot).catch(() => null),
       dayUsed: person => this.dayUsedFor(person),
       sendNotice: notice => this.sendManagerNotice(notice),
@@ -3415,6 +3416,46 @@ export class Builder {
       builderAgent: caller.agent, builderRequest: builderRequest ?? null, task, words, callKey: key,
     });
     return { bot: found, sentTo: "manager", agentId: brief.agent, brief: brief.id, ...(queuedBehind ? { queuedBehind } : {}), next: sharedSent(found.name, queuedBehind) };
+  }
+
+  /** Only builder upload paths, whether in the person's attachment list or quoted in work_on_bot's task. */
+  private async managerAttachments(bot: string, agent: string, prompt: string): Promise<string> {
+    // Match whole paths, allowing a sentence-ending period after a path in prose.
+    const upload = /(?<![\w./\\-])(?:\/workspace\/)?(uploads\/(?:web\/[a-f0-9]{8}-|dm_[\w-]+\/)[\w-][\w.-]*?)(?=\.(?:\s|$)|[^\w./\\-]|$)/g;
+    const verified = /Workspace attachment "(?:\/workspace\/)?(uploads\/[^"\n]+)" at commit ([a-f0-9]+) \([^\n]*?, \d+ bytes\)\./g;
+    const paths = new Set(Array.from(prompt.matchAll(upload), match => match[1]));
+    if (!paths.size) return prompt;
+    const commits = new Map<string, string>();
+    for (const [, path, commit] of prompt.matchAll(verified)) {
+      if (!commits.has(path)) commits.set(path, commit);
+    }
+    const copied = new Map<string, { path: string; commit: string }>();
+    const builder = await this.v2ForAgent(agent).catch(() => undefined);
+    const repo = await this.drafts.ensureRepo(bot).catch(() => undefined);
+    // Keep only one file's bytes in memory at a time. A failed copy mustn't block the rest of the brief.
+    for (const source of [...paths].slice(0, PICTURE_LIMITS.files)) {
+      if (!builder || !repo) break;
+      try {
+        const { data } = await builder.read(`/workspace/${source}`, PICTURE_LIMITS.fileBytes, commits.get(source));
+        // The manager's workspace is also the bot's source tree. Don't make attached code part of the build.
+        let path = source;
+        try { filePath(source); path += ".attachment"; } catch {}
+        const { commit } = await this.drafts.repoClient.write(repo, {
+          puts: [{ path, base64: data.toString("base64") }], message: "Builder attachment",
+        });
+        copied.set(source, { path, commit });
+      } catch { /* Report this file as unavailable below. */ }
+    }
+    const unavailable = (source: string) => `[Attachment unavailable to the manager: ${source.split("/").at(-1)}]`;
+    const prepared = prompt
+      .replace(verified, (line, source, commit) => {
+        const file = copied.get(source);
+        return file ? line.replace(`at commit ${commit}`, `at commit ${file.commit}`) : unavailable(source);
+      })
+      .replace(/<attached>\nThe person attached [^\n]+/g, "<attached>\nAttachments:")
+      .replaceAll("Attachments in workspace:", "Attachments:")
+      .replace(upload, (_, source) => copied.get(source)?.path ?? unavailable(source));
+    return copied.size ? `${prepared}\n\nUse read with the relative paths above to open available attachments.` : prepared;
   }
 
   /**
