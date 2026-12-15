@@ -411,6 +411,94 @@ test("20-21. post_in_chat: waiting for the call's next speech when the voice cha
   } finally { rig.close(); }
 });
 
+test("post_in_chat accepts detailed steps and splits longer posts at paragraphs, lines and spaces on either route", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    ok(await rig.speech("mochi, post the steps", { user: ada }));
+    // Tool events in the rig bypass the model's schema check. Check the schema the model actually receives too.
+    const tool = rig.version.manifest.tools!.find(tool => tool.name === "post_in_chat")!;
+    const { text } = tool.input.properties as { text: { maxLength: number; description: string } };
+    assert.equal(text.maxLength, 16_000);
+    assert.match(tool.description, /split/i);
+    assert.match(text.description, /16000/);
+    const steps = "**Instructions**\n" + "1. Mix the flour and eggs gently.\n".repeat(50).trim();
+    const single = await callTool(rig, "post_in_chat", { text: steps });
+    assert.deepEqual(result(single), { posted: true });
+    assert.deepEqual(sends(single, IDS.lounge).map(call => textOf(call.args[1])), [steps]);
+
+    // Each part also has less preferable breaks that would fit in the previous message.
+    const parts = ["A".repeat(1_100), "2. Stir\n" + "B".repeat(1_100), "3. Bake " + "C".repeat(1_100), "D".repeat(1_100) + " @everyone"];
+    const post = parts[0] + "\n\n" + parts[1] + "\n" + parts[2] + " " + parts[3];
+    const expected = parts.map(part => part.replace(/@/g, "@\u200b"));
+    rig.exec("delete from core_cooldowns");
+    const direct = await callTool(rig, "post_in_chat", { text: post });
+    assert.deepEqual(result(direct), { posted: true });
+    assert.deepEqual(sends(direct, IDS.lounge).map(call => textOf(call.args[1])), expected);
+    assert.equal(result(await callTool(rig, "post_in_chat", { text: "again" })).posted, false);
+
+    rig.exec("delete from core_cooldowns");
+    const unbroken = await callTool(rig, "post_in_chat", { text: "x".repeat(1_900) + "\t " + "y".repeat(2_100) });
+    assert.deepEqual(sends(unbroken).map(call => textOf(call.args[1])), ["x".repeat(1_900), "y".repeat(1_900), "y".repeat(200)]);
+
+    rig.exec("delete from core_cooldowns");
+    rig.refuse.set(IDS.lounge, "this bot isn't added to the channel");
+    const queued = await callTool(rig, "post_in_chat", { text: post });
+    assert.deepEqual(result(queued), { posted: "soon" });
+    assert.equal(sends(queued).length, 1);
+    assert.deepEqual(replies(await rig.speech("thanks")), expected);
+    assert.equal(callRow(rig)?.outbox, "");
+  } finally { rig.close(); }
+});
+
+test("post_in_chat counts neutralized mentions, keeps emoji intact and resumes after the last successful send", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    ok(await rig.speech("mochi, post this", { user: ada }));
+    rig.discordActionCap = 1;
+    const text = "x".repeat(1_899) + "🎂" + "@".repeat(2_500);
+    const direct = await callTool(rig, "post_in_chat", { text });
+    assert.deepEqual(result(direct), { posted: "soon" });
+    assert.equal(sends(direct).length, 2, "stop at the first failed send");
+    rig.discordActionCap = 200;
+    rig.exec("delete from core_cooldowns");
+    rig.refuse.set(IDS.lounge, "this bot isn't added to the channel");
+    assert.deepEqual(result(await callTool(rig, "post_in_chat", { text: "next post" })), { posted: "soon" });
+    rig.refusals.set("reply", "Discord rate limited this; try it again later");
+    const busy = await rig.speech("still busy");
+    assert.equal(busy.calls.filter(call => call.method === "reply").length, 1);
+    rig.refusals.clear();
+    const parts = [textOf(sends(direct)[0]!.args[1]), ...replies(await rig.speech("free"))];
+    assert.equal(parts.pop(), "next post");
+    assert.equal(parts.join(""), text.replace(/@/g, "@\u200b"));
+    for (const part of parts) {
+      assert.ok(part.length > 0 && part.length <= 2_000);
+      assert.doesNotMatch(part, /[\ud800-\udfff]/u);
+      assert.doesNotMatch(part, /@(?!\u200b)/);
+    }
+    assert.equal(callRow(rig)?.outbox, "");
+  } finally { rig.close(); }
+});
+
+test("post_in_chat keeps five whole posts even when their combined JSON exceeds one SQL call", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(["voice"], pool);
+  try {
+    inCall(rig);
+    ok(await rig.speech("mochi, post this", { user: ada }));
+    rig.refuse.set(IDS.lounge, "this bot isn't added to the channel");
+    const posts = Array.from({ length: 6 }, (_, i) => String(i) + "@".repeat(15_999));
+    for (const text of posts) {
+      rig.exec("delete from core_cooldowns");
+      assert.deepEqual(result(await callTool(rig, "post_in_chat", { text })), { posted: "soon" });
+    }
+    const sent = replies(await rig.speech("thanks"));
+    assert.ok(sent.every(part => part.length > 0 && part.length <= 2_000));
+    assert.equal(sent.join(""), posts.slice(1).join("").replace(/@/g, "@\u200b"));
+    assert.equal(callRow(rig)?.outbox, "");
+  } finally { rig.close(); }
+});
+
 test("23. Text replies: the voice agent, streamed, one conversation a channel, a cheap path; off in settings or in code; the budget line once a channel; busy turns", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(["voice"], pool);
   try {

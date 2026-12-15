@@ -38,7 +38,8 @@ export const TEXT_COOLDOWN_MS = 3_000;
 export const CONTEXT_TOKENS = 20_000;
 /** post_in_chat once this often per server; a post waiting for the call's next speech is dropped after OUTBOX_MS. */
 export const POST_COOLDOWN_MS = 10_000;
-export const POST_CHARS = 1_500;
+// One queued post must fit a 128 KiB ctx.sql call even when JSON escaping twice costs 7 characters per input character.
+export const POST_CHARS = 16_000;
 export const OUTBOX_MS = 10 * MINUTE;
 export const OUTBOX_MAX = 5;
 /** The how-to line once this often per server. */

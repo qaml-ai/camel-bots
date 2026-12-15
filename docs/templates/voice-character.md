@@ -292,7 +292,7 @@ is used instead.
 | `remember` | “Save a short note about the person who asked, from what they said about themselves. Pass their name exactly as it follows "asked by".” | `asker`, `note` (200 characters) | Saves a note about the asker (section 7). Off in settings: `{ saved: false, why: "This server has memory turned off." }` |
 | `recall` | “Read what you saved about the person who asked. Pass their name exactly as it follows "asked by".” | `asker` | Their notes, newest first (30 at most) |
 | `forget` | “Forget what you saved about the person who asked: one note (a few of its words), or all of it. Pass their name as it follows "asked by".” | `asker`, `note` (optional), `all` (optional) | Deletes the matching notes, says how many |
-| `post_in_chat` | “Post in the call's text chat: links, lists, recipes, steps, anything better read than heard. Then say you put it in the chat.” | `text` (1,500 characters) | Posts in the call's chat, no pings, at most once every 10 seconds a server |
+| `post_in_chat` | “Post links, lists, recipes or steps in the call's text chat. Long posts are split into messages. Then say you put it in the chat.” | `text` (16,000 characters) | Posts in the call's chat, no pings, at most once every 10 seconds a server |
 | `keep_score` | “Keep score in a voice game: start it with its players, give or take points, read the scores, or end it and post the final scores.” | `action` (`start`, `point`, `scores`, `end`), `game`, `players`, `player`, `points` (-10 to 10, 1 by default) | One game a server at a time; returns the scores as one spoken line (“Ana 3, Ben 2”); `end` posts the scoreboard card |
 | `leave_call` | “Leave the voice call when people there ask you to go.” | none | `ctx.voice.leave(guild)` (camel then keeps it out for 10 minutes) |
 
@@ -309,6 +309,11 @@ channels). Otherwise the post waits in the outbox and goes out on the next speec
 the voice channel. The tool then answers `{ posted: "soon" }`, and the voice says “I'll put it in the chat.” In an
 active call the next speech comes within seconds. A post still waiting after 10 minutes is dropped. From a text chat,
 `post_in_chat` answers `{ posted: false, why: "You're in a text chat. Write it in your answer." }`.
+
+`post_in_chat` neutralizes mentions before measuring the text. Posts over 2,000 characters go out in order, split at
+paragraphs, then lines, then spaces. One post uses one cooldown and at most one outbox slot. If delivery stops partway
+through, only the unsent text waits. The 16,000-character limit keeps a post within one 128 KiB SQL call even after
+JSON escaping for both the outbox and the call.
 
 ### Cards
 
@@ -517,7 +522,7 @@ outbox is read.
   `last_addressed_at` when `event.addressed`; a new call starts it at the call's start). It leaves a quiet call when
   `event.addressed` is false and `last_addressed_at` is older than **Leaves a quiet call after**. No Discord call, no AI. Only when the stored call is over 2 minutes
   quiet or in another channel does it ask `ctx.voice.list()` whether this is a new call (then the call-start work).
-  Notes add one insert and one timer move. A due outbox post, a due line or a quiet-call leave adds its one action.
+  Notes add one insert and one timer move. Outbox posts add one action per message. A due line or a quiet-call leave adds one action.
 - **A speech from someone ignored** (their first words in a call, before the ignore list reached it): nothing is kept,
   and the ignore list is applied at once with a join to its own channel.
 

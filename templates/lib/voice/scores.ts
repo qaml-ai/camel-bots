@@ -59,7 +59,7 @@ export async function keepScore(args: Record<string, unknown>, guild: string, ct
   const board = scoreboard(game.name, ranked(scores), game.channel_id, game.started_at, now);
   // Only a voice channel's chat can wait for the call's next speech: a text channel's would wait for nothing.
   const waits = (await callIn(ctx, guild))?.channel === game.channel_id;
-  return { ended: game.name, scores: spoken(scores), posted: await postInCall(ctx, guild, game.channel_id, board, waits) };
+  return { ended: game.name, scores: spoken(scores), posted: await postInCall(ctx, guild, game.channel_id, board, waits ? "tool" : "text") };
 }
 
 /** The final scores, most first: medals for the first three who scored, the winner (or a tie), when and where it was played. */

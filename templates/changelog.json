@@ -905,6 +905,20 @@
       ],
       "data": false,
       "summary": "Bots that run out of AI now say when it really comes back, not \"tomorrow\" or \"at midnight\", and moderation, help desk and ticket bots try their AI again every hour instead of waiting until midnight."
+    },
+    {
+      "version": 36,
+      "kind": "normal",
+      "files": [
+        "lib/voice/calls.ts",
+        "lib/voice/config.ts",
+        "lib/voice/scores.ts",
+        "lib/voice/speech.ts",
+        "lib/voice/store.ts",
+        "lib/voice/tools.ts"
+      ],
+      "data": false,
+      "summary": "Voice bots now split long posts into several messages in the call's text chat."
     }
   ]
 }
