@@ -66,6 +66,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   agent_turns: "platform_fault",
   /** A node can't configure camelRun's end-user credits (it serves, and keeps trying). */
   end_user_credits: "platform_fault",
+  stripe_reconcile: "platform_fault",
   inbox_backlog: "platform_fault",
   inbox_retries: "platform_fault",
   inbox_dropped: "platform_fault",
@@ -414,6 +415,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
     ["smoke_skipped", () => smokeSkipped(db)],
     ["agent_turns", () => agentTurns(db)],
     ["end_user_credits", () => endUserCredits(db)],
+    ["stripe_reconcile", () => stripeReconcile(db)],
     ["builder", () => builder(db)],
     ["http_5xx", () => http5xx(db)],
     ["funnel", () => funnel(db)],
@@ -556,6 +558,17 @@ async function endUserCredits(db: Db): Promise<Finding[]> {
     key: "end_user_credits:unconfigured", check: "end_user_credits", severity: "critical",
     summary: `${failing.length} node${failing.length === 1 ? "" : "s"} could not configure camelRun's end-user credits (still trying; latest: ${clip(String(failing[0].detail?.error ?? "unknown"), 160)})`,
     detail: { nodes: failing.map(row => row.node), attempts: failing.map(row => row.detail?.attempt ?? null) },
+  }];
+}
+
+async function stripeReconcile(db: Db): Promise<Finding[]> {
+  const outcome = await external<{ ok: boolean; failures: Record<string, { count: number; error: string }> }>(db, "stripe_reconcile");
+  if (!outcome || outcome.ok) return [];
+  const steps = Object.entries(outcome.failures).map(([name, f]) => `${name} (${f.count}): ${f.error}`);
+  return [{
+    key: "stripe_reconcile:failed", check: "stripe_reconcile", severity: "critical",
+    summary: "Stripe reconciliation failed: " + clip(steps.join(", "), 240),
+    detail: outcome,
   }];
 }
 

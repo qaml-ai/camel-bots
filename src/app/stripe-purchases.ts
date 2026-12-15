@@ -1654,11 +1654,17 @@ export class StripePurchases {
   }
 
   async reconcileRecent(options: { lookbackMs?: number; nowMs?: number } = {}) {
+    const failures: Record<string, { count: number; error: string }> = {};
     const step = async (name: string, work: () => Promise<void>, subscription?: string) => {
       try {
         await work();
       } catch (error) {
-        console.error(JSON.stringify({ type: "stripe_" + name + "_failed", subscription, error: scrub(error) }));
+        // attempt() rethrows even after scheduling an expected retry.
+        if (error instanceof StripeWaitError || error instanceof StripeCancelPending) return;
+        const message = error instanceof StripeApiError ? `HTTP ${error.status}: ${scrub(error)}` : scrub(error);
+        const failure = failures[name] ??= { count: 0, error: message };
+        failure.count++;
+        console.error(JSON.stringify({ type: "stripe_" + name + "_failed", subscription, error: message }));
       }
     };
     const retryDue = async () => {
@@ -1728,5 +1734,16 @@ export class StripePurchases {
         });
       }, row.subscription);
     });
+
+    const steps = Object.entries(failures);
+    const outcome = { ok: !steps.length, failures };
+    await transaction(this.db, async sql => {
+      await sql.query(`insert into ops_state (key,value) values ('stripe_reconcile',$1)
+        on conflict (key) do update set value=excluded.value,updated_at=clock_timestamp()`, [JSON.stringify(outcome)]);
+      if (!outcome.ok) await writeOpsEvent(sql, "stripe_reconcile_failed", null, outcome, this.options.node ?? null);
+    });
+    if (!outcome.ok) {
+      throw new Error("Stripe reconciliation failed: " + steps.map(([name, f]) => `${name} (${f.count})`).join(", "));
+    }
   }
 }
