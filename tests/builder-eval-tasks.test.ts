@@ -123,7 +123,7 @@ const answering = setInterval(() => {
 answering.unref();
 const catalog = readCatalog().filter(entry => entry.kind === "module").map(entry => entry.id);
 const stats = (files: Record<string, string>, passed: string[]) => templateStats(files, passed, id => templateFiles(id), catalog);
-const STARTER = { "bot.ts": TEMPLATE };
+const STARTER = { "bot.ts": TEMPLATE, "NOTES.md": "# Notes\n" };
 
 /** A bot of the person's with `files` as its saved code, as a build's save leaves it: a snapshot of its draft project. */
 async function makeBot(cookie: string, name: string, files: Record<string, string>): Promise<string> {

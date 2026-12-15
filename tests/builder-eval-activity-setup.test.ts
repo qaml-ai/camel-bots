@@ -254,7 +254,7 @@ test("the setups on a node: each bot as its task says, asown's card answer leave
     assert.equal(made.bot.name, "scoreboard");
     assert.equal(made.app, null);
     assert.equal(await released(made.bot.id), made.version);
-    assert.deepEqual(await saved(someone.cookie, made.bot.id), { ...SCOREBOARD_FILES });
+    assert.deepEqual(await saved(someone.cookie, made.bot.id), { ...SCOREBOARD_FILES, "NOTES.md": "# Notes\n" });
     assert.equal((await call(someone.cookie, "GET", "/api/me")).body.sharedActivity, true);
   }
 
@@ -295,7 +295,7 @@ test("the setups on a node: each bot as its task says, asown's card answer leave
     const made = await tasks.asnopage!.setup!(someone) as Setup;
     assert.equal(made.bot.name, "roller");
     assert.equal(await released(made.bot.id), null);
-    assert.deepEqual(await saved(someone.cookie, made.bot.id), { ...ROLLER_FILES });
+    assert.deepEqual(await saved(someone.cookie, made.bot.id), { ...ROLLER_FILES, "NOTES.md": "# Notes\n" });
     const ctx = (record: BuildRecord) => ({ setup: made, build: record, reply: record.reply, files: () => saved(someone.cookie, made.bot.id), check: async () => (await call(someone.cookie, "POST", `/api/bots/${made.bot.id}/check`)).body } as unknown as Ctx);
     assert.deepEqual(failing(await tasks.asnopage!.check(ctx(build(["Done."])))), ["a work_on_bot brief asks for a page and to mark it (<Page activity>)", "one Page marked activity"], "the setup's bot checks clean, with no page");
     await env.saveCode(someone, made.bot, ROLLER_WITH_PAGE);

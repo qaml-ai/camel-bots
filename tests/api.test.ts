@@ -428,7 +428,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   // Drafts (the builder's to write): a counter, checked. The saved code is a snapshot of the bot's project in camelRun,
   // as a save makes it: here, made directly with each change.
-  const savedCode: Record<string, string> = { "bot.ts": TEMPLATE };
+  const savedCode: Record<string, string> = { "bot.ts": TEMPLATE, "NOTES.md": "# Notes\n" };
   const saveAs = async () => {
     const commit = camelRun.commitRepo(repoId, savedCode);
     await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, commit, sourceHash(savedCode)]);

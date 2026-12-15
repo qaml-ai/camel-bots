@@ -428,7 +428,8 @@ test("results stay small: problems, ignored files, files, versions and log lines
   // dice is open. Non-UTF-8 files are problems found as the draft is read, before anything runs.
   const diceRepo = (await repoIdOf(dice.id))!;
   const bad = Buffer.from([0xff, 0xfe]);
-  const initial = camelRun.repos.get(diceRepo)!.commits.get(camelRun.repos.get(diceRepo)!.head)!.get("bot.ts")!.content;
+  const repo = camelRun.repos.get(diceRepo)!;
+  const initial = Object.fromEntries([...repo.commits.get(repo.head)!].map(([path, file]) => [path, file.content]));
   for (let index = 0; index < 21; index++) camelRun.writeRepoFile(diceRepo, `/bad${index}.ts`, bad);
   for (let index = 0; index < 190; index++) camelRun.writeRepoFile(diceRepo, `/scratch/${index}.txt`, "x");
   const checked = (await tool("check", { bot: "dice-bot" })).value;
@@ -442,7 +443,7 @@ test("results stay small: problems, ignored files, files, versions and log lines
   assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^bad\d+\.ts: Not UTF-8 text/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
   const opened = (await tool("open_bot", { bot: "dice-bot" })).value;
   assert.deepEqual([opened.files.length, opened.moreFiles], [200, 13]);
-  camelRun.commitRepo(diceRepo, { "bot.ts": initial });
+  camelRun.commitRepo(diceRepo, initial);
   // Saved, a bot never released says so (#215): no version runs live.
   const clean = (await managerSave(dice.id)).value;
   assert.deepEqual([clean.saved, clean.live], [true, { releasedVersion: null, said: "Never released: no version of this bot runs live" }]);

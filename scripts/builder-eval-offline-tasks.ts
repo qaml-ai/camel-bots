@@ -22,7 +22,7 @@ export type OfflineTask = {
 
 const ref = ({ id, name }: Bot) => ({ id, name });
 const opened = (bot: Bot) => ({
-  bot: ref(bot), files: ["bot.ts"], notes: null, status: "draft", app: null,
+  bot: ref(bot), files: ["NOTES.md", "bot.ts"], notes: "# Notes\n", status: "draft", app: null,
   testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." },
 });
 const failure = (error: string) => ({ result: { error }, isError: true });
