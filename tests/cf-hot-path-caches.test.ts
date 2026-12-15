@@ -4,7 +4,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import type pg from "pg";
 import { VersionBundleCache, Versions } from "../src/app/versions.ts";
 import { hasPurchasesSchema, peekPurchasesSchema, primePurchasesSchema } from "../src/app/creator-sql.ts";
-import { WorkerdBotStore } from "../src/storage/workerd-store.ts";
+import { WorkerdBotDatabase, WorkerdBotStore } from "../src/storage/workerd-store.ts";
 import type { WorkerdClient } from "../src/runtime/index.ts";
 import {
   createWorkerIsolateCaches,
@@ -184,6 +184,38 @@ describe("Tier 1 hot-path isolate caches and enam locationHint", () => {
     assert.equal(knownMigrations.has("bot-1"), false);
     assert.equal(knownMigrations.has("bot-1--g999"), false);
     assert.equal(lastRecordedSize.has("bot-1--g999"), false);
+  });
+
+  it("rechecks a preview after another isolate wipes it, even on a reused handle", async () => {
+    const knownMigrations = new Map<string, { fingerprint: string; verifiedAt: number }>();
+    for (const id of ["bot--preview-1", "bot--preview-1--g123", "preview:bot:1"]) {
+      let calls = 0;
+      const client = { async shardMigrate() { calls++; return { applied: 1 }; } } as unknown as WorkerdClient;
+      const open = () => new WorkerdBotDatabase(id, client, { knownMigrations });
+      const db = open();
+      const steps = ["create table t(id int)"];
+      await db.migrate(steps);
+      await db.migrate(steps);
+      await open().migrate(steps);
+      assert.equal(calls, 3);
+      assert.equal(knownMigrations.has(id), false);
+    }
+  });
+
+  it("invalidates the old live prefix when an append may have committed before a timeout", async () => {
+    for (const knownMigrations of [undefined, new Map<string, { fingerprint: string; verifiedAt: number }>()]) {
+      let calls = 0;
+      const client = { async shardMigrate() {
+        if (++calls === 2) throw new DOMException("timeout", "TimeoutError");
+        return { applied: 1 };
+      } } as unknown as WorkerdClient;
+      const db = new WorkerdBotDatabase("bot", client, { knownMigrations });
+      await db.migrate([]);
+      await assert.rejects(db.migrate(["create table t(id int)"]), /timed out/);
+      await db.migrate([]);
+      assert.equal(calls, 3);
+      await assert.rejects(db.migrate([], AbortSignal.abort(new Error("fenced"))), /fenced/);
+    }
   });
 
   it("primePurchasesSchema & peekPurchasesSchema eliminate redundant to_regclass queries across fresh db pools", async () => {

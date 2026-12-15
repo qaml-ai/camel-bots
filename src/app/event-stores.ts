@@ -1,7 +1,23 @@
-import type { BotHost, BotManifest, BotVersion } from "../types.ts";
+import type { BotHost, BotManifest, BotVersion, EventOutcome } from "../types.ts";
 import type { BotDatabaseLike, BotStoreLike } from "../storage/workerd-store.ts";
+import { MigrationUnavailable } from "../storage/errors.ts";
 
-export class MigrationError extends Error { version?: BotVersion; }
+export class MigrationError extends Error {
+  version?: BotVersion;
+  readonly reason: "host" | "code";
+  readonly wallMs: number;
+
+  constructor(scope: string, cause: unknown, started: number) {
+    // Release checks and repair use this prefix to tell which database we reached (RAN_PAST).
+    super(`Database migration failed (${scope}): ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.reason = cause instanceof MigrationUnavailable ? "host" : "code";
+    this.wallMs = Math.max(0, Date.now() - started);
+  }
+
+  outcome(): EventOutcome {
+    return { ok: false, reason: this.reason, error: this.message, wallMs: this.wallMs, logs: [] };
+  }
+}
 
 /** Each database commits independently. The dispatcher holds the bot's turn until both finish. */
 export class EventStores {
@@ -11,26 +27,29 @@ export class EventStores {
   private readonly manifest: BotManifest;
   private readonly guild: string | null;
   private readonly readOnly: boolean;
-  constructor(store: BotStoreLike, base: string, manifest: BotManifest, guild: string | null, readOnly: boolean) {
+  private readonly signal?: AbortSignal;
+  constructor(store: BotStoreLike, base: string, manifest: BotManifest, guild: string | null, readOnly: boolean, signal?: AbortSignal) {
+    this.signal = signal;
     this.store = store; this.base = base; this.manifest = manifest; this.guild = guild; this.readOnly = readOnly;
   }
 
   get id() { return this.manifest.storage === "server" && this.guild ? `${this.base}--g${this.guild}` : this.base; }
 
-  private async migrate(database: BotDatabaseLike, shared: boolean) {
+  private async migrate(database: BotDatabaseLike, shared: boolean, started = Date.now()) {
     const migrations = shared && this.manifest.storage === "server" ? this.manifest.sharedMigrations : this.manifest.migrations;
     if (migrations === undefined && this.manifest.storage !== "server") return;
-    try { await database.migrate(migrations ?? []); }
-    catch (error) { throw new MigrationError(`Database migration failed (${shared ? "shared" : this.guild ?? "bot"}): ${(error as Error).message}`); }
+    try { await database.migrate(migrations ?? [], this.signal); }
+    catch (error) { throw new MigrationError(shared ? "shared" : this.guild ?? "bot", error, started); }
   }
 
   open() { return this.store.open(this.id); }
 
   async prepare(database: BotDatabaseLike) {
-    await this.migrate(database, this.id === this.base);
+    const started = Date.now();
+    await this.migrate(database, this.id === this.base, started);
     // A pending shared schema must fail before any handler side effect, even if this event never reads it.
     if (this.id !== this.base) {
-      await this.migrate(await this.store.open(this.base), true);
+      await this.migrate(await this.store.open(this.base), true, started);
     }
   }
 

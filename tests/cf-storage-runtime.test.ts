@@ -280,6 +280,62 @@ test("R2ObjectStore: virtual-hosted style, sessionToken, and custom publicUrl / 
 // CfWorkerdClient & CfWorkerdExec tests
 // ============================================================================
 
+test("CfWorkerdClient: migrations back off with jitter and share one attempt budget across failure types", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(Math, "random", () => 0.5);
+  const signals: AbortSignal[] = [];
+  const client = new CfWorkerdClient({ baseUrl: "https://do.internal", maxAttempts: 3, retryBaseMs: 200, fetch: async (_, init) => {
+    signals.push(init!.signal!);
+    if (signals.length === 1) throw new DOMException("aborted", "AbortError");
+    return new Response(null, { status: signals.length === 2 ? 503 : 504 });
+  } });
+  const pending = assert.rejects(client.shardMigrate("busy", []), (e: unknown) => e instanceof CfWorkerdHttpError && e.status === 504);
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  await flush();
+  t.mock.timers.tick(149);
+  await flush();
+  assert.equal(signals.length, 1);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(signals.length, 2);
+  t.mock.timers.tick(300);
+  await pending;
+  assert.equal(signals.length, 3);
+  assert.equal(new Set(signals).size, 3, "each attempt has a fresh timeout");
+});
+
+test("CfWorkerdClient: caller cancellation stops migration retries, ordinary SQL cannot replay after abort", async () => {
+  let calls = 0;
+  const caller = new AbortController();
+  const client = new CfWorkerdClient({ baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async () => {
+    calls++;
+    caller.abort(new Error("lease lost"));
+    throw new DOMException("aborted", "AbortError");
+  } });
+  await assert.rejects(client.shardMigrate("busy", [], { signal: caller.signal }), /lease lost/);
+  await assert.rejects(client.shardMigrate("busy", [], { signal: caller.signal }), /lease lost/);
+  assert.equal(calls, 1);
+  await assert.rejects(client.shardSql("busy", [{ sql: "insert into t values (1)" }]), { name: "AbortError" });
+  assert.equal(calls, 2);
+});
+
+test("CfWorkerdClient: migration retries transient responses but never a quota refusal", async () => {
+  for (const status of [408, 500, 502, 503, 504, 507]) {
+    let calls = 0;
+    const client = new CfWorkerdClient({ baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async () => {
+      if (++calls === 1) return new Response(null, { status });
+      return Response.json({ ok: true, applied: 0 });
+    } });
+    if (status === 507) {
+      await assert.rejects(client.shardMigrate("bot", []), (e: unknown) => e instanceof CfWorkerdHttpError && e.status === 507);
+      assert.equal(calls, 1);
+    } else {
+      assert.equal((await client.shardMigrate("bot", [])).applied, 0);
+      assert.equal(calls, 2);
+    }
+  }
+});
+
 test("CfWorkerdClient: HTTP shard endpoints, auth headers, and error handling over Service Binding fetcher", async () => {
   const calls: Array<{ url: string; method: string; headers: Headers; body: string | undefined }> = [];
   let sqlAttempts = 0;
@@ -428,6 +484,50 @@ test("CfWorkerdClient: HTTP shard endpoints, auth headers, and error handling ov
     () => unauthClient.shardInfo("bot1"),
     (err: unknown) => err instanceof CfWorkerdHttpError && err.status === 401,
   );
+});
+
+test("migration retries preserve the exact list after a DO reset without replaying ordinary writes", async () => {
+  function setup(status: number, error: string, recover = true) {
+    const bodies: string[] = [];
+    const client = new CfWorkerdClient({
+      baseUrl: "https://workerd.example.com",
+      retryBaseMs: 0, maxAttempts: 3,
+      fetch: async (_input, init) => {
+        bodies.push(String(init?.body));
+        if (recover && bodies.length === 2) {
+          return Response.json({ ok: true, applied: 0, total: 1, shardId: "s", databaseSizeBytes: 4096 });
+        }
+        return Response.json({ ok: false, error }, { status });
+      },
+    });
+    const migrate = () => client.shardMigrate("s", ["create table t(id integer)"], { maxStorageBytes: 8192 });
+    return { client, bodies, migrate };
+  }
+  for (const [status, error] of [
+    [500, "internal error; reference = example"],
+    [500, "Internal error in Durable Object storage caused object to reset"],
+    [400, "Durable Object reset because its code was updated."],
+  ] as const) {
+    const { client, bodies, migrate } = setup(status, error);
+    assert.equal((await migrate()).applied, 0);
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1], bodies[0]);
+    bodies.length = 0;
+    await assert.rejects(client.shardSql("s", [{ sql: "insert into t values (1)", kind: "exec" }]), CfWorkerdHttpError);
+    assert.equal(bodies.length, 1);
+  }
+  for (const [status, error] of [
+    [409, "Migration 1 changed after it was applied"],
+    [400, "no such table: t"],
+    [500, "unexpected application error"],
+  ] as const) {
+    const { bodies, migrate } = setup(status, error);
+    await assert.rejects(migrate(), CfWorkerdHttpError);
+    assert.equal(bodies.length, 1);
+  }
+  const persistent = setup(500, "internal error; reference = example", false);
+  await assert.rejects(persistent.migrate(), CfWorkerdHttpError);
+  assert.equal(persistent.bodies.length, 3);
 });
 
 test("CfWorkerdExec & CfWorkerdClient: zero-ws WebSocket upgrade via Service Binding fetch(), buffering, scoping, and concurrency", async () => {

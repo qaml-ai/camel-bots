@@ -25,3 +25,6 @@ export class SqlRefused extends StorageError {
 export class TurnExpired extends Error {
   constructor() { super("The page call expired while waiting for the bot's turn: nothing of it ran"); }
 }
+
+/** Workerd could not confirm the migration. The SQL may already have committed. */
+export class MigrationUnavailable extends Error {}

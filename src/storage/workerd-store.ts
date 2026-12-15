@@ -6,7 +6,8 @@ import {
   type WorkerdSqlStatement,
 } from "../runtime/workerd-exec.ts";
 import type { BotHost, BotStorage, SqlBatchResult, SqlBatchStatement, SqlRow, SqlValue } from "../types.ts";
-import { QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
+import { isPreviewShard, WorkerdRequestError } from "../runtime/workerd-http.ts";
+import { MigrationUnavailable, QuotaExceeded, SqlRefused, TurnExpired } from "./errors.ts";
 import {
   decodeWorkerdSqlRow,
   encodeWorkerdSqlValue,
@@ -55,10 +56,7 @@ export function storeGroup(store: string): string {
   return store.replace(/--g[0-9]+$/, "");
 }
 
-/** Whether `id` identifies a preview shard (`<bot>--preview-<gen>[--g<guild>]` or `preview:<bot>:<id>`). */
-export function isPreviewShard(id: string): boolean {
-  return id.includes("--preview-") || id.startsWith("preview:");
-}
+export { isPreviewShard };
 
 const MAX_TRANSACTIONS = 16;
 // BotShardDO owns this table's shape: with WORKERD_COMPACT_DELIVERIES it is WITHOUT ROWID and has no `at` index, so
@@ -95,7 +93,7 @@ export interface BotDatabaseLike extends BotStorage, BotSql {
   ): Promise<void>;
   commitEvent(options?: { delivery?: string; page?: PageCallRecord }): Promise<{ seq: number | null; wrote: boolean }>;
   abortEvent(): void;
-  migrate(sqls?: string[]): Promise<void>;
+  migrate(sqls?: string[], signal?: AbortSignal): Promise<void>;
   delivered(delivery: string): Promise<boolean>;
   pageCall(id: string): Promise<PageCallRecord | null>;
   recordSize?(bytes: number): void;
@@ -135,11 +133,7 @@ interface ActiveWorkerdEvent {
 
 function translateWorkerdError(error: unknown): Error {
   if (error instanceof WorkerdHttpError) {
-    let message = error.message;
-    try {
-      const parsed = JSON.parse(error.body) as { error?: unknown };
-      if (typeof parsed.error === "string" && parsed.error) message = parsed.error;
-    } catch {}
+    const message = error.detail();
     if (error.status === 507 || message.startsWith("The database is full")) {
       return new QuotaExceeded(message);
     }
@@ -242,6 +236,7 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
 
   resetCaches(): void {
     this.lastMigrationFingerprint = undefined;
+    this.knownMigrations?.delete(this.bot);
     this.hasDeliveriesTable = false;
     this.hasPageCallsTable = false;
   }
@@ -405,34 +400,52 @@ export class WorkerdBotDatabase implements BotDatabaseLike {
     return this.event;
   }
 
-  async migrate(sqls: string[] = []): Promise<void> {
-    const fingerprint = createHash("sha256").update(JSON.stringify(sqls)).digest("hex");
-    if (this.lastMigrationFingerprint === fingerprint) return;
-    if (this.knownMigrations) {
+  async migrate(sqls: string[] = [], signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    // A preview can be wiped on another isolate without changing its ID. Always ask the shard.
+    const cacheable = !isPreviewShard(this.bot);
+    const fingerprint = cacheable ? createHash("sha256").update(JSON.stringify(sqls)).digest("hex") : undefined;
+    if (fingerprint && this.knownMigrations) {
       const cached = this.knownMigrations.get(this.bot);
       if (cached && cached.fingerprint === fingerprint && this.now() - cached.verifiedAt < this.migrationCacheTtlMs) {
-        this.lastMigrationFingerprint = fingerprint;
         return;
       }
+      // The new list may commit even if its response times out. Retire the old prefix now.
+      this.knownMigrations.delete(this.bot);
+    } else if (fingerprint && this.lastMigrationFingerprint === fingerprint) {
+      return;
     }
+    this.lastMigrationFingerprint = undefined;
     try {
       const client = await this.getClient();
+      signal?.throwIfAborted();
       const res = await client.shardMigrate(this.bot, sqls, {
+        signal,
         ...(this.maxStorageBytes !== undefined ? { maxStorageBytes: this.maxStorageBytes } : {}),
       });
-      this.lastMigrationFingerprint = fingerprint;
-      if (this.knownMigrations) {
+      signal?.throwIfAborted();
+      if (fingerprint && this.knownMigrations) {
         if (this.knownMigrations.has(this.bot)) this.knownMigrations.delete(this.bot);
         else if (this.knownMigrations.size >= this.maxCacheEntries) {
           const oldest = this.knownMigrations.keys().next().value;
           if (oldest !== undefined) this.knownMigrations.delete(oldest);
         }
         this.knownMigrations.set(this.bot, { fingerprint, verifiedAt: this.now() });
+      } else {
+        this.lastMigrationFingerprint = fingerprint;
       }
       if (typeof res.databaseSizeBytes === "number") this.recordSize(res.databaseSizeBytes);
     } catch (error) {
-      const translated = translateWorkerdError(error);
-      throw new Error(`Storage migration failed: ${translated.message}`);
+      signal?.throwIfAborted();
+      // Only the shard's SQL, history and size refusals implicate the migration. Never
+      // inspect SQL error text for words like "timeout", or surface a gateway response.
+      if (error instanceof WorkerdRequestError && [400, 409, 507].includes(error.status) && !error.isMigrationInterruption()) {
+        throw new Error(`Storage migration failed: ${error.detail()}`, { cause: error });
+      }
+      const timedOut = error instanceof WorkerdRequestError ? error.status === 408 || error.status === 504
+        : error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+      const issue = timedOut ? "Bot storage timed out" : "Bot storage is temporarily unavailable";
+      throw new MigrationUnavailable(`${issue}. Please try again shortly.`, { cause: error });
     }
   }
 
@@ -785,7 +798,7 @@ export class WorkerdBotStore implements BotStoreLike {
   async open(bot: string): Promise<WorkerdBotDatabase> {
     // Preview shards can be reset and recreated with the exact same ID on another isolate (`resetPreviewServer`),
     // so always register `--preview-` shards directly while caching live bot/server shards with a 5-min TTL.
-    const cacheable = !bot.includes("--preview-");
+    const cacheable = !isPreviewShard(bot);
     const now = this.now();
     const knownAt = cacheable ? this.knownShards.get(bot) : undefined;
     if (!cacheable || knownAt === undefined || now - knownAt >= this.knownShardTtlMs) {

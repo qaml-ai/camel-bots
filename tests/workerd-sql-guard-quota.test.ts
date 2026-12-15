@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { CfWorkerdClient, CfWorkerdHttpError } from "../src/runtime/cf-workerd-client.ts";
 import { ShardQuotaTracker, type SqliteCapObservation } from "../workerd/src/shard-quota.ts";
 
 // Stub Cloudflare Workers runtime & QuickJS WASM imports so Node 22 can directly import
@@ -71,6 +72,7 @@ interface BotShardDoExports {
   ) => {
     fetch(request: Request): Promise<Response>;
     createExecSession(opts: {
+      shardId?: string;
       nativeSql: boolean;
       readOnly: boolean;
       maxStorageBytes: number;
@@ -381,6 +383,182 @@ describe("NativeSqlSession staged quota checks (batch, exec/query, rollback, com
   });
 });
 
+describe("BotShardDO migration retries", () => {
+  it("serializes a late commit and its retry, measuring queue wait apart from the turn", async t => {
+    const { storage, db } = makeSqliteStorage();
+    t.after(() => db.close());
+    const shard = new BotShardDO({ storage }, {});
+    t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+    const logs: string[] = [];
+    t.mock.method(console, "log", (line: string) => logs.push(line));
+    const exec = () => shard.createExecSession({
+      shardId: "busy", nativeSql: true, readOnly: false, maxStorageBytes: 1024 * 1024, directWrites: true,
+    });
+    const writer = exec(), waiting = exec();
+    const signal = new AbortController().signal;
+    await writer.onBeforeExecute!(signal, () => {});
+    const next = waiting.onBeforeExecute!(signal, () => {});
+    let first!: Promise<Response>;
+    const bodies: unknown[] = [];
+    const client = new CfWorkerdClient({
+      retryBaseMs: 0,
+      fetcher: { async fetch(input, init) {
+        bodies.push(init!.body);
+        // The router already forwarded the body. Losing the client response doesn't cancel the DO turn.
+        const pending = shard.fetch(new Request(input, { ...init, signal: null }));
+        await new Promise<void>(resolve => setImmediate(resolve));
+        if (bodies.length === 1) {
+          first = pending;
+          t.mock.timers.tick(45_000);
+          throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        }
+        t.mock.timers.tick(500);
+        await writer.onCleanup!();
+        await next;
+        t.mock.timers.tick(30);
+        await waiting.onCleanup!();
+        return pending;
+      } },
+    });
+    const step = "insert into counter values (42)";
+    db.exec("create table counter (n integer)");
+    const replay = await client.shardMigrate("busy", [step]);
+    assert.deepEqual(bodies, [JSON.stringify({ sqls: [step] }), JSON.stringify({ sqls: [step] })]);
+    const late = await (await first).json();
+    assert.equal(late.applied, 1);
+    assert.equal(late.queueWaitMs, 45_530);
+    assert.equal(replay.applied, 0);
+    assert.equal(replay.queueWaitMs, 530);
+    assert.equal(db.prepare("select count(*) as n from counter").get()!.n, 1);
+    assert.equal(db.prepare("select count(*) as n from _camel_migrations").get()!.n, 1);
+    const turns = logs.map(line => JSON.parse(line));
+    assert.deepEqual(turns.filter(row => row.ahead > 0), [
+      { type: "workerd_shard_turn", operation: "exec", shardId: "busy", ahead: 1, queueWaitMs: 45_500, heldMs: 30 },
+      { type: "workerd_shard_turn", operation: "migrate", shardId: "busy", ahead: 2, queueWaitMs: 45_530, heldMs: 0 },
+      { type: "workerd_shard_turn", operation: "migrate", shardId: "busy", ahead: 3, queueWaitMs: 530, heldMs: 0 },
+    ]);
+  });
+
+  it("retries a broken migration request stream before the shard sees it", async () => {
+    const router = (await import(new URL("../workerd/src/index.ts", import.meta.url).href)).default;
+    let requests = 0, forwarded = 0;
+    const env = {
+      WORKERD_ALLOW_UNAUTHENTICATED_DEV: "1",
+      BOT_SHARD_DO: { getByName: () => ({ async fetch() {
+        forwarded++;
+        return Response.json({ ok: true, applied: 1 });
+      } }) },
+    };
+    const client = new CfWorkerdClient({
+      baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async (input, init) => {
+        const request = new Request(input, init);
+        if (++requests === 1) request.arrayBuffer = async () => { throw new DOMException("aborted", "AbortError"); };
+        return router.fetch(request, env);
+      },
+    });
+    assert.equal((await client.shardMigrate("bot", ["create table t (x int)"])).applied, 1);
+    assert.equal(requests, 2);
+    assert.equal(forwarded, 1);
+  });
+
+  it("does not replay across a preview server reset at either HTTP hop", async t => {
+    const router = (await import(new URL("../workerd/src/index.ts", import.meta.url).href)).default;
+    t.mock.method(console, "error", () => {});
+    let calls = 0;
+    const env = {
+      WORKERD_ALLOW_UNAUTHENTICATED_DEV: "1",
+      BOT_SHARD_DO: { getByName: () => ({ async fetch() {
+        calls++;
+        throw new Error("network connection lost");
+      } }) },
+    };
+    const client = new CfWorkerdClient({
+      baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async (input, init) => router.fetch(new Request(input, init), env),
+    });
+    await assert.rejects(client.shardMigrate("bot--preview-3--g123", ["create table t (x int)"]),
+      error => error instanceof CfWorkerdHttpError && error.status === 503 && JSON.parse(error.body).retryable === false);
+    assert.equal(calls, 1);
+  });
+
+  it("recognizes preview IDs at the router without a client hint, and stops on caller abort", async t => {
+    const router = (await import(new URL("../workerd/src/index.ts", import.meta.url).href)).default;
+    t.mock.method(console, "error", () => {});
+    for (const id of ["bot--preview-2", "bot--preview-2--g123", "preview:bot:2", "live"]) {
+      let attempts = 0;
+      const caller = new AbortController();
+      let forwarded: AbortSignal | undefined;
+      const env = {
+        WORKERD_ALLOW_UNAUTHENTICATED_DEV: "1",
+        BOT_SHARD_DO: { getByName: () => ({ async fetch(req: Request) {
+          attempts++;
+          forwarded = req.signal;
+          if (id === "live") caller.abort();
+          throw Object.assign(new Error("network connection lost"), { retryable: true });
+        } }) },
+      };
+      const response = await router.fetch(new Request("https://do.internal/v1/shards/" + encodeURIComponent(id) + "/migrate", {
+        method: "POST", body: '{"sqls":[]}', signal: caller.signal,
+      }), env);
+      assert.equal(attempts, 1);
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).retryable, false);
+      assert.equal(forwarded?.aborted, id === "live");
+    }
+  });
+
+  it("distinguishes an interrupted upload at the shard from malformed JSON and trigger errors", async t => {
+    const { storage, db } = makeSqliteStorage();
+    t.after(() => db.close());
+    const shard = new BotShardDO({ storage }, {});
+    const malformed = () => new Request("https://do.internal/v1/shards/bot/migrate", { method: "POST", body: "{" });
+    const broken = malformed();
+    broken.text = async () => { throw new Error("network connection lost"); };
+    assert.equal((await shard.fetch(broken)).status, 503);
+    assert.equal((await shard.fetch(malformed())).status, 400);
+
+    db.exec(`create table items(id int);
+      create trigger reject before insert on items begin
+        select raise(abort, 'Durable Object reset because its code was updated.');
+      end;`);
+    let calls = 0;
+    const client = new CfWorkerdClient({ baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async (input, init) => {
+      calls++;
+      return shard.fetch(new Request(input, init));
+    } });
+    await assert.rejects(client.shardMigrate("bot", ["insert into items values (1)"]), error =>
+      error instanceof CfWorkerdHttpError && error.status === 400 && error.detail() === "Durable Object reset because its code was updated.");
+    assert.equal(calls, 1);
+  });
+
+  it("rolls back the pending batch and never retries bad SQL or a changed/removed prefix", async t => {
+    const { storage, db } = makeSqliteStorage();
+    t.after(() => db.close());
+    const shard = new BotShardDO({ storage }, {});
+    let calls = 0;
+    const client = new CfWorkerdClient({ baseUrl: "https://do.internal", retryBaseMs: 0, fetch: async (input, init) => {
+      calls++;
+      return shard.fetch(new Request(input, init));
+    } });
+    const first = "create table counter (n integer)";
+    const initial = await client.shardMigrate("bot", [first]);
+    assert.equal(initial.queueWaitMs, 0);
+    const insert = "insert into counter values (1)";
+    for (const steps of [[first, insert, "invalid SQL"], [first + " "], []]) {
+      const before = calls;
+      await assert.rejects(client.shardMigrate("bot", steps), error => {
+        assert.ok(error instanceof CfWorkerdHttpError);
+        assert.equal(error.status, steps.length === 3 ? 400 : 409);
+        assert.equal(JSON.parse(error.body).queueWaitMs, 0);
+        return true;
+      });
+      assert.equal(calls, before + 1);
+      assert.equal(db.prepare("select count(*) as n from counter").get()!.n, 0);
+      assert.equal(db.prepare("select count(*) as n from _camel_migrations").get()!.n, 1);
+    }
+    assert.equal((await client.shardMigrate("bot", [first, insert])).applied, 1);
+  });
+});
+
 describe("BotShardDO POST /v1/shards/:shardId/sql quota tracking & trusted exemption", () => {
   it("tracks quota and reports capsObserved for untrusted /sql calls while keeping trusted calls exempt", async () => {
     const { storage } = makeSqliteStorage();
@@ -453,6 +631,100 @@ describe("BotShardDO POST /v1/shards/:shardId/sql quota tracking & trusted exemp
     const smuggleBody = (await smuggleRes.json()) as { ok: boolean; error: string };
     assert.match(smuggleBody.error, /Run one statement per call/);
   });
+});
+
+describe("BotShardDO migration ordering", () => {
+  // Let the request's body and microtasks settle, keeping the turn held across an event-loop tick.
+  const pending = Symbol("waiting");
+  const poll = (response: Promise<Response>) =>
+    Promise.race([response, new Promise<typeof pending>(resolve => setImmediate(() => resolve(pending)))]);
+
+  it("verifies an unchanged schema during a handler but never overtakes a queued migration", async () => {
+    const { storage } = makeSqliteStorage();
+    const shard = new BotShardDO({ storage }, {});
+    const migrate = (sqls: string[]) => shard.fetch(new Request("https://do.internal/v1/shards/bot-1/migrate", {
+      method: "POST", body: JSON.stringify({ sqls }),
+    }));
+    const initial = ["create table items (id integer primary key)"];
+    assert.equal((await migrate(initial)).status, 200);
+    const handler = shard.createExecSession({
+      nativeSql: true, readOnly: false, maxStorageBytes: 1024 * 1024, directWrites: false,
+    });
+    await handler.onBeforeExecute!(new AbortController().signal, () => {});
+    try {
+      const verified = await poll(migrate(initial));
+      assert.ok(verified instanceof Response, "an already applied migration should not wait for a handler");
+      assert.deepEqual(await verified.json(), {
+        ok: true, shardId: "bot-1", applied: 0, total: 1, queueWaitMs: 0, databaseSizeBytes: storage.sql.databaseSize,
+      });
+      const append = migrate([...initial, "alter table items add column label text"]);
+      assert.equal(await poll(append), pending);
+      const stale = migrate(initial);
+      assert.equal(await poll(stale), pending);
+      await handler.onCleanup!();
+      assert.equal((await append).status, 200);
+      assert.equal((await stale).status, 409, "the previous schema is now missing a migration");
+    } finally {
+      await handler.onCleanup!();
+    }
+  });
+
+  for (const operation of ["queued wipe", "in-progress wipe", "queued import reset"]) {
+    it(`rechecks migration history once the ${operation} completes`, async t => {
+      const { storage, db } = makeSqliteStorage();
+      t.after(() => db.close());
+      const shard = new BotShardDO({ storage }, {});
+      const url = "https://do.internal/v1/shards/bot--preview-3--g123";
+      const migrate = () => shard.fetch(new Request(url + "/migrate", {
+        method: "POST", body: JSON.stringify({ sqls: ["create table items (id integer primary key)"] }),
+      }));
+      const handler = () => shard.createExecSession({
+        nativeSql: true, readOnly: false, maxStorageBytes: 1024 * 1024, directWrites: true,
+      });
+      assert.equal((await migrate()).status, 200);
+      db.exec("insert into items values (42)");
+
+      // Pause deleteAll while the old, matching checksum is still visible.
+      let deleting = false, finishWipe!: () => void;
+      const gate = new Promise<void>(resolve => { finishWipe = resolve; });
+      storage.deleteAll = async () => {
+        deleting = true;
+        await gate;
+        db.exec("drop table items; drop table _camel_migrations");
+      };
+      const current = handler();
+      await current.onBeforeExecute!(new AbortController().signal, () => {});
+      const reset = operation === "queued import reset"
+        ? shard.fetch(new Request(url + "/import", {
+            method: "POST", body: JSON.stringify({ mode: "reset", schema: { tables: [] } }),
+          }))
+        : shard.fetch(new Request(url, { method: "DELETE" }));
+      const duringWipe = operation === "in-progress wipe";
+      if (duringWipe) await current.onCleanup!();
+      assert.equal(await poll(reset), pending);
+      assert.equal(deleting, duringWipe);
+      const check = migrate();
+      assert.equal(await poll(check), pending);
+      if (!duringWipe) await current.onCleanup!();
+      finishWipe();
+      assert.equal((await reset).status, 200);
+      const response = await check;
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).applied, 1);
+      assert.equal(db.prepare("select count(*) as n from items").get()!.n, 0);
+      assert.equal(db.prepare("select count(*) as n from _camel_migrations").get()!.n, 1);
+
+      const next = handler();
+      await next.onBeforeExecute!(new AbortController().signal, () => {});
+      try {
+        const verified = await poll(migrate());
+        assert.ok(verified instanceof Response, "unchanged checks should resume once admin work finishes");
+        assert.equal((await verified.json()).applied, 0);
+      } finally {
+        await next.onCleanup!();
+      }
+    });
+  }
 });
 
 describe("BotShardDO failed handler delivery recording (staged vs directWrites)", () => {

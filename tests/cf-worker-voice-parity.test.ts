@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createWorkerVoice, type WorkerVoiceController } from "../cloudflare-worker/src/worker-voice.ts";
-import type { WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
+import { createWorkerNode, type WorkerEnv } from "../cloudflare-worker/src/worker-node.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
@@ -19,7 +19,7 @@ const WEBHOOK_SECRET = "voice-parity-webhook-secret";
 
 await db.query("insert into users (id, name) values ('owner-parity', 'Owner Parity') on conflict (id) do nothing");
 
-function createMemoryR2(onPut?: (key: string) => void): { store: R2ObjectStore; objects: Map<string, Uint8Array> } {
+function createMemoryR2(onPut?: (key: string) => void) {
   const objects = new Map<string, Uint8Array>();
   const bucket: R2BucketLike = {
     async put(key, value) {
@@ -49,7 +49,7 @@ function createMemoryR2(onPut?: (key: string) => void): { store: R2ObjectStore; 
       return { objects: matched, truncated: false };
     },
   };
-  return { store: new R2ObjectStore(bucket), objects };
+  return { bucket, store: new R2ObjectStore(bucket), objects };
 }
 
 async function seedBot(opts: {
@@ -443,6 +443,62 @@ test("P0 #10: recordStart posts consent notice, writes DB, sends op:'recordStart
   assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started.id])).rowCount, 0);
   assert.ok(objects.has(`voice-v2/${started2.id}/u1.ogg`), "Unexpired recording must remain in R2");
   assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started2.id])).rowCount, 1);
+});
+
+test("voice.leave durably queues the recording without waiting for another turn on the same bot", { timeout: 10_000 }, async (t) => {
+  const bot = "leave-recording";
+  const guild = "810000000000000090";
+  const channel = "820000000000000090";
+  const session = "vc_leave_recording";
+  const id = "v2r_leave_recording";
+  await db.query("insert into voice_calls(app, guild, bot, channel, session, state, v2, recording) values ($1,$2,$3,$4,$5,'live',true,$6)",
+    [SHARED_APP, guild, bot, channel, session, id]);
+  await db.query("insert into voice_recordings(id, bot, guild, channel, session, tracks, max_minutes) values ($1,$2,$3,$4,$5,'mixed',5)",
+    [id, bot, guild, channel, session]);
+  const work: Promise<unknown>[] = [];
+  const deliveries: string[] = [];
+  let leftGateway = false;
+  let release!: () => void;
+  const turn = new Promise<void>(resolve => { release = resolve; });
+  const node = createWorkerNode({
+    DISCORD_APPLICATION_ID: SHARED_APP,
+    BLOBS: createMemoryR2().bucket,
+    GATEWAY_CONTROL: {
+      idFromName: name => ({ toString: () => name }),
+      get: () => ({ async fetch(_input, init) {
+        leftGateway = JSON.parse(String(init?.body)).d.channel_id === null;
+        return Response.json({ ok: true });
+      } }),
+    },
+    VOICE_SERVICE: {
+      async fetch() {
+        return Response.json({ result: { left: true, recording: { seconds: 10, files: [] } } });
+      },
+    },
+  }, {
+    db, mode: "dispatch",
+    fetch: async () => Response.json({ ok: true }),
+    background: promise => work.push(promise),
+    onDispatchEvent: async (_event, key) => {
+      deliveries.push(key);
+      // A tool calling leave holds the bot's turn until leave returns.
+      await turn;
+    },
+  });
+  t.after(async () => { release(); await Promise.all(work); await node.close(); });
+  assert.deepEqual(await node.voiceController!.leave(bot, guild), { left: true });
+  assert.ok(leftGateway);
+  assert.ok(work.length, "the invocation owns the pending recording dispatch");
+  const key = `voice:recording:${id}`;
+  const { rows: [pending] } = await db.query("select events, done_at from event_inbox where key = $1", [key]);
+  assert.equal(pending.done_at, null);
+  assert.equal(pending.events[0].bot, bot);
+  assert.equal(pending.events[0].recording.endedBy, "callEnded");
+  assert.equal((await db.query("select 1 from voice_calls where session = $1", [session])).rowCount, 0);
+  release();
+  await Promise.all(work);
+  assert.deepEqual(deliveries, [key]);
+  assert.equal((await db.query("select 1 from event_inbox where key = $1 and done_at is not null", [key])).rowCount, 1);
 });
 
 test("P0 #10: released() stops recording/leaves/rejoins on manifest changes and identified() ends live calls with reason='credentials'", async () => {

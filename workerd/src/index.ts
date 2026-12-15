@@ -96,16 +96,29 @@ export async function fetchShardWithRetry(
     try {
       bodyBytes = await request.arrayBuffer();
     } catch (err) {
+      // No migration reached the shard. A broken request stream is a transport failure,
+      // distinct from invalid JSON or SQL rejected by BotShardDO.
+      if (options.subpath === "migrate") {
+        return Response.json({ ok: false, error: "Failed to read migration request" }, { status: 503 });
+      }
       const message = err instanceof Error ? err.message : String(err);
       return Response.json({ ok: false, error: `Failed to read request body: ${message}` }, { status: 400 });
     }
   }
 
   const idempotent = options.isWebSocket === true || isIdempotentShardRequest(method, options.subpath, bodyBytes);
-  const delays = options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
+  // Match isPreviewShard even for older clients that don't send the header.
+  const migration = options.subpath === "migrate";
+  const singleAttempt = migration && (request.headers.get("x-camel-no-replay") === "1" ||
+    shardId.includes("--preview-") || shardId.startsWith("preview:"));
+  const signal = migration ? request.signal : undefined;
+  const delays = singleAttempt ? [] : options.retryDelaysMs ?? SHARD_RETRY_DELAYS_MS;
   const maxAttempts = delays.length + 1;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      return Response.json({ ok: false, error: "Migration request cancelled", retryable: false }, { status: 503 });
+    }
     // Hint Eastern North America (`enam`) for newly created BotShardDOs so bot SQLite/QuickJS
     // collocates near Discord's US-East Gateway/REST PoPs (ATL/IAD). Falls back to `getByName`
     // for minimal test doubles that only implement `getByName`.
@@ -121,6 +134,7 @@ export async function fetchShardWithRetry(
           method: request.method,
           headers: request.headers,
           body: bodyBytes,
+          signal,
         })
       : attempt === 1
         ? request
@@ -134,7 +148,16 @@ export async function fetchShardWithRetry(
         attempt < maxAttempts && (info.explicitRetryable || (idempotent && info.transient));
       if (canRetry) {
         const delayMs = delays[attempt - 1]!;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) return resolve();
+          const finish = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, migration ? Math.round(delayMs * (0.5 + Math.random() / 2)) : delayMs);
+          signal?.addEventListener("abort", finish, { once: true });
+        });
         continue;
       }
 
@@ -153,7 +176,7 @@ export async function fetchShardWithRetry(
 
       if (info.transient) {
         return Response.json(
-          { ok: false, error: info.message, retryable: info.explicitRetryable || idempotent },
+          { ok: false, error: info.message, retryable: !singleAttempt && (info.explicitRetryable || idempotent) },
           { status: 503, headers: { "retry-after": "1" } },
         );
       }
