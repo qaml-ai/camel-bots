@@ -328,6 +328,8 @@ test("the scripted world shows the open bot, its checked draft and its empty rel
   assert.deepEqual(listed, { bots: [] });
   const bot = (made as { bot: { name: string; id: string } }).bot;
   assert.deepEqual(made, { created: true, opened: true, emoji: "🤖", ...(opened as object) });
+  const { files, notes } = opened as { files: string[]; notes: string };
+  assert.deepEqual([files, notes], [["NOTES.md", "bot.ts"], "# Notes\n"]);
   const [after, checked] = run.turns[1].calls.map(c => c.result);
   assert.deepEqual(after, { bots: [{ ...bot, emoji: "🤖", status: "draft", releasedVersion: null, draftChanged: true,
     app: null, channels: [], open: true }] });

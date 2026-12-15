@@ -396,7 +396,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const text = result.content[0].text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
-  assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["bot.ts"]);
+  assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["NOTES.md", "bot.ts"]);
   const repoId = (await db.query("select repo_id from app_bots where bot = $1", [bot.id])).rows[0].repo_id as string;
   assert.ok(repoId);
   const repoFiles = () => {
@@ -404,7 +404,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const tree = r.commits.get(r.head)!;
     return Object.fromEntries([...tree.entries()].map(([p, e]) => [p, e.content]));
   };
-  assert.deepEqual(Object.keys(repoFiles()), ["bot.ts"]);
+  assert.deepEqual(Object.keys(repoFiles()).sort(), ["NOTES.md", "bot.ts"]);
   assert.equal(repoFiles()["bot.ts"], (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);
   // The template bundles and typechecks against the bot SDK; it answers messages and its command.
@@ -428,14 +428,14 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
 
   // Drafts (the builder's to write): a counter, checked. The saved code is a snapshot of the bot's project in camelRun,
   // as a save makes it: here, made directly with each change.
-  const savedCode: Record<string, string> = { "bot.ts": TEMPLATE };
+  const savedCode: Record<string, string> = { "bot.ts": TEMPLATE, "NOTES.md": "# Notes\n" };
   const saveAs = async () => {
     const commit = camelRun.commitRepo(repoId, savedCode);
     await db.query("update app_bots set saved_snapshot = $2, saved_hash = $3 where bot = $1", [bot.id, commit, sourceHash(savedCode)]);
   };
   const write = async (path: string, content: string) => { savedCode[path] = content; await saveAs(); };
   const remove = async (path: string) => { delete savedCode[path]; await saveAs(); };
-  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["bot.ts"]);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${bot.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts"]);
   const source = `
     import type { Bot, Manifest } from "camel-bots";
     export const manifest = { commands: [{ name: "add", description: "Add one" }] } satisfies Manifest;
@@ -1809,7 +1809,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.deepEqual(discord.requests.slice(before).filter(request => request.path.startsWith(`/applications/${APP}/`)), []);
   assert.equal((await node.directory.bot(created.body.id))!.app, pebble.id);
   assert.equal((await call(ana, "GET", `/api/apps/${pebble.id}`)).body.botId, created.body.id);
-  assert.deepEqual((await call(ana, "GET", `/api/bots/${created.body.id}/files`)).body.map((file: { path: string }) => file.path), ["bot.ts"]);
+  assert.deepEqual((await call(ana, "GET", `/api/bots/${created.body.id}/files`)).body.map((file: { path: string }) => file.path), ["NOTES.md", "bot.ts"]);
   // An app runs one bot, even when two are made for it at once.
   assert.deepEqual(code(await make(ana, { appId: pebble.id })), [409, "conflict"]);
   const twin = apps.add({ username: "Twin" });

@@ -409,6 +409,8 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   assert.match(managerDef.instructions, /read_skill/);
   assert.match(managerDef.instructions, /search_skills/);
   assert.match(managerDef.instructions, /offset.*limit/);
+  assert.match(managerDef.instructions, /Reread `NOTES\.md` each brief\. A new bot may lack it/);
+  assert.match(managerDef.instructions, /Catch only "not found" on that read inside\s+`Promise\.all`, then create it and continue/);
   assert.doesNotMatch(managerDef.instructions, /read_guide|read_sdk_reference/);
   assert.doesNotMatch(managerV2Instructions(true, false), /read_skill/);
 

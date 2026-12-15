@@ -406,6 +406,11 @@ export function draftOfRepo(read: CamelFsReadAllFile[], commit?: string): Draft 
   return { files, problems, ignored, ...(commit ? { commit } : {}) };
 }
 
+/** Reads before provisioning must match the first commit, including when releasing the starter. */
+function starterFiles(): Record<string, string> {
+  return { "NOTES.md": "# Notes\n", [ENTRY]: TEMPLATE };
+}
+
 /**
  * Each bot's source repository: backed by a dedicated CamelRun v2 CamelFS repo (`app_bots.repo_id`) in a simplified
  * 2-state model (`HEAD` + `live` commit SHA in `bot_versions.commit_sha`). Preview, check, code viewing, and release
@@ -433,7 +438,7 @@ export class Drafts {
   }
 
   /**
-   * Ensure the bot has a dedicated CamelFS repository, creating and seeding it with `TEMPLATE` on first use.
+   * Ensure the bot has a dedicated CamelFS repository, seeding bot.ts and NOTES.md on first use.
    * Safe under concurrent callers: the first UPDATE to set `repo_id` wins, and any losing repo is cleaned up.
    */
   async ensureRepo(bot: string): Promise<string> {
@@ -441,7 +446,7 @@ export class Drafts {
     if (existing) return existing;
     const created = await reach(() => this.v2.createRepo(this.keyOf(bot)));
     await reach(() => this.v2.write(created.repoId, {
-      puts: [{ path: ENTRY, content: TEMPLATE }],
+      puts: Object.entries(starterFiles()).map(([path, content]) => ({ path, content })),
       message: "Initial bot template",
     }));
     const { rows } = await this.db.query<{ repo_id: string }>(`
@@ -572,7 +577,7 @@ export class Drafts {
   /** Zero-blob file listing (`path` + `size`) for the bot's current HEAD (or template if no repo yet). */
   async listFiles(bot: string): Promise<Array<{ path: string; size: number }>> {
     const repoId = await this.repoIdOf(bot);
-    if (!repoId) return [{ path: ENTRY, size: Buffer.byteLength(TEMPLATE) }];
+    if (!repoId) return Object.entries(starterFiles()).map(([path, content]) => ({ path, size: Buffer.byteLength(content) }));
     const ls = await reach(() => this.v2.ls(repoId, { recursive: true }));
     const entries: Array<{ path: string; size: number }> = [];
     for (const entry of ls.entries) {
@@ -647,7 +652,7 @@ export class Drafts {
   async saved(bot: string): Promise<{ files: Record<string, string>; snapshot: string | null; commit?: string | null }> {
     const { rows: [row] } = await this.db.query<{ repo_id: string | null }>(
       "select repo_id from app_bots where bot = $1", [bot]);
-    if (!row?.repo_id) return { files: { [ENTRY]: TEMPLATE }, snapshot: null, commit: null };
+    if (!row?.repo_id) return { files: starterFiles(), snapshot: null, commit: null };
     const read = await reach(() => this.v2.readAll(row.repo_id!));
     return { files: draftOfRepo(read.files, read.commit).files, snapshot: read.commit, commit: read.commit };
   }
@@ -926,7 +931,8 @@ export class Drafts {
     const clean = filePath(path);
     const repoId = await this.repoIdOf(bot);
     if (!repoId) {
-      return clean === ENTRY ? { content: TEMPLATE, commit: "", size: Buffer.byteLength(TEMPLATE) } : null;
+      const content = starterFiles()[clean];
+      return content === undefined ? null : { content, commit: "", size: Buffer.byteLength(content) };
     }
     try {
       const res = await reach(() => this.v2.readFile(repoId, clean));
