@@ -19,25 +19,64 @@ direct `DATABASE_URL`, then deploys the control plane with `wrangler deploy`. Th
 deploy when their watched paths change or when requested in a manual run. Deploy checks both production hosts'
 `/healthz?db=1` and the Roblox sign-in redirect before recording the deployed SHA in its artifact.
 
-## Docker on a sprite
+## Forks on Sprites 2
 
-Use flyctl v0.5.34 or later with `fly auth login`, `SPRITE_TOKEN` or `FLY_API_TOKEN`. Set `FLY_BIN` to override
+Use Python 3.8+ on Linux or macOS and flyctl v0.5.34 or later. Authenticate with `fly auth login`,
+`SPRITE_TOKEN` or `FLY_API_TOKEN`. Set `FLY_BIN` to override
 the search for `fly` or `flyctl` on PATH and then `~/.fly/bin/fly`. For first-time SSH access, approve the key via
-`ssh camelai@sprites.dev`. The client uses `fly sprites` for the shared coordinator and all pool members.
+`ssh camelai@sprites.dev`. The default organization is `camelai`.
 
-[Turning on Sprites 2](https://docs.fly.io/sprites/sprites-2/move-from-sprites-1.md) leaves existing sprites on
-Sprites 1. After the switch, pin a fresh worker with `SPRITE_NAME=bots-pool-N scripts/sprite-test --warm` using an
-unused number. Keep the shared coordinator and its lease data intact. Use the default pool only once its workers
-have been migrated. Check PID 1 with `fly sprites exec -o camelai -s bots-pool-N -- ps -p 1 -o comm=`.
-The current base image runs systemd. Check the warm summary for a ready worker, then run
-`SPRITE_NAME=bots-pool-N scripts/sprite-test --targeted tests/sprite-test.test.ts` and fetch its log with
-`scripts/sprite-test --fetch bots-pool-N runs/<id>.log` before expanding to the rest of the pool.
+### Provision and refresh
+
+Once the organization uses Sprites 2, an operator runs `scripts/sprite-test --warm origin/main` before the first
+job. This creates the shared `bots-golden` sprite with a management label, installs the packages, Node 24 and Docker,
+prepares dependency caches and publishes a marked checkpoint. If the name already belongs to an unrelated sprite,
+stop and resolve the name conflict. Leave existing Sprites 1 workers alone.
+
+Use `scripts/sprite-test --refresh origin/main` to update the checkpoint after toolchain or dependency changes.
+`--warm` and `--refresh` take a trusted committed ref and default to HEAD. Never use an unreviewed branch or
+credentials on the golden sprite. Every fork inherits its filesystem. Ordinary runs never refresh it.
+Only one refresh can write the golden checkout at a time. If a client disappears during provisioning, check
+the run ID with `readlink ~/.sprite-test-refresh` on the golden sprite. Verify the publisher and its job have
+stopped before removing that symlink and rerunning the refresh. Jobs can still use the previous checkpoint.
+
+### Run and recover
+
+Each run selects the newest marked checkpoint once. Each shard gets a unique `bots-job-…` fork of that version,
+syncs the requested tree, and starts a fresh Postgres container. If a worker restarts, the script retries the job
+on that same fork. The durable disk keeps its files across cold starts. Use `--artifacts=DIR --output=LOCAL` to
+retrieve results under `LOCAL/shard-N` before cleanup.
+
+The script destroys the fork after success, failure, interruption or loss of contact. To retain logs for inspection,
+run `scripts/sprite-test --keep --targeted tests/sprite-test.test.ts`. Use the exact fork name and run ID from
+the output with `scripts/sprite-test --fetch NAME runs/ID.log ./run.log`. The transfer uses rsync over
+`fly sprites proxy --ssh`. After inspection, verify the retained fork's identity and remove it by exact name with
+`fly sprites destroy -o camelai NAME`. Sleeping forks still incur storage charges.
+
+Use `--status` or `--stats` for the checkpoint and forks tracked locally. **`--reap [days]` now deletes orphans.**
+The default age is zero days. It only removes confirmed forks created on this machine whose clients have exited.
+Running clients, kept forks and names whose identity has changed are excluded. The helper `scripts/sprite-forks.py`
+records the name, Fly ID, host, client PID and creation time under `${XDG_STATE_HOME:-~/.local/state}/sprite-test/ORG/jobs`.
+Cleanup checks the live ID before each destroy. If Fly never confirms a fork or its ID, inspect that exact name
+manually. A listing alone never authorizes cleanup. `--grow` and `SPRITE_NAME` are rejected. Remove old pool and
+coordinator settings.
+
+### Rate limits
+
+Parallel runs sharing local state use a rolling 60-second window per organization. A fork counts against both
+the 10 creates and 30 checkpoint, restore or fork operations allowed per minute by default. Excess requests queue.
+Other machines share the org limits, and Fly also defaults to 10 running sprites at once. On HTTP 429 the script
+honors `Retry-After` when available and backs off exponentially. `SPRITE_WAIT_MINUTES` defaults to 30.
+Exit 75 means the wait budget ran out. Check other active jobs and [Fly's limits](https://docs.fly.io/sprites/sprites-2/overview.md#limits)
+before increasing the wait.
+
+## Docker on a sprite
 
 `scripts/sprite-test` runs its Postgres in Docker, as CI does (`postgres:16-alpine`, a tmpfs data directory, durability
 off, 1000 connections, a fresh container per run on port 55432), and a check that needs a container can use the same
 daemon. In `scripts/sprite-test-core.sh`, `docker_up` installs Ubuntu's `docker.io` and `docker-buildx`. The package
 starts Docker under systemd at install and boot. The script sets the socket group in `docker.socket` and the daemon
-configuration so the current user can run Docker immediately. It keeps the overlay2 cache in `/tmp/sprite-docker`.
+configuration so the current user can run Docker immediately. It keeps the overlay2 cache in `/var/lib/docker` across cold starts.
 Use `sudo journalctl -u docker` for failures. Never start a second daemon as a Sprite service.
 
 ### Sprites 1 measurements to recheck on Sprites 2

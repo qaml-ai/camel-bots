@@ -1,14 +1,12 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// scripts/sprite-test is only this repo's configuration; the machinery is scripts/sprite-test-core.sh, a copy of the core
-// agent-runtime runs too. The configuration names the core features it uses, so a core that lacks one fails here, and at
-// every run, instead of drifting quietly.
+// The repository configuration names its required features. Fail loudly if it drifts from the core.
 const script = fileURLToPath(new URL("../scripts/sprite-test", import.meta.url));
 const core = fileURLToPath(new URL("../scripts/sprite-test-core.sh", import.meta.url));
 
@@ -24,41 +22,97 @@ test("scripts/sprite-test-core.sh has every feature scripts/sprite-test requires
   assert.match(result.stdout, /all present/);
 });
 
-// Run the real coordinator and worker scripts in temporary homes, with a fake transport and detached workload.
+// Run the actual provisioning and job control scripts in temporary homes, with a fake transport and detached workload.
 // A tiny fixture repo also lets this run in a checkout synced by git archive, which has no .git of its own.
-function pool(t: TestContext, runner = script) {
+function fixture(t: TestContext, runner = script) {
   const root = mkdtempSync(join(tmpdir(), "sprite-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   mkdirSync(bin);
   const fly = join(root, "custom path", "fly");
-  const worker = join(root, "bots-pool-1");
-  const coordinator = join(root, "rt-coordinator", "sprite-test");
+  const jobs = join(root, ".local/state/sprite-test/camelai/jobs");
+  const golden = join(root, "bots-golden");
+  mkdirSync(golden);
+  writeFileSync(join(golden, "label"), "sprite-test-bots");
+  writeFileSync(join(golden, "version"), "7");
+  writeFileSync(join(golden, "comment"), "sprite-test-bots " + "a".repeat(40) + " " + "b".repeat(32));
   const env: NodeJS.ProcessEnv = {
     PATH: bin, HOME: root, ROOT: root, FLY_BIN: fly, GIT_CONFIG_NOSYSTEM: "1",
-    SPRITE_POOL: "1", SPRITE_WAIT_MINUTES: "0", SPRITE_LOST_MINUTES: "0",
+    JOB_EXIT: "0", SPRITE_WAIT_MINUTES: "0", SPRITE_LOST_MINUTES: "0",
   };
   const program = (path: string, body: string) => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "#!/bin/bash\nset -eu\n" + body + "\n", { mode: 0o755 });
   };
-  writeFileSync(join(root, "names"), "rt-coordinator\nbots-pool-1\n");
   writeFileSync(join(root, "calls"), "");
   program(fly, `
     call=$(mktemp -d "$ROOT/call.XXXXXXXX")
     printf '%s\\0' "$@" > "$call/argv"
     echo "$call" >> "$ROOT/calls"
-    [[ $1 == sprites && $3 == -o && $4 == "$SPRITE_ORG" ]] || exit 2
+    [[ $1 == sprites ]]
+    golden=$ROOT/bots-golden
+    if [[ $2 == checkpoint ]]; then
+      [[ $4 == -o && $5 == "$SPRITE_ORG" && $6 == -s && $7 == bots-golden ]]
+      if [[ $3 == create ]]; then
+        [[ $# == 10 && $8 == --comment && \${10} == --json ]]
+        version=$(cat "$golden/version")
+        echo "$((version+1))" > "$golden/version"
+        echo "$9" > "$golden/comment"
+        printf '{"sprite":"bots-golden","checkpoint":"v%s"}\\n' "$((version+1))"
+      else
+        [[ $3 == list && $# == 8 && $8 == --json ]]
+        printf '[{"id":"Current"},{"id":"v100","is_auto":true,"comment":"%s"},{"id":"v99","comment":"manual"}' "$(cat "$golden/comment")"
+        version=$(cat "$golden/version")
+        if (( version )); then printf ',{"id":"v%s","comment":"%s"}' "$version" "$(cat "$golden/comment")"; fi
+        echo ']'
+      fi
+      exit
+    fi
+    [[ $3 == -o && $4 == "$SPRITE_ORG" ]]
     case "$2" in
-      list) [[ $# == 4 ]]; cat "$ROOT/names"; exit ;;
+      list)
+        if [[ $# == 4 ]]; then
+          for path in "$ROOT"/bots-*; do [[ ! -e $path/destroyed ]] && basename "$path"; done
+        else
+          [[ $# == 7 && $5 == --prefix && $6 == bots-golden && $7 == --json ]]
+          if [[ -e $ROOT/wrong-org ]]; then echo '{"org":{"name":"elsewhere"},"sprites":[]}'; exit; fi
+          if [[ -d $golden ]]; then
+            printf '{"sprites":[{"name":"bots-golden","labels":["%s"]}]}\\n' "$(cat "$golden/label")"
+          else echo '{"sprites":[{"name":"bots-golden-other"}]}'; fi
+        fi
+        exit 0 ;;
       create)
-        [[ $# == 6 && $5 == --skip-console ]]
-        if [[ -e $ROOT/limited ]]; then echo "429 rate_limited" >&2; exit 1; fi
-        echo "$6" >> "$ROOT/names"
+        [[ $# == 8 && $5 == --skip-console && $6 == --label && $7 == sprite-test-bots && $8 == bots-golden ]]
+        mkdir "$golden"
+        echo "$7" > "$golden/label"; echo 0 > "$golden/version"; touch "$golden/comment"
         if [[ -e $ROOT/timed-out ]]; then echo operation_timeout >&2; exit 1; fi
-        echo "Created $6"; exit ;;
-      proxy) [[ $# == 7 && $5 == -s && $7 == --ssh ]]; exit ;;
-      exec) [[ $5 == -s && $8 == -- && $6 =~ ^[a-z0-9-]+$ ]] ;;
+        echo "Created $8"; exit ;;
+      fork)
+        [[ $# == 11 && $5 == -s && $6 == bots-golden && $7 == --checkpoint && $8 == "v$(cat "$golden/version")" ]]
+        name=\${10}
+        [[ $9 == --name && $name =~ ^bots-job-[0-9a-f]{24}$ && \${11} == --json ]]
+        if [[ -e $ROOT/limited ]]; then rm "$ROOT/limited"; echo "429 rate_limited Retry-After: 2" >&2; exit 1; fi
+        if [[ -e $ROOT/backoff ]]; then
+          if [[ -e $ROOT/once ]]; then rm "$ROOT/backoff"; else touch "$ROOT/once"; fi
+          echo '429 org_limit_exceeded' >&2; exit 1
+        fi
+        if [[ -e $ROOT/collision ]]; then echo already_exists >&2; exit 1; fi
+        mkdir "$ROOT/$name"; mkdir "$ROOT/$name/bots" "$ROOT/$name/runs"
+        echo "id-$name" > "$ROOT/$name/id"
+        if [[ -e $ROOT/slow-fork ]]; then touch "$ROOT/forking"; /bin/sleep 0.4; fi
+        printf '{"source":"%s","checkpoint":"%s","sprite_name":"%s"' "$6" "$8" "$name"
+        if [[ ! -e $ROOT/no-id ]]; then printf ',"sprite":{"name":"%s","id":"id-%s"}' "$name" "$name"; fi
+        echo '}'; exit ;;
+      info)
+        [[ $# == 7 && $5 == -s && $7 == --json && ! -e $ROOT/$6/destroyed ]]
+        if [[ -e $ROOT/not-visible ]]; then rm "$ROOT/not-visible"; echo 'not found' >&2; exit 1; fi
+        printf '{"name":"%s","id":"%s","organization":"%s"}\\n' "$6" "$(cat "$ROOT/$6/id")" "$4"; exit ;;
+      destroy)
+        [[ $# == 6 && $5 == --yes && $6 =~ ^bots-job-[0-9a-f]{24}$ && ! -e $ROOT/$6/destroyed ]]
+        if [[ -e $ROOT/fail-destroy ]]; then echo unavailable >&2; exit 1; fi
+        touch "$ROOT/$6/destroyed"; exit ;;
+      proxy) [[ $# == 7 && $5 == -s && $7 == --ssh && ! -e $ROOT/$6/destroyed ]]; exit ;;
+      exec) [[ $5 == -s && $8 == -- && $6 =~ ^[a-z0-9-]+$ && ! -e $ROOT/$6/destroyed ]] ;;
       *) exit 2 ;;
     esac
     export HOME=$ROOT/$6
@@ -76,14 +130,14 @@ function pool(t: TestContext, runner = script) {
     for arg in "$@"; do
       (( \${#arg} <= 8192 )) || { echo invalid_argv >&2; exit 2; }
     done
-    if [[ $1 == bash && \${4:-} == coord && -e $ROOT/unreachable ]]; then exit 1; fi
     if [[ $1 == bash && \${4:-} == remote ]]; then
       # Inspect a separate copy, leaving stdin at byte zero for the real reader.
       mapfile -d '' -t fields < "$call/stdin"
-      if [[ \${fields[2]} == claim && -e $ROOT/retry ]]; then
-        rm "$ROOT/retry"; echo "429 org_limit_exceeded" >&2; exit 1
+      if [[ \${fields[2]} == start && -e $ROOT/retry ]]; then
+        rm "$ROOT/retry"; echo "429 org_limit_exceeded. Try again in 7s." >&2; exit 1
       fi
       if [[ \${fields[2]} == poll ]]; then
+        if [[ -e $ROOT/block ]]; then echo "$HOME" >> "$ROOT/polling"; exec /bin/sleep 20; fi
         if [[ -e $ROOT/lost ]]; then exit 1; fi
         if [[ -e $ROOT/restart ]]; then rm "$ROOT/restart" "$HOME/runs/\${fields[3]}.exit"; fi
       fi
@@ -91,26 +145,29 @@ function pool(t: TestContext, runner = script) {
     exec "$@"
   `);
   // No installed Fly client, SSH, sudo or Docker on this PATH, including during binary discovery.
-  const tools = "awk base64 basename bash cat cut date dirname env find flock git grep gzip head hostname mkdir " +
-    "mktemp mv od perl pkill rm sed seq sh sha1sum sort stat tail tar touch tr wc whoami";
+  const tools = "awk base64 basename bash cat cp cut date dirname find git grep gzip head ln mkdir mktemp " +
+    "mv od perl python3 readlink rm sed seq sh sha256sum sort stat tail tar touch tr wc";
   for (const name of tools.split(" ")) symlinkSync(join("/usr/bin", name), join(bin, name));
   program(join(bin, "sync"), ":");
-  // Skip retry backoff. A background heartbeat's sleep must not keep spawnSync's output pipes open on exit.
   program(join(bin, "sleep"), `
     case "$1" in
-      10|20) exit ;;
-      60) exec /bin/sleep 2 >/dev/null 2>&1 3>&- ;;
+      7|10|20) echo "$1" >> "$ROOT/delays" ;;
+      60) exec /bin/sleep 0.5 ;;
       *) exec /bin/sleep "$@" ;;
     esac
   `);
-  program(join(bin, "sprite-env"), `
-    echo "$*" >> "$ROOT/services"
-    if [[ $* == "services list" ]]; then echo "http docker sprite-test-123-4"; fi
-  `);
+  program(join(bin, "sprite-env"), 'echo "$*" >> "$HOME/holds"');
   program(join(bin, "nohup"), `
     [[ $1 == setsid && $2 == bash ]]
+    if [[ -e $ROOT/job-stubs ]]; then
+      touch "$HOME/.bashrc"
+      exec bash <(sed '/^prepare$/i source "$ROOT/job-stubs"' "$3")
+    fi
     job=$(basename "$3" .sh)
     echo 'fixture output' > "$HOME/runs/$job.log"
+    if [[ -e $ROOT/artifacts ]]; then
+      tar czf "$HOME/runs/$job.artifacts.tar.gz" -C "$HOME/runs" "$job.log"
+    fi
     echo "$JOB_EXIT" > "$HOME/runs/$job.exit"
   `);
   program(join(bin, "rsync"), String.raw`
@@ -119,12 +176,16 @@ function pool(t: TestContext, runner = script) {
     proxy=$(printf '%s' "$2" | sed -n "s/^ssh .* -o 'ProxyCommand=\(.*\)'$/\1/p" | sed "s/%h/$host/g")
     [[ -n $proxy && -n $host ]]
     sh -c "$proxy"
-    if [[ -e $ROOT/no-rsync ]]; then echo 'connection closed' >&2; exit 12; fi
+    if [[ -e $ROOT/no-rsync ]]; then exit 12; fi
+    if [[ $3 == sprite@* ]]; then cp "$ROOT/$host/$(echo "$3" | cut -d: -f2-)" "$4"
+    else cp -R "$3." "$ROOT/$host/bots/"; fi
     echo "Total transferred file size: 0 B"
   `);
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env });
   git("init", "-q");
+  writeFileSync(join(root, ".git/info/exclude"), "/bin/\n/custom path/\n/bots-*/\n/call.*/\n/calls\n/.local/\n");
+
   mkdirSync(join(root, "workerd"));
   writeFileSync(join(root, "workerd/package-lock.json"), "{}");
   git("add", "workerd");
@@ -146,25 +207,29 @@ function pool(t: TestContext, runner = script) {
     const label = call.args[11];
     assert.deepEqual(call.args.slice(6, 10), ["--stdin", "--", "bash", "-c"]);
     assert.deepEqual(call.args.slice(11), [label, String(params.length)]);
-    assert.ok(label === "coord" || label === "remote");
-    return { ...call, body, label, params, op: params[label === "coord" ? 0 : 1] };
+    assert.equal(label, "remote");
+    return { ...call, body, label, params, op: params[1] };
   });
   const flag = (name: string) => writeFileSync(join(root, name), "");
-  return { root, bin, fly, worker, coordinator, env, run, calls, scripts, flag };
+  const forks = () => calls().filter(({ args }) => args[1] === "fork").map(({ args }) => args[9]);
+  return { root, bin, fly, jobs, golden, git, env, run, calls, scripts, flag, forks };
 }
 
 test("invalid options fail before calling flyctl", (t) => {
-  const { run, calls } = pool(t);
-  for (const args of [["--grow", "0"], ["--reap", "-1"], ["--shards=2"], ["--targeted"], ["--warm", "--dirty"], ["--unknown"]]) {
+  const { run, calls, env } = fixture(t);
+  for (const args of [["--grow", "0"], ["--reap", "-1"], ["--shards=0"], ["--shards="], ["--warm", "HEAD", "false"], ["--refresh", "--keep"], ["--targeted"], ["--warm", "--dirty"], ["--unknown"]]) {
     run(2, ...args);
   }
+  assert.match(run(2, "--grow", "4"), /obsolete/);
+  env.SPRITE_NAME = "bots-golden";
+  assert.match(run(2, "HEAD", "true"), /SPRITE_NAME/);
   assert.deepEqual(calls(), []);
 });
 
 test("fake fly enforces both Sprites 2 exec limits in bytes and arguments", (t) => {
-  const { env, fly } = pool(t);
+  const { env, fly } = fixture(t);
   const exec = (...args: string[]) => spawnSync(fly, [
-    "sprites", "exec", "-o", "camelai", "-s", "bots-pool-1", "--no-stdin", "--",
+    "sprites", "exec", "-o", "camelai", "-s", "probe", "--no-stdin", "--",
     "bash", "-c", 'printf "%s" "$1"', "probe", ...args,
   ], { env: { ...env, SPRITE_ORG: "camelai" }, encoding: "utf8" });
   const full = ["é".repeat(4096), ...Array<string>(123).fill("")];
@@ -179,18 +244,20 @@ test("fake fly enforces both Sprites 2 exec limits in bytes and arguments", (t) 
   assert.equal(many.stderr, "argv_too_long\n");
 });
 
-test("oversized coordinator and worker scripts arrive on stdin within both exec argv limits", (t) => {
+test("oversized worker scripts arrive on stdin within both exec argv limits", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "sprite-test-large-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const runner = join(dir, "sprite-test");
   copyFileSync(script, runner);
+  copyFileSync(join(dirname(script), "sprite-forks.py"), join(dir, "sprite-forks.py"));
   const padding = "# " + "x".repeat(48 * 1024);
   writeFileSync(join(dir, "sprite-test-core.sh"), readFileSync(core, "utf8")
-    .replace(/^(read -r -d '' (?:COORD|REMOTE) <<'EOF'.*)$/gm, "$1\n" + padding));
-  const { run, calls, scripts } = pool(t, runner);
-  assert.match(run(0, "--status"), /\(no leases\)[\s\S]*bots-pool-1\s+-/);
+    .replace(/^(read -r -d '' REMOTE <<'EOF'.*)$/gm, "$1\n" + padding));
+  const { run, calls, scripts } = fixture(t, runner);
+  run(0, "HEAD", "echo", "x".repeat(9000), ...Array<string>(140).fill("arg"));
   const requests = scripts();
-  assert.deepEqual(requests.map(({ label, op }) => [label, op]), [["coord", "list"], ["remote", "status"]]);
+  assert.deepEqual(requests.map(({ label, op }) => [label, op]), [["remote", "start"], ["remote", "poll"]]);
+  assert.ok(Buffer.from(requests[0].params[3], "base64").toString().includes("x".repeat(9000) + " arg".repeat(140)));
   for (const { body } of requests) assert.ok(body.startsWith(padding + "\n"));
   for (const { args } of calls().filter(({ args }) => args[1] === "exec")) {
     const argv = args.slice(args.indexOf("--") + 1);
@@ -199,61 +266,28 @@ test("oversized coordinator and worker scripts arrive on stdin within both exec 
   }
 });
 
-test("PATH and ~/.fly/bin/fly discovery, plain list, status and report-only reap", (t) => {
-  const { env, root, bin, fly, run, calls, scripts } = pool(t);
-  delete env.FLY_BIN;
-  env.SPRITE_ORG = "fixture-org";
-  symlinkSync(fly, join(bin, "fly"));
-  assert.match(run(0, "--stats"), /1 bots-pool-\* sprites[\s\S]*leases: 0/);
-  assert.deepEqual(calls()[0].args, ["sprites", "list", "-o", "fixture-org"]);
-  mkdirSync(join(root, ".fly/bin"), { recursive: true });
-  renameSync(join(bin, "fly"), join(root, ".fly/bin/fly"));
-  assert.match(run(0, "--status"), /\(no leases\)[\s\S]*bots-pool-1\s+-/);
-  assert.match(run(0, "--reap", "30"), /fly sprites destroy -o fixture-org --yes <name>/);
-  assert.deepEqual(calls().map(({ args }) => args[1]), ["list", "exec", "exec", "exec", "exec"]);
-  const status = scripts()[2];
-  assert.deepEqual(status.args.slice(0, 10), ["sprites", "exec", "-o", "fixture-org", "-s", "bots-pool-1", "--stdin", "--", "bash", "-c"]);
-  assert.deepEqual([status.label, ...status.params], ["remote", "bots", "status"]);
-  env.FLY_BIN = join(root, "missing");
-  assert.match(run(2, "--status"), /install flyctl/);
-  assert.match(run(0, "--help"), /FLY_BIN/);
-});
-
-test("grow checks the name even after a timeout, then warms it through the selected fly proxy", (t) => {
-  const { flag, calls, run, env, root } = pool(t);
-  flag("limited");
-  assert.match(run(1, "--grow", "1"), /bots-pool-2 did not appear/);
-  assert.deepEqual(calls()[1].args, ["sprites", "create", "-o", "camelai", "--skip-console", "bots-pool-2"]);
-  rmSync(join(root, "limited"));
-  flag("timed-out");
-  env.JOB_EXIT = "0";
-  assert.match(run(0, "--grow", "1"), /1 of 1 sprites ready/);
-  const proxy = ["sprites", "proxy", "-o", "camelai", "-s", "bots-pool-2", "--ssh"];
-  assert.deepEqual(calls().find(({ args }) => args[1] === "proxy")?.args, proxy);
-  run(2, "--fetch", "bots-pool-20", "runs/test.log");
-  assert.match(run(0, "--fetch", "bots-pool-2", "runs/test.log"), /== fetched/);
-  assert.deepEqual(calls().at(-1)?.args, proxy);
-});
-
-test("claim retries, rsync falls back to tar, and a targeted job preserves argv and exit status", (t) => {
-  const { flag, calls, scripts, run, env, worker, coordinator } = pool(t);
+test("start retries, rsync falls back to tar, and a targeted job preserves argv and exit status", (t) => {
+  const { flag, calls, scripts, run, env, root, forks } = fixture(t);
   flag("retry");
   flag("no-rsync");
   env.JOB_EXIT = "23";
   assert.match(run(23, "--targeted", "tests/a b.test.ts"), /tar, started[\s\S]*fixture output[\s\S]*exit 23/);
+  const [name] = forks();
+  const worker = join(root, name);
   const requests = scripts();
-  assert.equal(requests.filter(({ op }) => op === "claim").length, 2);
+  assert.equal(requests.filter(({ op }) => op === "start").length, 2);
+  assert.equal(readFileSync(join(root, "delays"), "utf8"), "10\n20\n7\n");
   assert.equal(calls().filter(({ args }) => args[1] === "proxy").length, 3);
   for (const { args } of calls()) assert.ok(args.every((arg) => Buffer.byteLength(arg) <= 8192));
   const [tar] = calls().filter(({ args }) => args[8] === "sh");
   const [start] = requests.filter(({ op }) => op === "start");
-  const prefix = ["sprites", "exec", "-o", "camelai", "-s", "bots-pool-1", "--stdin", "--"];
+  const prefix = ["sprites", "exec", "-o", "camelai", "-s", name, "--stdin", "--"];
   assert.deepEqual(tar.args, [...prefix, "sh", "-c", "cd ~/bots && tar xzf -"]);
   assert.equal(tar.stdin().readUInt16BE(0), 0x1f8b);
   assert.equal(readFileSync(join(worker, "bots/workerd/package-lock.json"), "utf8"), "{}");
   assert.deepEqual(start.args.slice(0, 10), [...prefix, "bash", "-c"]);
-  assert.deepEqual(start.args.slice(11), ["remote", "6"]);
-  const [dir, op, id, fp, encoded, lease] = start.params;
+  assert.deepEqual(start.args.slice(11), ["remote", "4"]);
+  const [dir, op, id, encoded] = start.params;
   assert.deepEqual([dir, op], ["bots", "start"]);
   assert.ok(encoded.length > 8192);
   const job = readFileSync(join(worker, "runs", id + ".sh"), "utf8");
@@ -263,10 +297,9 @@ test("claim retries, rsync falls back to tar, and a targeted job preserves argv 
   assert.match(job, /sprite-env keep-awake --for 5m/);
   assert.match(job, /sprite-env keep-awake --release/);
   assert.match(job, /systemctl restart docker.socket docker.service/);
-  assert.equal(readFileSync(join(coordinator, "leases"), "utf8"), "");
-  const release = requests.at(-1)!;
-  assert.deepEqual(calls().at(-1)?.args, release.args);
-  assert.deepEqual([release.label, ...release.params], ["coord", "release", "bots-pool-1", lease, fp]);
+  assert.match(job, /docker run -d --name sprite-test-pg/);
+  assert.match(job, /== building workerd/);
+  assert.deepEqual(calls().at(-1)?.args, ["sprites", "destroy", "-o", "camelai", "--yes", name]);
   for (const input of [Buffer.from(start.body), start.stdin().subarray(0, -1)]) {
     const partial = spawnSync("bash", start.args.slice(9), { env: { ...env, HOME: worker }, input });
     assert.equal(partial.status, 1);
@@ -274,70 +307,340 @@ test("claim retries, rsync falls back to tar, and a targeted job preserves argv 
   }
 });
 
-test("only the owner can renew, start or release a lease", (t) => {
-  const { env, fly, scripts, run, worker, coordinator } = pool(t);
-  run(0, "--status");
-  const [c, r] = scripts();
-  const op = (call: typeof c, ...params: string[]) => {
-    if (call.label === "remote") params.unshift("bots");
-    return spawnSync(fly, [...call.args.slice(0, -1), String(params.length)], {
-      input: [call.body, ...params, ""].join("\0"), encoding: "utf8", env: { ...env, SPRITE_ORG: "camelai" },
+test("failed cleanup leaves a receipt, --reap respects age and removes only that orphan once", (t) => {
+  const { root, jobs, run, flag, calls, forks } = fixture(t);
+  flag("fail-destroy");
+  assert.match(run(1, "HEAD", "true"), /destroy/);
+  const [name] = forks();
+  const receipt = join(jobs, name + ".json");
+  assert.ok(existsSync(receipt));
+  const destroy = ["sprites", "destroy", "-o", "camelai", "--yes", name];
+  assert.deepEqual(calls().filter(({ args }) => args[1] === "destroy").map(({ args }) => args), [destroy]);
+  rmSync(join(root, "fail-destroy"));
+  assert.ok(run(0, "--status").includes(name + " orphan"));
+  const before = calls().length;
+  run(0, "--reap", "1");
+  assert.ok(existsSync(receipt));
+  assert.equal(calls().length, before);
+  run(0, "--reap");
+  assert.equal(existsSync(receipt), false);
+  run(0, "--reap");
+  assert.deepEqual(calls().slice(before).map(({ args }) => args), [
+    ["sprites", "info", "-o", "camelai", "-s", name, "--json"], destroy,
+  ]);
+});
+
+test("cleanup preserves job failure and reap refuses active, kept, invalid and replaced forks", (t) => {
+  const { root, jobs, env, run, flag, calls, forks } = fixture(t);
+  flag("fail-destroy");
+  env.JOB_EXIT = "23";
+  run(23, "HEAD", "false");
+  rmSync(join(root, "fail-destroy"));
+  run(23, "--keep", "HEAD", "false");
+  const [name, kept] = forks();
+  const receipt = join(jobs, name + ".json");
+  const saved = JSON.parse(readFileSync(receipt, "utf8"));
+  assert.match(run(0, "--stats"), /active=0 kept=1 orphan=1/);
+  const before = calls().length;
+  for (const change of [{ pid: process.pid }, { org: "other" }, { host: "other-host" }, { golden: "other-golden" },
+    { name: kept }, { keep: 0 }, { pid: -1 }, { id: "" }]) {
+    writeFileSync(receipt, JSON.stringify({ ...saved, ...change }));
+    run(0, "--reap");
+    assert.ok(existsSync(receipt));
+  }
+  assert.equal(calls().length, before);
+  writeFileSync(receipt, JSON.stringify(saved));
+  writeFileSync(join(root, name, "id"), "replacement");
+  assert.match(run(1, "--reap"), /ID changed/);
+  assert.deepEqual(calls().slice(before).map(({ args }) => args), [
+    ["sprites", "info", "-o", "camelai", "-s", name, "--json"],
+  ]);
+  assert.ok(existsSync(receipt));
+  assert.ok(existsSync(join(jobs, kept + ".json")));
+});
+
+test("a fork 429 shares Retry-After, exhausts a zero wait budget and never earns a receipt", (t) => {
+  const { jobs, run, flag, calls, forks } = fixture(t);
+  flag("limited");
+  assert.match(run(75, "HEAD", "true"), /SPRITE_WAIT_MINUTES/);
+  const { creates, checkpoints, until } = JSON.parse(readFileSync(join(dirname(jobs), "rate.json"), "utf8"));
+  assert.equal(creates.length, 1);
+  assert.deepEqual(checkpoints, creates);
+  assert.ok(until - creates[0] >= 2);
+  assert.equal(forks().length, 1);
+  assert.equal(existsSync(join(jobs, forks()[0] + ".json")), false);
+  assert.ok(calls().every(({ args }) => !["destroy", "exec", "proxy"].includes(args[1])));
+});
+
+test("429 without Retry-After backs off exponentially and retries the exact fork", (t) => {
+  const { jobs, env, run, flag, calls, forks } = fixture(t);
+  flag("backoff");
+  env.SPRITE_WAIT_MINUTES = "1";
+  run(0, "HEAD", "true");
+  const [name] = forks();
+  assert.deepEqual(forks(), [name, name, name]);
+  const { creates, checkpoints } = JSON.parse(readFileSync(join(dirname(jobs), "rate.json"), "utf8"));
+  assert.equal(creates.length, 3);
+  assert.deepEqual(checkpoints, creates);
+  assert.ok(creates[1] - creates[0] >= 1);
+  assert.ok(creates[2] - creates[1] >= 2);
+  assert.deepEqual(calls().filter(({ args }) => args[1] === "destroy").map(({ args }) => args.at(-1)), [name]);
+});
+
+test("two local clients share the last create slot and forks also respect the checkpoint window", async (t) => {
+  const { root, jobs, env, run, forks } = fixture(t);
+  mkdirSync(jobs, { recursive: true });
+  const path = join(dirname(jobs), "rate.json");
+  const now = Date.now() / 1000;
+  // An old reservation must drop out, leaving exactly one of ten slots free.
+  writeFileSync(path, JSON.stringify({ creates: [now - 61, ...Array(9).fill(now)], checkpoints: [] }));
+  const client = () => new Promise<number>((resolve, reject) => {
+    execFile("bash", [script, "HEAD", "true"], { cwd: root, env, timeout: 10_000 }, (error, stdout, stderr) => {
+      if (error && error.code !== 75) reject(new Error(error.message + stdout + stderr));
+      else resolve(error ? 75 : 0);
     });
-  };
-  const name = "bots-pool-1";
-  const first = op(c, "acquire", "1", "300", "7800", "fp", "alice", "ref", name);
-  assert.equal(first.status, 0, first.stderr);
-  const id = first.stdout.split(" ")[2];
-  assert.match(id, /^[0-9a-f]{12}$/);
-  assert.equal(op(c, "acquire", "1", "300", "7800", "fp", "bob", "ref", name).status, 75);
-  assert.equal(op(c, "heartbeat", name, "wrong", name, id).stdout, "lost bots-pool-1\nok bots-pool-1\n");
-  assert.equal(op(c, "release", name, "wrong", "-").status, 0);
-  assert.ok(readFileSync(join(coordinator, "leases"), "utf8").includes(id));
-  assert.match(op(r, "claim", id, "alice", "300").stdout, /^claimed/);
-  assert.equal(op(r, "touch", "wrong").status, 1);
-  const late = op(r, "start", "late", "fp", "", "wrong");
-  assert.equal(late.status, 1);
-  assert.match(late.stdout, /lock is alice, not this run's/);
-  assert.equal(op(r, "unlock", "wrong").status, 0);
-  assert.equal(readFileSync(join(worker, "lease/owner"), "utf8"), id + " alice\n");
-  assert.equal(op(r, "touch", id).status, 0);
-  assert.equal(op(r, "unlock", id).status, 0);
-  assert.equal(existsSync(join(worker, "lease")), false);
-  assert.equal(op(c, "release", name, id, "-").status, 0);
-  assert.equal(readFileSync(join(coordinator, "leases"), "utf8"), "");
+  });
+  assert.deepEqual((await Promise.all([client(), client()])).sort(), [0, 75]);
+  assert.equal(forks().length, 1);
+  const { creates, checkpoints } = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(creates.length, 10);
+  assert.deepEqual(checkpoints, [creates.at(-1)]);
+  writeFileSync(path, JSON.stringify({ creates: [], checkpoints: Array(30).fill(Date.now() / 1000) }));
+  assert.match(run(75, "HEAD", "true"), /SPRITE_WAIT_MINUTES/);
+  assert.equal(forks().length, 1);
 });
 
-test("a fresh foreign lock blocks a run, a stale lock releases only old job services and the hold", (t) => {
-  const { worker, root, coordinator, run, flag, env } = pool(t);
-  mkdirSync(join(worker, "lease"), { recursive: true });
-  const owner = join(worker, "lease/owner");
-  writeFileSync(owner, "other alice\n");
-  assert.match(run(75, "HEAD", "true"), /still in use \(alice/);
-  assert.equal(readFileSync(owner, "utf8"), "other alice\n");
-  assert.match(readFileSync(join(coordinator, "leases"), "utf8"), /^bots-pool-1 held alice/);
-  assert.equal(existsSync(join(root, "services")), false);
-  utimesSync(join(worker, "lease"), 1, 1);
-  flag("unreachable");
-  flag("lost");
+test("PATH and ~/.fly/bin/fly discovery, JSON list, status and stats", (t) => {
+  const { env, root, bin, fly, run, calls } = fixture(t);
+  delete env.FLY_BIN;
+  env.SPRITE_ORG = "fixture-org";
+  symlinkSync(fly, join(bin, "fly"));
+  assert.match(run(0, "--stats"), /bots-golden v7 [a-f0-9]{40}\nactive=0 kept=0 orphan=0/);
+  const list = ["sprites", "list", "-o", "fixture-org", "--prefix", "bots-golden", "--json"];
+  const checkpoints = ["sprites", "checkpoint", "list", "-o", "fixture-org", "-s", "bots-golden", "--json"];
+  mkdirSync(join(root, ".fly/bin"), { recursive: true });
+  renameSync(join(bin, "fly"), join(root, ".fly/bin/fly"));
+  assert.match(run(0, "--status"), /bots-golden v7 [a-f0-9]{40}/);
+  run(0, "--reap", "30");
+  assert.deepEqual(calls().map(({ args }) => args), [list, checkpoints, list, checkpoints]);
+  env.FLY_BIN = join(root, "missing");
+  assert.match(run(2, "--status"), /install flyctl/);
+  assert.match(run(0, "--help"), /FLY_BIN/);
+});
+
+test("provision the golden once, then refresh and publish only after successful setup", (t) => {
+  const { run, golden, calls, scripts, git, env } = fixture(t);
+  rmSync(golden, { recursive: true });
+  assert.match(run(1, "HEAD", "true"), /--warm/);
+  assert.deepEqual(calls().map(({ args }) => args[1]), ["list"]);
+  assert.match(run(0, "--warm", "HEAD"), /bots-golden v1 ready/);
+  const sha = git("rev-parse", "HEAD").toString().trim();
+  const commands = calls().map(({ args }) => args);
+  assert.deepEqual(commands[2], ["sprites", "create", "-o", "camelai", "--skip-console", "--label", "sprite-test-bots", "bots-golden"]);
+  assert.deepEqual(commands[4], ["sprites", "proxy", "-o", "camelai", "-s", "bots-golden", "--ssh"]);
+  assert.deepEqual(scripts().map(({ op }) => op), ["begin", "start", "poll", "seal", "end"]);
+  const job = Buffer.from(scripts()[1].params[3], "base64").toString();
+  assert.match(job, /^id=\S+ warm=1 /);
+  assert.match(job, /set -- true\n/);
+  assert.match(job, /apt-get install -y -qq xz-utils inotify-tools/);
+  assert.match(job, /latest-v24\.x/);
+  assert.match(job, /npm ci --silent/);
+  assert.match(job, /docker image inspect postgres:16-alpine.*\n  \[ "\$warm" = 0 \] \|\| return 0/);
+  const publish = commands.find((args) => args[1] === "checkpoint" && args[2] === "create")!;
+  assert.deepEqual(publish, ["sprites", "checkpoint", "create", "-o", "camelai", "-s", "bots-golden", "--comment", publish[8], "--json"]);
+  assert.match(publish[8], new RegExp("^sprite-test-bots " + sha + " [a-f0-9]{32}$"));
+  env.JOB_EXIT = "7";
+  run(7, "--refresh");
+  assert.equal(readFileSync(join(golden, "version"), "utf8").trim(), "1");
   env.JOB_EXIT = "0";
-  const output = run(69, "HEAD", "true");
-  assert.match(output, /probing the sprites one by one/);
-  assert.match(output, /took over a stale lease of alice/);
-  assert.match(output, /lost contact/);
-  assert.equal(readFileSync(join(root, "services"), "utf8"), "services list\nservices delete sprite-test-123-4\nkeep-awake --release\n");
+  assert.match(run(0, "--refresh"), /bots-golden v2 ready/);
+  assert.equal(calls().filter(({ args }) => args[1] === "create").length, 1);
+  assert.ok(calls().every(({ args }) => !["fork", "destroy"].includes(args[1])));
 });
 
-test("a restart reclaims the same lease for one retry, or exits 137 when retries are exhausted", (t) => {
-  const { run, flag, scripts, worker, env } = pool(t);
+test("a wrong org, unmarked sprite, competing refresh or missing checkpoint never authorizes a job", (t) => {
+  const { run, root, golden, flag, calls, scripts } = fixture(t);
+  flag("wrong-org");
+  assert.match(run(1, "--warm"), /different organization/);
+  rmSync(join(root, "wrong-org"));
+  writeFileSync(join(golden, "label"), "someone-else");
+  assert.match(run(1, "--warm"), /refusing/);
+  assert.match(run(1, "HEAD", "true"), /refusing/);
+  writeFileSync(join(golden, "label"), "sprite-test-bots");
+  writeFileSync(join(golden, "version"), "0");
+  assert.match(run(1, "HEAD", "true"), /no marked checkpoint/);
+  symlinkSync("another", join(golden, ".sprite-test-refresh"));
+  assert.match(run(1, "--refresh"), /another refresh/);
+  assert.deepEqual(scripts().map(({ op }) => op), ["begin"]);
+  assert.ok(calls().every(({ args }) => ["list", "checkpoint", "exec"].includes(args[1]) && args[2] !== "create"));
+});
+
+test("ambiguous creation waits for a new explicit refresh, and fork collisions never authorize cleanup", (t) => {
+  const { run, root, golden, flag, calls } = fixture(t);
+  rmSync(golden, { recursive: true });
+  flag("timed-out");
+  assert.match(run(1, "--warm"), /operation_timeout/);
+  assert.deepEqual(calls().map(({ args }) => args[1]), ["list", "create"]);
+  rmSync(join(root, "timed-out"));
+  run(0, "--refresh");
+  const before = calls().length;
+  flag("collision");
+  assert.match(run(1, "HEAD", "true"), /already_exists/);
+  run(0, "--reap");
+  assert.deepEqual(calls().slice(before).map(({ args }) => args[1]), ["list", "checkpoint", "fork"]);
+});
+
+test("each shard gets a unique fork of the same checkpoint and downloads artifacts before destroy", (t) => {
+  const { run, calls, scripts, flag, forks, root, env } = fixture(t);
+  flag("artifacts");
+  env.SPRITE_SHARDS = "2";
+  const output = run(0, "--artifacts=out", "--output=results");
+  const names = forks();
+  assert.equal(names.length, 2);
+  assert.equal(new Set(names).size, 2);
+  assert.equal(calls().filter(({ args }) => args[1] === "checkpoint").length, 1);
+  const shards = new Set<number>();
+  for (const name of names) {
+    assert.match(name, /^bots-job-[0-9a-f]{24}$/);
+    const commands = calls().map(({ args }) => args).filter((args) => args.includes(name));
+    assert.deepEqual(commands[0], ["sprites", "fork", "-o", "camelai", "-s", "bots-golden", "--checkpoint", "v7", "--name", name, "--json"]);
+    const proxy = ["sprites", "proxy", "-o", "camelai", "-s", name, "--ssh"];
+    assert.deepEqual(commands[1], proxy);
+    assert.deepEqual(commands.slice(-3), [proxy, ["sprites", "info", "-o", "camelai", "-s", name, "--json"],
+      ["sprites", "destroy", "-o", "camelai", "--yes", name]]);
+    const start = scripts().find(({ args, op }) => args[5] === name && op === "start")!;
+    const id = start.params[2];
+    const shard = Number(id.split("-").at(-1));
+    shards.add(shard);
+    assert.ok(output.includes("[" + shard + "/2] fixture output"));
+    assert.ok(Buffer.from(start.params[3], "base64").toString().includes("set -- bash scripts/sprite-checks " + shard + " 2\n"));
+    assert.equal(readFileSync(join(root, "results/shard-" + shard, id + ".log"), "utf8"), "fixture output\n");
+  }
+  assert.deepEqual(shards, new Set([1, 2]));
+});
+
+test("--keep allows --fetch by exact name and leaves the retained fork alone on reap", (t) => {
+  const { run, calls, flag, scripts, forks, root } = fixture(t);
+  flag("no-id"); // flyctl can omit the nested sprite. Resolve its ID before use.
+  flag("not-visible");
+  assert.match(run(0, "--keep", "HEAD", "true"), /kept bots-job-/);
+  const [name] = forks();
+  const id = scripts()[0].params[2];
+  assert.deepEqual(calls()[3].args, ["sprites", "info", "-o", "camelai", "-s", name, "--json"]);
+  assert.deepEqual(calls()[4].args, calls()[3].args);
+  run(2, "--fetch", name + "a", "runs/test.log");
+  assert.match(run(0, "--fetch", name, "~/runs/" + id + ".log", "./saved.log"), /== fetched/);
+  assert.deepEqual(calls().slice(-2).map(({ args }) => args), [
+    ["sprites", "list", "-o", "camelai"], ["sprites", "proxy", "-o", "camelai", "-s", name, "--ssh"],
+  ]);
+  assert.equal(readFileSync(join(root, "saved.log"), "utf8"), "fixture output\n");
+  run(0, "--reap");
+  assert.ok(calls().every(({ args }) => args[1] !== "destroy"));
+});
+
+test("--dirty keeps secret changes off the fork and preserves the real index", (t) => {
+  const { run, flag, git, root, forks } = fixture(t);
+  flag("no-rsync");
+  const excluded = [".env.private", ".dev.vars", "credentials.json", "workerd/secret.key", "id_ed25519", ".npmrc", "test.tfvars"];
+  for (const path of excluded) writeFileSync(join(root, path), "fixture");
+  git("add", "credentials.json");
+  const index = git("write-tree");
+  writeFileSync(join(root, "workerd/package-lock.json"), "edited");
+  writeFileSync(join(root, "untracked.ts"), "new");
+  const output = run(0, "--dirty", "HEAD", "true");
+  const checkout = join(root, forks()[0], "bots");
+  for (const path of excluded) {
+    assert.ok(output.includes(path));
+    assert.equal(existsSync(join(checkout, path)), false);
+  }
+  assert.equal(readFileSync(join(checkout, "workerd/package-lock.json"), "utf8"), "edited");
+  assert.equal(readFileSync(join(checkout, "untracked.ts"), "utf8"), "new");
+  assert.deepEqual(git("write-tree"), index);
+});
+
+test("a restart retries on its own fork, exhausted retries exit 137 and lost contact exits 69", (t) => {
+  const { run, flag, scripts, env, calls, forks } = fixture(t);
   env.JOB_EXIT = "17";
   flag("restart");
   assert.match(run(17, "HEAD", "false"), /running it again.*retry 1 of 1/);
-  const claims = scripts().filter(({ op }) => op === "claim");
-  assert.equal(claims.length, 2);
-  assert.match(claims[0].params[2], /^[0-9a-f]{12}$/);
-  assert.equal(claims[0].params[2], claims[1].params[2]);
-  rmSync(join(worker, "lease"), { recursive: true });
+  const starts = scripts().filter(({ op }) => op === "start");
+  assert.equal(starts.length, 2);
+  assert.equal(starts[0].args[5], starts[1].args[5]);
+  assert.notEqual(starts[0].params[2], starts[1].params[2]);
   env.SPRITE_RETRIES = "0";
   flag("restart");
   assert.match(run(137, "HEAD", "false"), /job died without an exit status/);
+  flag("lost");
+  assert.match(run(69, "HEAD", "true"), /lost contact/);
+  assert.deepEqual(calls().filter(({ args }) => args[1] === "destroy").map(({ args }) => args.at(-1)), forks());
+  assert.equal(forks().length, 3);
+});
+
+for (const [mode, marker, keep, slots] of [
+  ["block", "polling", false, 2],
+  ["slow-fork", "forking", false, 1],
+  ["block", "polling", true, 1],
+] as const) {
+  test("Ctrl-C during " + marker + " exits 130 and " + (keep ? "keeps" : "destroys") + " confirmed forks", async (t) => {
+    const { env, root, flag, forks, calls } = fixture(t);
+    flag(mode);
+    const args = [script, "--shards=" + slots, ...(keep ? ["--keep"] : []), "HEAD", "true"];
+    const child = spawn("bash", args, { cwd: root, env, timeout: 8_000 });
+    const closed = new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    const deadline = Date.now() + 4_000;
+    const ready = () => existsSync(join(root, marker)) &&
+      (mode !== "block" || readFileSync(join(root, marker), "utf8").trim().split("\n").length === slots);
+    while (!ready() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    child.kill("SIGINT");
+    assert.equal(await closed, 130);
+    assert.ok(ready());
+    assert.equal(forks().length, slots);
+    if (keep) {
+      assert.ok(calls().every(({ args }) => args[1] !== "destroy"));
+      const last = calls().at(-1)!;
+      assert.deepEqual(last.stdin().toString().split("\0").slice(1, 3), ["bots", "stop"]);
+    } else {
+      const destroyed = calls().filter(({ args }) => args[1] === "destroy").map(({ args }) => args);
+      assert.deepEqual(destroyed.sort(), forks().map((name) => ["sprites", "destroy", "-o", "camelai", "--yes", name]).sort());
+      for (const name of forks()) assert.ok(existsSync(join(root, name, "destroyed")));
+    }
+  });
+}
+
+test("the detached job prepares dependencies, starts Postgres only on forks, runs argv and rejects empty tests", (t) => {
+  const { root, run, forks, golden } = fixture(t);
+  // Exercise the generated job itself. Isolate privileged setup, real installs,
+  // /dev/shm cleanup and the TCP probe from the host running this fixture.
+  writeFileSync(join(root, "job-stubs"), `
+    setup() { echo setup >> "$HOME/setup"; }
+    docker_up() { echo daemon >> "$HOME/setup"; }
+    docker() { echo "docker $*" >> "$HOME/setup"; }
+    node() { echo v24.0.0; }
+    npm() { echo "npm $*" >> "$HOME/setup"; }
+    repo_prepare() { echo repo_prepare >> "$HOME/setup"; }
+    timeout() {
+      if [[ $1 == -k ]]; then [[ $4 == bash && $6 == *"/dev/tcp/127.0.0.1/55432"* ]]
+      else shift; "$@"; fi
+    }
+  `);
+  run(0, "--warm");
+  const setup = (home: string) => readFileSync(join(home, "setup"), "utf8");
+  assert.match(setup(golden), /setup\ndaemon\ndocker image inspect postgres:16-alpine\nnpm ci .*\nrepo_prepare/);
+  assert.doesNotMatch(setup(golden), /docker run/);
+  const output = run(31, "--shards=2", "HEAD", "bash", "-c",
+    'echo "ran $1 on $TEST_DATABASE_URL"; exit 31', "test", "shard {shard} of {shards}");
+  for (const shard of [1, 2]) {
+    assert.ok(output.includes("ran shard " + shard + " of 2 on postgres://postgres:test@127.0.0.1:55432/postgres"));
+  }
+  assert.equal(forks().length, 2);
+  for (const name of forks()) {
+    assert.match(setup(join(root, name)), /docker run -d --name sprite-test-pg .*PGPORT=55432.*postgres:16-alpine/);
+    assert.match(readFileSync(join(root, name, "holds"), "utf8"), /^keep-awake --for 5m\n[\s\S]*keep-awake --release\n$/);
+  }
+  assert.match(run(1, "HEAD", "echo", "# pass 0"), /nothing ran, so this run fails/);
 });

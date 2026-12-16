@@ -1,53 +1,13 @@
-# sprite-test-core.sh: the shared machinery behind scripts/sprite-test in qaml-ai/run and qaml-ai/camel-bots, each of which
-# keeps a copy at scripts/sprite-test-core.sh (keep the two the same). A repo's script sets its configuration, then
-# sources its own copy with its arguments:
-#
-#   sprite_requires="leases dirty-denylist docker postgres-docker node24"   # core features it uses (checked, below)
-#   sprite_prefix=rt-pool-  sprite_pool=42  sprite_shards=8                # pool rt-pool-1..42; the full suite's shards
-#   sprite_dir=rt                                                          # the checkout on a sprite: ~/rt
-#   sprite_keep="node_modules/ /sandbox/v8-exec/target/"                   # kept across syncs (rsync --exclude syntax)
-#   sprite_build_path=sandbox/v8-exec                                      # its tree hash is in the fingerprint: $build
-#   sprite_apt="gcc libc6-dev"                                             # packages, installed once per sprite
-#   sprite_pg_env="TEST_DATABASE_URL"                                      # exported, naming the run's Postgres
-#   sprite_sha_env=CONTRACT_REVISION                                       # optional: exported as the commit's sha
-#   sprite_prepare='...'                     # shell run in the checkout after npm ci, before the command; may use $build
-#   sprite_default_job() { echo "npm run test:shard -- $1/$2"; }           # the command for shard $1 of $2
-#   sprite_option() { ...; }                 # optional: consume a repo-only --option ($1); return 1 if not one
-#   sprite_tree() { ...; }                   # optional: add to the tree in $1 before it is sent
-#   source "$core" "$@"
-#
-# What every repo gets: a lease per sprite from a shared coordinator, the committed tree (or --dirty's working tree) sent
-# by rsync, Node 24 first on PATH, Docker with Buildx (dockerd under systemd), a fresh Postgres 16 container
-# per run with CI's flags (tmpfs, durability off, 1000 connections, as .github/actions/test-postgres), npm ci when
-# package-lock.json or Node changed, then the command, detached, followed with long polls. Options and settings: the
-# usage text below (scripts/sprite-test --help). Exit status: the command's (the worst shard's); 75 when not enough sprites
-# were free for SPRITE_WAIT_MINUTES; 69 when contact was lost (the job carries on); 137 when the job was killed or died;
-# 2 for a usage or configuration error.
-#
-# Leases. A coordinator sprite (SPRITE_COORDINATOR, default rt-coordinator, shared by every pool: leases are kept by
-# sprite name) keeps one lease file under flock, and every lease operation is one exec there. Acquire takes all the
-# sprites a run needs at once (free: no lease, one not renewed for SPRITE_LEASE_STALE seconds, default 300, or one older
-# than SPRITE_RUN_HOURS plus 10 minutes), preferring sprites already synced at the commit, then ones with the same
-# package-lock.json and build path. A run renews its leases every minute and releases them at the end, recording the
-# commit each sprite now has. On each sprite a lock directory ~/lease (mkdir is atomic) backs the lease: a run claims it
-# before using the sprite, and its job refreshes it every minute. A claim that finds it fresh tells the coordinator the
-# sprite is held and takes another; a stale lock, or one under a coordinator lease that is over-age yet still renewed,
-# stops whatever was left there and takes it. A job starts only while ~/lease is the run's own. If the coordinator can't
-# be reached within about 20 s, the run says so and probes the sprites one by one, on ~/lease alone.
-#
-# Sync. git archive of the commit into a temporary directory (never the working directory), sent with rsync over ssh
-# through `fly sprites proxy --ssh`. The kept paths stay, --delete removes the rest. rsync runs
-# every time, even when ~/.synced names the commit: it checks the tree. If rsync fails, the tree goes as a tar stream.
-#
-# The job starts detached (nohup setsid) from one short exec. Every minute it refreshes ~/lease and renews a keep-awake
-# hold (a background job alone won't keep a sprite awake). A restart can drop processes and recent writes.
-# A job gone without an exit status runs again on the same sprite.
-# Ctrl-C stops the jobs; if the script dies instead, the jobs finish anyway and free their sprites.
+# Sourced by scripts/sprite-test. Provision a trusted commit once with --warm.
+# Ordinary invocations pin one golden checkpoint, then each shard owns a new fork.
+# Local fork receipts and Fly rate limits are managed by sprite-forks.py.
+# Only committed files (or --dirty's filtered tree) go to the sprite. rsync checks
+# the checkout against git archive, retaining dependency caches. Tar is the fallback.
+# A detached job renews its keep-awake hold and streams logs via long polls.
+# If the sprite restarts, re-sync and retry the job on that same fork.
 
-SPRITE_CORE_VERSION=1
-# Each feature a repo's configuration may name in sprite_requires. Add one whenever the core gains something a repo
-# relies on, so a repo whose configuration needs it fails at once on an older core instead of misbehaving.
-SPRITE_CORE_FEATURES="sprites2 leases warm status stats grow reap fetch dirty dirty-denylist shards artifacts targeted hooks docker postgres-docker node24 check-core"
+SPRITE_CORE_VERSION=2
+SPRITE_CORE_FEATURES="sprites2 forks warm status stats reap fetch dirty dirty-denylist shards artifacts targeted hooks docker postgres-docker node24 check-core"
 
 sprite_core=${BASH_SOURCE[0]}
 sprite_core_missing=
@@ -60,151 +20,60 @@ if [[ ${1:-} == --check-core ]]; then
 fi
 if [[ -n $sprite_core_missing ]]; then
   echo "== this sprite-test core ($sprite_core, version $SPRITE_CORE_VERSION) lacks what this repo's scripts/sprite-test needs:$sprite_core_missing." >&2
-  echo "   Update scripts/sprite-test-core.sh from the other repo's copy, or add the feature to both." >&2
+  echo "   Update scripts/sprite-test-core.sh and scripts/sprite-forks.py together." >&2
   exit 2
 fi
-for v in sprite_prefix sprite_pool sprite_shards sprite_dir sprite_pg_env; do
+for v in sprite_golden sprite_shards sprite_dir sprite_pg_env; do
   [[ -n ${!v:-} ]] || { echo "== scripts/sprite-test must set $v before sourcing the core" >&2; exit 2; }
 done
 declare -F sprite_default_job >/dev/null || { echo "== scripts/sprite-test must define sprite_default_job" >&2; exit 2; }
 
 set -euo pipefail
-org=${SPRITE_ORG:-camelai}; pool=${SPRITE_POOL:-$sprite_pool}; stale_s=${SPRITE_LEASE_STALE:-300}; coordinator=${SPRITE_COORDINATOR:-rt-coordinator}
+org=${SPRITE_ORG:-camelai}
+helper=$(cd "$(dirname "$sprite_core")" && pwd)/sprite-forks.py
+lost_s=$(( ${SPRITE_LOST_MINUTES:-10} * 60 ))
 max_age=$(awk -v hours="${SPRITE_RUN_HOURS:-2}" 'BEGIN { print int(hours * 3600 + 600) }')
-wait_s=$(( ${SPRITE_WAIT_MINUTES:-30} * 60 )); lost_s=$(( ${SPRITE_LOST_MINUTES:-10} * 60 ))
-# At most this many sprites per invocation (a --warm pass included), so one run cannot hold the whole pool: a --warm of
-# all 42 at once held every sprite on 2026-11-14 and starved the lease renewals of its own workers.
-max_leases=${SPRITE_MAX_LEASES:-8}
 pg_port=55432
 cd "$(git rev-parse --show-toplevel)"
 
 usage() {
   cat <<USAGE
-scripts/sprite-test [options] [ref] [command...]: run tests at <ref> (default HEAD) on the ${sprite_prefix}N sprites.
+scripts/sprite-test [options] [ref] [command...]: run tests at <ref> (default HEAD) on forks of $sprite_golden.
   (no command)              the full pass: $sprite_shards shards on $sprite_shards sprites at once (SPRITE_SHARDS)
   command...                any command, in the checkout; {shard} and {shards} are replaced per --shards slot
   --targeted FILE...        node --test on these files, at HEAD
   --dirty                   the working tree (staged, unstaged, untracked; .gitignore applies) as a temporary commit,
                             without secrets: .env*, .dev.vars*, *.pem, *.key, *.p12, *.pfx, SSH keys (id_*), *.tfvars,
                             credentials files, .netrc, .npmrc: those changes never leave the laptop (it lists them)
-  --shards=N                one command per lease, on N sprites
-  --artifacts=DIR --output=LOCAL   collect DIR (relative, in the checkout) from each sprite into LOCAL/shard-N
-  --warm [ref]              prepare free sprites not yet at <ref>, SPRITE_MAX_LEASES at a time (run it again for more)
-  --status | --stats        the leases and each sprite's commit | the pool at a glance
-  --grow N                  create and warm N more pool sprites
-  --reap [days]             sprites nothing has used in that many days (default 14); deletes nothing
-  --fetch SPRITE PATH [TO]  bring a result back with rsync (PATH relative to the sprite's home: ~/runs/<id>.log)
+  --shards=N                one command per fork, on N forks
+  --artifacts=DIR --output=LOCAL   collect DIR from each checkout into LOCAL/shard-N before cleanup
+  --keep                    retain forks after the run, even on failure or interruption
+  --warm [ref] | --refresh [ref]   provision $sprite_golden at a trusted committed ref and publish a checkpoint
+  --status | --stats        golden checkpoint and locally tracked forks | summary
+  --reap [days]             destroy this machine's orphaned forks aged at least this many days (default 0)
+  --fetch SPRITE PATH [TO]  fetch from a kept fork by rsync (PATH relative to its home, e.g. runs/<id>.log)
   --check-core              the core's version and features, against what this repo requires
-Settings: SPRITE_SHARDS, SPRITE_NAME (pin sprites), SPRITE_POOL (default $sprite_pool), SPRITE_ORG, SPRITE_COORDINATOR,
-SPRITE_LEASE_STALE, SPRITE_WAIT_MINUTES (30), SPRITE_RUN_HOURS (2), SPRITE_LOST_MINUTES (10), SPRITE_RETRIES (1),
-SPRITE_MAX_LEASES (8: sprites one invocation may hold; --warm takes that many per pass).
-Requires flyctl >= 0.5.34 (FLY_BIN, fly or flyctl on PATH, or ~/.fly/bin/fly).
+Settings: SPRITE_SHARDS, SPRITE_ORG, SPRITE_WAIT_MINUTES (30), SPRITE_RUN_HOURS (2),
+SPRITE_LOST_MINUTES (10), SPRITE_RETRIES (1).
+Exit: command status, 2 for usage, 75 for rate limit timeout, 69 for lost contact, 137 for a dead job.
+Requires Python 3.8+ and flyctl >= 0.5.34 (FLY_BIN, fly or flyctl on PATH, or ~/.fly/bin/fly).
 Authenticate with fly auth login, SPRITE_TOKEN or FLY_API_TOKEN.
 Core: $sprite_core (version $SPRITE_CORE_VERSION).
 USAGE
 }
 
-# The coordinator's side: coord <op> <args...>. leases has a line per lease: sprite id owner ref fingerprint started
-# heartbeat; synced has a line per sprite: sprite fingerprint (sha:package-lock:build) time, as its last run left it.
-read -r -d '' COORD <<'EOF' || true
-set -eu
-d=$HOME/sprite-test; mkdir -p "$d"; touch "$d/leases" "$d/synced"
-exec 9> "$d/lock"; flock -w 15 9
-now=$(date +%s); op=$1; shift
-field() { awk -v s="$1" -v f="$2" '$1 == s { print $f }' "$d/$3"; }
-put() { { awk -v s="$1" '$1 != s' "$d/leases"; [ -z "$2" ] || echo "$2"; } > "$d/leases.new"; mv "$d/leases.new" "$d/leases"; }
-case $op in
-acquire) # <count|any:count> <stale> <max-age> <fingerprint> <owner> <ref> <sprite...>: count free sprites, or none and exit 75
-  # (any: as many as are free and not already synced at the fingerprint, for --warm)
-  want=$1 stale=$2 max_age=$3 fp=$4 owner=$5 ref=$6; shift 6; free=
-  for s in "$@"; do
-    hb=$(field "$s" 7 leases); started=$(field "$s" 6 leases)
-    if [ -n "$hb" ] && [ $(( now - hb )) -le "$stale" ] && [ $(( now - started )) -le "$max_age" ]; then echo "busy $s $(field "$s" 3 leases) $(( now - hb ))s"; continue; fi
-    syn=$(field "$s" 2 synced); score=0
-    if [ "$want" != "${want#any:}" ] && [ "$syn" = "$fp" ]; then echo "current $s"; continue; fi
-    if [ "$syn" = "$fp" ]; then score=3; elif [ "${syn#*:}" = "${fp#*:}" ]; then score=2; elif [ "$(echo "$syn" | cut -d: -f2)" = "$(echo "$fp" | cut -d: -f2)" ]; then score=1; fi
-    free="$free$score $s
-"
-  done
-  n=${want#any:}; picked=$(printf %s "$free" | sort -s -k1,1nr | head -n "$n" | awk '{ print $2 }')
-  [ "$want" != "$n" ] || [ "$(printf %s "$picked" | grep -c .)" -ge "$n" ] || exit 75
-  for s in $picked; do
-    age=; holder=; started=$(field "$s" 6 leases); hb=$(field "$s" 7 leases)
-    # Over-age (taken over even though the sprite's own lock is fresh) only when still renewed: a lease that lapsed is
-    # merely stale, and the sprite's lock decides, as it may belong to a run that took the sprite without the coordinator.
-    if [ -n "$started" ] && [ $(( now - started )) -gt "$max_age" ] && [ -n "$hb" ] && [ $(( now - hb )) -le "$stale" ]; then age=$(( (now - started) / 60 )); holder=$(field "$s" 3 leases); fi
-    id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n'); put "$s" "$s $id $owner $ref $fp $now $now"; echo "lease $s $id $age $holder"
-  done ;;
-heartbeat) # <sprite> <id> ...: renew each, or say it was lost (released, or taken over after going stale)
-  while [ $# -ge 2 ]; do
-    if [ "$(field "$1" 2 leases)" = "$2" ]; then put "$1" "$(awk -v s="$1" -v t="$now" '$1 == s { $7 = t; print }' "$d/leases")"; echo "ok $1"; else echo "lost $1"; fi
-    shift 2
-  done ;;
-release) # <sprite> <id> <fingerprint|-> ...: drop each lease; record what the sprite is synced at, and when
-  while [ $# -ge 3 ]; do
-    [ "$(field "$1" 2 leases)" != "$2" ] || put "$1" ""
-    if [ "$3" != - ]; then { awk -v s="$1" '$1 != s' "$d/synced"; echo "$1 $3 $now"; } > "$d/synced.new"; mv "$d/synced.new" "$d/synced"; fi
-    shift 3
-  done ;;
-stats) # <stale> <max-age> <prefix>: the leases of that pool, their ages, and the commits it is synced at (--stats)
-  awk -v now="$now" -v stale="$1" -v max_age="$2" -v prefix="$3" '
-    index($1, prefix) == 1 {
-      n++; ref[$4]++; age = now - $6
-      if (now - $7 <= stale) live++; else if (max_age != "" && age > max_age) old++; else lapsed++
-      if (age > oldest) { oldest = age; who = $1 } }
-    END {
-      printf "leases: %d (%d live, %d lapsed, %d over-age)\n", n, live, lapsed, old
-      if (n) printf "oldest: %s, held %ds\n", who, oldest
-      for (r in ref) printf "  %s: %d\n", (r == "-" ? "held by another run (not a lease)" : r), ref[r] }' "$d/leases"
-  awk -v prefix="$3" 'index($1, prefix) == 1 { c[substr($2, 1, 12)]++ }
-    END { for (s in c) printf "  %s  %d sprite(s)\n", s, c[s] }' "$d/synced" ;;
-reap) # <days> <prefix>: sprites of that pool no lease holds and nothing has synced in that many days
-  cutoff=$(( now - $1 * 86400 ))
-  awk -v cutoff="$cutoff" -v prefix="$2" 'index($1, prefix) == 1 { at[$1] = $3 }
-    END { for (s in at) print s, at[s] }' "$d/synced" | while read -r s at; do
-    [ -z "$(field "$s" 7 leases)" ] || continue
-    if [ -n "$at" ] && [ "$at" -ge "$cutoff" ]; then continue; fi
-    printf '  %-12s %s\n' "$s" "$( [ -n "$at" ] && echo "last synced $(( (now - at) / 86400 ))d ago" || echo 'last synced: not recorded' )"
-  done ;;
-hold) # <sprite> <id> <holder>: the sprite's own lock is someone else's; keep it out of acquire for a stale period
-  [ "$(field "$1" 2 leases)" != "$2" ] || put "$1" "$1 held $3 - - $now $now" ;;
-list) # <stale> <max-age> <prefix>
-  awk -v now="$now" -v stale="$1" -v max_age="$2" -v prefix="$3" 'index($1, prefix) == 1 { n++; printf "%-14s %-13s %-50s %-10s %6ss old, heartbeat %ss ago%s\n", $1, $2, $3, $4, now - $6, now - $7, (now - $6 > max_age ? " (over-age: free)" : now - $7 > stale ? " (lapsed: free)" : "") }
-    END { if (!n) print "(no leases)" }' "$d/leases" ;;
-esac
-EOF
-
-# A pool sprite's side: remote <dir> <op> <args...>, with the checkout at ~/<dir>.
 read -r -d '' REMOTE <<'EOF' || true
 dir=$HOME/$1; op=$2; shift 2
-mine() { [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$1" ]; }
+# Only publishers write the golden checkout. Do not steal a refresh interrupted
+# while the provisioner might still be running. Ordinary forks ignore the guard.
+guard=$HOME/.sprite-test-refresh
 case $op in
-claim) # <lease> <owner> <stale> [held-minutes] [holder]: take ~/lease. The last line is "claimed <synced fingerprint>" or "held <holder> <age>".
-  mkdir -p ~/runs "$dir"
-  if mine "$1"; then touch ~/lease
-  elif ! mkdir ~/lease 2>/dev/null; then
-    age=$(( $(date +%s) - $(stat -c %Y ~/lease 2>/dev/null || date +%s) ))
-    holder=$(cut -d' ' -f2 ~/lease/owner 2>/dev/null); holder=${holder:-unknown}
-    if [ -z "${4:-}" ] && [ "$age" -le "$3" ]; then echo "held $holder ${age}s"; exit 0; fi
-    # The lease is stale or over-age. Stop its job, any old job services and its keep-awake hold.
-    pid=$(cat ~/lease/pid 2>/dev/null) && kill -TERM -- "-$pid" 2>/dev/null
-    for s in $(sprite-env services list 2>/dev/null | grep -o 'sprite-test-[0-9-]*' | sort -u); do sprite-env services delete "$s" >/dev/null 2>&1; done
-    sprite-env keep-awake --release >/dev/null 2>&1
-    mv ~/lease ~/lease.dead.$$ 2>/dev/null && rm -rf ~/lease.dead.$$
-    mkdir ~/lease 2>/dev/null || { echo "held someone-else 0s"; exit 0; }
-    # Whoever held it may have changed the checkout: sync it again.
-    rm -f ~/.synced
-    [ -n "${4:-}" ] || echo "== $(hostname): took over a stale lease of $holder (idle ${age}s)"
-  fi
-  [ -z "${4:-}" ] || echo "== $(hostname): took over an over-age lease of $5, held $4 min"
-  echo "$1 $2" > ~/lease/owner
-  find ~/runs -type f -mtime +7 -delete 2>/dev/null  # logs a week old go
-  echo "claimed $(cat ~/.synced 2>/dev/null || echo -)" ;;
-running) # <id>: "done" once the job wrote its exit status, "dead" if it went without one (a restart), else "running"
-  if [ -e ~/runs/"$1".exit ]; then echo done
-  elif pid=$(cat ~/runs/"$1".pid 2>/dev/null) && kill -0 "$pid" 2>/dev/null; then echo running; else echo dead; fi ;;
-touch) mine "$1" && touch ~/lease ;;
-unlock) ! mine "$1" || rm -rf ~/lease ;;
+begin)
+  mkdir -p ~/runs "$dir" || exit 1
+  ln -sT "$1" "$guard" || { echo "== another refresh owns $guard (check before clearing an interrupted refresh)" >&2; exit 1; } ;;
+seal|end)
+  [ "$(readlink "$guard")" = "$1" ] || { echo "== lost refresh ownership" >&2; exit 1; }
+  if [ "$op" = seal ]; then sync; else rm "$guard"; fi ;;
 clean) # <kept...>: before a tar sync, every file but the kept paths goes (rsync exclude syntax: name/ or /path/)
   cd "$dir" || exit 0
   set -- "$@"; prune=
@@ -212,13 +81,12 @@ clean) # <kept...>: before a tar sync, every file but the kept paths goes (rsync
   # shellcheck disable=SC2086
   find . \( -false $prune \) -prune -o ! -type d -exec rm -f {} +
   true ;;
-start) # <id> <fingerprint> <job script, base64> <lease>: record the synced tree, start the job detached, wait until it runs.
-  if [ -s ~/runs/"$1".pid ] && kill -0 "$(cat ~/runs/"$1".pid)" 2>/dev/null; then echo started; exit 0; fi
-  # Never next to another run's job: two once shared a sprite, one's build deleting the other's binary.
-  mine "$4" || { echo "the sprite's lock is $(cut -d' ' -f2 ~/lease/owner 2>/dev/null || echo gone), not this run's"; exit 1; }
-  rm -f ~/runs/"$1".pid ~/runs/"$1".exit; echo "$3" | base64 -d > ~/runs/"$1".sh
-  # A restarted sprite can lose its last writes: flush the tree before ~/.synced vouches for it.
-  sync; echo "$2" > ~/.synced; sync
+start) # <id> <job script, base64>. A lost reply can arrive after the job already finished.
+  if [ -e ~/runs/"$1".exit ] || { [ -s ~/runs/"$1".pid ] && kill -0 "$(cat ~/runs/"$1".pid)" 2>/dev/null; }; then
+    echo started; exit 0
+  fi
+  echo "$2" | base64 -d > ~/runs/"$1".sh || exit 1
+  sync
   (cd "$dir" && exec nohup setsid bash ~/runs/"$1".sh < /dev/null > /dev/null 2>&1 &)
   for _ in $(seq 50); do
     if [ -e ~/runs/"$1".exit ] || { [ -s ~/runs/"$1".pid ] && kill -0 "$(cat ~/runs/"$1".pid)" 2>/dev/null; }; then echo started; exit 0; fi
@@ -243,31 +111,25 @@ poll) # <id> <offset> <wait>: a status line (the exit status, "-" while it runs,
   s=$(cat ~/runs/"$1".exit 2>/dev/null) || s=
   if [ -z "$s" ]; then pid=$(cat ~/runs/"$1".pid 2>/dev/null) || pid=; if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then s=$(cat ~/runs/"$1".exit 2>/dev/null) || s=dead; fi; fi
   echo "${s:--}"; tail -c +$(( $2 + 1 )) ~/runs/"$1".log 2>/dev/null | head -c 1000000; true ;;
-stop) # <id>: stop the job (it writes 137 and lets go of the lock)
+stop) # <id>
+  [ ! -e ~/runs/"$1".exit ] || exit 0
   pid=$(cat ~/runs/"$1".pid 2>/dev/null) && kill -TERM -- "-$pid" 2>/dev/null; true ;;
-status)
-  holder=$(cut -d' ' -f2 ~/lease/owner 2>/dev/null); age=$(( $(date +%s) - $(stat -c %Y ~/lease 2>/dev/null || date +%s) ))
-  echo "$(cut -c1-12 ~/.synced 2>/dev/null || echo -) ${holder:+locked by $holder, refreshed ${age}s ago}" ;;
 esac
 EOF
 
-# The job, after its settings (id lease lock build hours max_age artifacts apt pg_env pg_port), `set -- <command>` and
-# the repo's prepare step as repo_prepare(). It starts in the checkout, detached.
+# Detached job after its settings, repo_prepare() and `set -- <command>`.
 read -r -d '' JOB <<'EOF' || true
-echo $$ > ~/runs/$id.pid; [ ! -d ~/lease ] || echo $$ > ~/lease/pid
+echo $$ > ~/runs/$id.pid
 exec > ~/runs/$id.log 2>&1 < /dev/null
 hold=; checkout=$PWD
 finish() {
   [ -z "$hold" ] || kill "$hold" 2>/dev/null
-  # Capture while we still own the checkout; ~/runs is outside it.
+  # Keep the archive outside the checkout for collection before destroy.
   if [ -n "$artifacts" ] && [ -d "$checkout/$artifacts" ]; then
     tar czf ~/runs/$id.artifacts.tar.gz -C "$checkout/$artifacts" . || { echo '== artifact snapshot failed'; set -- 1; }
   fi
+  sprite-env keep-awake --release >/dev/null 2>&1
   echo "$1" > ~/runs/$id.exit.new && mv ~/runs/$id.exit.new ~/runs/$id.exit
-  if [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ]; then
-    sprite-env keep-awake --release >/dev/null 2>&1
-    rm -rf ~/lease
-  fi
   exit 0
 }
 cmd=
@@ -275,7 +137,7 @@ stop_job() {
   trap '' TERM INT HUP
   echo "== stopped"
   if [ -n "$cmd" ]; then
-    # Give the command time to close what it started before the lease goes and the next job resets the sprite.
+    # Give the command time to close what it started before killing its process group.
     kill -TERM "$cmd" 2>/dev/null
     for _ in $(seq 70); do kill -0 "$cmd" 2>/dev/null || break; sleep 0.1; done
     kill -KILL -- "-$cmd" 2>/dev/null || true
@@ -283,10 +145,9 @@ stop_job() {
   finish 137
 }
 trap stop_job TERM INT HUP
-# Renew the five-minute hold with the lock so a detached job can finish even if its client disconnects.
+# Renew the five-minute hold while the job runs, even if its client disconnects.
 job_pid=$$
-(while kill -0 "$job_pid" 2>/dev/null && [ ! -e ~/runs/$id.exit ] && [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ] && [ "$SECONDS" -lt "$max_age" ]; do
-  touch -c ~/lease
+(while kill -0 "$job_pid" 2>/dev/null && [ ! -e ~/runs/$id.exit ] && [ "$SECONDS" -lt "$max_age" ]; do
   sprite-env keep-awake --for 5m >/dev/null || echo '== could not renew the keep-awake hold'
   sleep 60
 done) & hold=$!
@@ -329,15 +190,10 @@ setup() (
 # once the container's process runs. Sprites 1 still couldn't exec into a container whose process ran as non-root
 # (probe readiness over TCP), or start a bridge container as non-root (`USER`, `-u`). Reconfigure Docker whenever
 # the daemon configuration, systemd socket drop-in or wrapper changes.
-# Keep Docker's data-root under /tmp. On Sprites 1 this was a local disk (/dev/vdb) and /var/lib/docker was network
-# storage (nbd0). Measured 2026-11-14 over the rt-pool sprites: a 4 KiB O_DSYNC write
-# took 525 ms on nbd0 against 3.9 ms on vdb on the same sprite (rt-pool-4), a warm `docker run --rm <image> true` took
-# 22 to 27 s there against under 1 s on a fresh sprite, and the mean write latency per sprite (26 to 270 ms) tracked its
-# computer tests' cold start (r = 0.79), whose tail failed them. Sprites 2 has one root disk. The data-root
-# is only a cache (images rebuild, a run's containers are its own), recreated when missing. Each run first removes what
-# runs leak (containers, workerd's snapshot images, dangling images, unused volumes) and then needs docker_min_free_kb
-# free on that disk, after a full prune if need be: a full disk fails the run here, not halfway through a test.
-docker_root=/tmp/sprite-docker; docker_min_free_kb=$(( 6 * 1024 * 1024 ))
+# Forks boot with a new systemd and inherit the golden disk. Put the image
+# cache in Docker's standard persistent directory so clearing /tmp at boot
+# cannot discard it. Sprites 2 has a single root disk.
+docker_root=/var/lib/docker; docker_min_free_kb=$(( 6 * 1024 * 1024 ))
 docker_free_kb() { df -Pk "$(dirname "$docker_root")" | awk 'NR == 2 { print $4 }'; }
 docker_prune() {
   ids=$(docker ps -aq); [ -z "$ids" ] || timeout -k 2 60 docker rm -f $ids >/dev/null 2>&1 || true
@@ -401,7 +257,7 @@ WRAPPER
     sudo systemctl daemon-reload || return 1
     sudo systemctl restart docker.socket docker.service
   fi
-  # A cleared /tmp takes the data-root with it. Restart the daemon so it recreates it.
+  # Restart the daemon if its image store is missing.
   if [ ! -d "$docker_root/overlay2" ] && timeout -k 2 10 docker info >/dev/null 2>&1; then
     echo "== $docker_root is gone; restarting Docker to recreate it"
     sudo systemctl restart docker
@@ -411,7 +267,7 @@ WRAPPER
     || { echo '== Docker is not running (sudo journalctl -u docker)'; return 1; }
   [ "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" = "$docker_root" ] \
     || { echo "== Docker's data-root is not $docker_root (sudo journalctl -u docker)"; return 1; }
-  # The lease owns the sprite: any container still here is an earlier run's, and what runs leak goes with it.
+  # Remove containers left by an interrupted attempt before starting Postgres.
   docker_prune
   if [ "$(docker_free_kb)" -lt "$docker_min_free_kb" ]; then
     echo "== $(( $(docker_free_kb) / 1024 )) MiB free on $(dirname "$docker_root"); pruning every image and the build cache"
@@ -430,6 +286,7 @@ WRAPPER
 # (agent-runtime's tests/db.test.ts, rotating credentials). So TCP connections need the password here too.
 pg_up() {
   docker image inspect postgres:16-alpine >/dev/null 2>&1 || timeout -k 2 300 docker pull -q postgres:16-alpine >/dev/null || return 1
+  [ "$warm" = 0 ] || return 0  # Cache the image. Forks inherit disks, not processes.
   docker run -d --name sprite-test-pg --network host --tmpfs /var/lib/postgresql/data \
     -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres -e PGPORT="$pg_port" -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
     postgres:16-alpine -p "$pg_port" -c max_connections=1000 -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null \
@@ -439,7 +296,11 @@ pg_up() {
 }
 
 prepare() {
-  [ "$(cat ~/.setup-core 2>/dev/null)" = "core-2 $apt" ] && [ -x ~/.node24/bin/node ] || setup || return 1
+  if [ "$(cat ~/.setup-core 2>/dev/null)" != "core-2 $apt" ] || [ ! -x ~/.node24/bin/node ]; then
+    # Calling setup in a conditional would suppress its set -e.
+    setup
+    [ "$?" = 0 ] || return 1
+  fi
   # The base image's ~/.bashrc binds keys even when not interactive, so every `bash -l` warns on stderr (and tests that
   # read a login shell's stderr fail): bind only in interactive shells.
   sed -i "s/^bind '/[[ \$- == *i* ]] \&\& bind '/" ~/.bashrc
@@ -459,7 +320,8 @@ prepare() {
   # In a subshell, so a cd or a variable there does not leak into the command.
   ( repo_prepare ) || { echo "== the repo's prepare step failed"; return 1; }
 }
-prepare || { echo '== preparing the sprite failed'; finish 1; }
+prepare
+[ "$?" = 0 ] || { echo '== preparing the sprite failed'; finish 1; }
 cd "$checkout"; echo "== $*"
 # timeout runs the command in a process group of its own, so a stop reaches it through the trap above.
 log_start=$(stat -c %s ~/runs/$id.log)
@@ -479,7 +341,13 @@ EOF
 # limit <seconds> <command...>: the command, ended by SIGALRM after <seconds>.
 limit() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
 
-case ${1:-} in -h|--help) usage; exit 0 ;; esac
+case ${1:-} in
+-h|--help) usage; exit 0 ;;
+--grow) echo '== --grow is obsolete. Jobs fork on demand. Use --warm to refresh the golden sprite.' >&2; exit 2 ;;
+esac
+[[ -z ${SPRITE_NAME:-} ]] || { echo '== SPRITE_NAME is unsupported. Each job forks its own sprite.' >&2; exit 2; }
+command -v python3 >/dev/null || { echo '== install Python 3.8+ for sprite-test' >&2; exit 2; }
+
 # Leave authentication to flyctl. The proxy runs in a separate shell, so pass paths and the org through its environment.
 FLY_BIN=${FLY_BIN:-$(command -v fly || command -v flyctl || echo "$HOME/.fly/bin/fly")}
 command -v "$FLY_BIN" >/dev/null || { echo '== install flyctl >= 0.5.34 or set FLY_BIN to its executable' >&2; exit 2; }
@@ -503,66 +371,46 @@ sprite_bash() {
     source <(printf "%s\n" "${fields[0]}")
   ' "$label" "$#"
 }
-coord() { sprite_bash 20 "$coordinator" "$COORD" coord "$@"; }
 remote() { local name=$1 secs=$2; shift 2; sprite_bash "$secs" "$name" "$REMOTE" remote "$sprite_dir" "$@"; }
-candidates=(${SPRITE_NAME:-$(for i in $(seq "$pool"); do echo "$sprite_prefix$i"; done)})
-prefix=$sprite_prefix
+control() { python3 "$helper" "$sprite_golden" "$@"; }
+
+# flyctl renders the API's Retry-After header as "Try again in Ns."
+# Preserve the existing retry intervals for ordinary transport errors.
+retry_pause() {
+  local delay=$1 hint='([Tt]ry again in |[Rr]etry-[Aa]fter: *)([0-9]+)'
+  if [[ $2 =~ $hint ]]; then delay=${BASH_REMATCH[2]}; fi
+  sleep "$delay"
+}
+
 # Perishable (-p): a kept path does not stop rsync --delete from removing a directory the tree no longer has ("cannot
 # delete non-empty directory: backends/image-streaming", a node_modules kept inside a removed workspace).
 rsync_keep=(); for k in ${sprite_keep:-node_modules/}; do rsync_keep+=("--filter=-p $k"); done
 
 case ${1:-} in
---status)
-  echo "== leases (coordinator $coordinator)"
-  coord list "$stale_s" "$max_age" "$prefix" 2>/dev/null || echo "(the coordinator could not be reached)"
-  echo "== sprites: synced commit, lock"
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-  for i in "${!candidates[@]}"; do remote "${candidates[i]}" 30 status > "$tmp/$i" 2>/dev/null & done
-  wait
-  for i in "${!candidates[@]}"; do
-    sha=; rest=; read -r sha rest < "$tmp/$i" || true
-    subject=$( [[ -z $sha || $sha = - ]] || git log --oneline -1 "$sha" 2>/dev/null | cut -c1-60 || true)
-    printf '%-12s %s %s\n' "${candidates[i]}" "${subject:-${sha:-(unreachable)}}" "$rest"
-  done
-  exit 0 ;;
+--status|--stats)
+  (( $# == 1 )) || { echo "== $1 takes no arguments" >&2; exit 2; }
+  control "${1#--}"; exit ;;
+--reap)
+  days=${2:-${SPRITE_REAP_DAYS:-0}}
+  [[ $# -le 2 && $days =~ ^[0-9]+$ ]] || { echo '== --reap takes a nonnegative number of days' >&2; exit 2; }
+  control reap "$days"; exit ;;
 --fetch)
   name=${2:-}; from=${3:-}; to=${4:-}
-  { [[ -n $name && -n $from ]] && grep -qx "$name" <<<"$(list_sprites)" ; } || {
-    echo "== --fetch takes a sprite and a path: --fetch ${prefix}4 '~/runs/<id>.log' ./run.log" >&2; exit 2; }
+  [[ $# -le 4 && $name =~ ^[a-z0-9-]+$ && -n $from ]] && grep -Fxq -- "$name" <<<"$(list_sprites)" || {
+    echo "== --fetch needs an exact sprite name and a path, e.g. --fetch NAME runs/<id>.log ./run.log" >&2; exit 2; }
   [[ -n $to ]] || to=./$(basename "${from%/}")
   # Use the same rsync transport for a single log or a whole directory.
-  limit 600 rsync -az --timeout=20 -e "$ssh_cmd" "sprite@$name:${from#~/}" "$to" || {
+  limit 600 rsync -az --timeout=20 -e "$ssh_cmd" "sprite@$name:${from#\~/}" "$to" || {
     echo "== could not fetch $name:$from (a path must be relative to the sprite's home: ~/runs/...)" >&2; exit 1; }
   echo "== fetched $name:$from to $to"; exit 0 ;;
---stats)
-  list=$(list_sprites || true)
-  echo "== the pool: $(printf '%s\n' "$list" | grep -c "^$prefix") $prefix* sprites (SPRITE_POOL=$pool)"
-  coord stats "$stale_s" "$max_age" "$prefix" 2>/dev/null || echo "(the coordinator could not be reached)"
-  exit 0 ;;
---reap)
-  days=${2:-${SPRITE_REAP_DAYS:-14}}
-  [[ $days =~ ^[0-9]+$ ]] || { echo "== --reap takes a number of days: --reap 30" >&2; exit 2; }
-  echo "== sprites no lease holds and nothing has synced in $days days (deleting one is yours: fly sprites destroy -o $org --yes <name>)"
-  coord reap "$days" "$prefix" 2>/dev/null || echo "(the coordinator could not be reached)"
-  exit 0 ;;
---grow)
-  n=${2:-1}; [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "== --grow takes a count: --grow 4" >&2; exit 2; }
-  list=$(list_sprites || true)
-  max=$(printf '%s\n' "$list" | grep -o "^${prefix}[0-9]\\+" | sed "s/^${prefix}//" | sort -n | tail -1); max=${max:-0}
-  made=()
-  for i in $(seq $(( max + 1 )) $(( max + n ))); do
-    name=$prefix$i; made+=("$name"); echo "== creating $name"
-    "$FLY_BIN" sprites create -o "$org" --skip-console "$name" >/dev/null 2>&1 || true
-    grep -qx "$name" <<<"$(list_sprites)" || { echo "== $name did not appear in the pool; stopping" >&2; exit 1; }
-  done
-  echo "== warming ${made[*]}"; exec env SPRITE_NAME="${made[*]}" bash "$0" --warm ;;
 esac
 
-warm=0; dirty=0; command_shards=; artifacts=; artifact_output=
+warm=0; keep=0; dirty=0; command_shards=; artifacts=; artifact_output=
 while [[ ${1:-} == --* ]]; do
   case $1 in
-    --warm) warm=1 ;;
-    --shards=*) command_shards=${1#*=} ;;
+    --keep) keep=1 ;;
+    --warm|--refresh) warm=1 ;;
+    --shards=*) command_shards=${1#*=}; command_shards=${command_shards:-0} ;;
     --artifacts=*) artifacts=${1#*=} ;;
     --output=*) artifact_output=${1#*=} ;;
     --dirty) dirty=1 ;;
@@ -575,16 +423,17 @@ while [[ ${1:-} == --* ]]; do
   esac
   shift
 done
-if [[ -n $command_shards ]] && { [[ ! $command_shards =~ ^[1-9][0-9]*$ ]] || (( command_shards > pool )); }; then
-  echo "--shards must be between 1 and SPRITE_POOL ($pool)" >&2; exit 2
+if [[ -n $command_shards && ! $command_shards =~ ^[1-9][0-9]*$ ]]; then
+  echo "--shards must be a positive number" >&2; exit 2
+fi
+if (( warm )) && { (( keep || dirty || $# > 1 )) || [[ -n $command_shards$artifacts$artifact_output ]]; }; then
+  echo '== --warm/--refresh takes only a trusted committed ref' >&2; exit 2
 fi
 if [[ -n $artifacts ]]; then
   [[ $artifacts != /* && $artifacts != *..* && $artifacts =~ ^[a-zA-Z0-9_./-]+$ && -n $artifact_output ]] || { echo '--artifacts needs a safe relative directory and --output' >&2; exit 2; }
   mkdir -p "$artifact_output"; artifact_output=$(cd "$artifact_output" && pwd)
 fi
 ref=${1:-HEAD}; shift || true
-(( ! warm )) || set --
-(( ! (warm && dirty) )) || { echo "== --dirty runs a command; it has nothing to send with --warm" >&2; exit 2; }
 
 # --dirty's deny-list: secrets never leave the laptop, whether or not .gitignore covers them. Matched on the file's name.
 dirty_denied() {
@@ -622,23 +471,17 @@ if (( dirty )); then
 else
   sha=$(git rev-parse --verify "$ref^{commit}")
 fi
-short=$(git rev-parse --short "$sha")
-# Every lockfile in the tree, so a sprite is "at" a commit only with all of its workspaces installed.
-lock=$(git ls-tree -r --name-only "$sha" | grep -E '(^|/)package-lock\.json$' | while read -r f; do git rev-parse "$sha:$f"; done | sha1sum | cut -c1-40)
 build=-; [[ -z ${sprite_build_path:-} ]] || build=$(git rev-parse "$sha:$sprite_build_path")
-fp=$sha:$lock:$build
-run=$(date +%Y%m%d-%H%M%S)-$$; owner=$(whoami)@$(hostname -s)/$run
-# One command per slot. The full pass (no command) runs as SPRITE_SHARDS shards at once, each on its own sprite, its
-# output prefixed [i/N] as it comes. --warm takes every free sprite the coordinator does not record at the commit.
-shards=${SPRITE_SHARDS:-$sprite_shards}; [[ $shards =~ ^[0-9]+$ ]] || { echo "SPRITE_SHARDS must be a number" >&2; exit 2; }
-[[ $max_leases =~ ^[1-9][0-9]*$ ]] || { echo "SPRITE_MAX_LEASES must be a positive number" >&2; exit 2; }
-if (( warm )); then slots=$(( ${#candidates[@]} < max_leases ? ${#candidates[@]} : max_leases ))
+nonce() { od -An -N12 -tx1 /dev/urandom | tr -d ' \n'; }
+run=$(date +%Y%m%d-%H%M%S)-$(nonce)
+shards=${SPRITE_SHARDS:-$sprite_shards}
+[[ $shards =~ ^[1-9][0-9]*$ ]] || { echo "SPRITE_SHARDS must be a positive number" >&2; exit 2; }
+if (( warm )); then slots=1
 elif [[ -n $command_shards ]]; then slots=$command_shards
 elif [[ $# -eq 0 && $shards -gt 1 ]]; then slots=$shards
 else slots=1; fi
-(( slots <= max_leases )) || { echo "== $slots sprites is more than one invocation may hold (SPRITE_MAX_LEASES=$max_leases)" >&2; exit 2; }
 args=("$@")
-job_for() { # <slot> <lease> <id>: the job script, base64
+job_for() { # <slot> <id>: the job script, base64
   local cmd arg expanded=()
   if (( warm )); then cmd=true
   elif (( ${#args[@]} )); then
@@ -646,133 +489,29 @@ job_for() { # <slot> <lease> <id>: the job script, base64
     cmd=$(printf '%q ' "${expanded[@]}")
   else cmd=$(sprite_default_job "$1" "$slots"); fi
   {
-    printf 'id=%q lease=%q lock=%q build=%q hours=%q max_age=%q artifacts=%q apt=%q pg_env=%q pg_port=%q\n' \
-      "$3" "$2" "$lock" "$build" "${SPRITE_RUN_HOURS:-2}" "$max_age" "$artifacts" "${sprite_apt:-}" "$sprite_pg_env" "$pg_port"
+    printf 'id=%q warm=%q build=%q hours=%q max_age=%q artifacts=%q apt=%q pg_env=%q pg_port=%q\n' \
+      "$2" "$warm" "$build" "${SPRITE_RUN_HOURS:-2}" "$max_age" "$artifacts" "${sprite_apt:-}" "$sprite_pg_env" "$pg_port"
     [[ -z ${sprite_sha_env:-} ]] || printf 'export %s=%q\n' "$sprite_sha_env" "$sha"
     printf 'repo_prepare() {\n%s\ntrue\n}\nset -- %s\n%s\n' "${sprite_prepare:-true}" "$cmd" "$JOB"
   } | base64 | tr -d '\n'
 }
 
-tmp=$(mktemp -d); : > "$tmp/leases"; echo coordinator > "$tmp/mode"
-names=() leases=() synced=() workers=() beat=
-cleanup() { [[ -z $beat ]] || { pkill -P "$beat" 2>/dev/null; kill "$beat" 2>/dev/null; } || true; rm -rf "$tmp"; }
-trap cleanup EXIT
-# Until the jobs start, this script keeps their sprites' locks fresh; the coordinator leases are renewed throughout.
-(
-  # Its own stderr stays quiet ("Terminated" when the cleanup stops its sleep); notices go to the script's, on fd 3.
-  exec 3>&2 2>/dev/null
-  until=$(( SECONDS + max_age ))
-  while sleep 60; kill -0 $$ 2>/dev/null && (( SECONDS < until )); do
-    [[ -s $tmp/leases ]] || continue
-    renew=()
-    while read -r name lease; do
-      [[ ! -e $tmp/done.$name ]] || continue
-      if [[ -e $tmp/started.$name ]] && [[ $(remote "$name" 30 running "$(cat "$tmp/job.$name")") = "done" ]]; then
-        touch "$tmp/done.$name"
-        [[ $(cat "$tmp/mode") != coordinator ]] || coord release "$name" "$lease" - >/dev/null
-      else renew+=("$name" "$lease"); fi
-    done < "$tmp/leases"
-    if [[ ${#renew[@]} -gt 0 && $(cat "$tmp/mode") = coordinator ]] && coord heartbeat "${renew[@]}" > "$tmp/beat" 2>/dev/null; then
-      while read -r verdict name; do
-        [[ $verdict = lost && ! -e $tmp/lost.$name ]] || continue
-        touch "$tmp/lost.$name"; echo "== the coordinator lease on $name was lost (not renewed for ${stale_s}s); the job still holds the sprite's lock" >&3
-      done < "$tmp/beat"
-    fi
-    while read -r name lease; do [[ -e $tmp/started.$name ]] || remote "$name" 30 touch "$lease" >/dev/null 2>&1 & done < "$tmp/leases"
-    wait
-  done
-) & beat=$!
-
-claim() { # <name> <lease> [held-minutes holder]: prints "ok <synced>" or "no <why>". A sprite that doesn't answer gets a
-  # second try: waking a stopped one can take a while, and several runs' execs at once have timed out.
-  local out try err=$tmp/claim-err.$1
-  for try in 1 2; do
-    out=$(remote "$1" 90 claim "$2" "$owner" "$stale_s" "${3:-}" "${4:-}" 2> "$err") || true
-    case ${out##*$'\n'} in claimed*|held*) break ;; esac
-  done
-  grep '^== ' <<<"$out" || true
-  case ${out##*$'\n'} in
-    claimed*) echo "ok ${out##*claimed }" ;;
-    held*) echo "no ${out##*held }" ;;
-    *) echo "no unreachable: $(grep -v '^ *$' "$err" | tail -1 | tr ' ' _ | cut -c1-120)" ;;
-  esac
-  rm -f "$err"
-}
-add() { names+=("$1"); leases+=("$2"); synced+=("$3"); echo "$1 $2" >> "$tmp/leases"; }
-existing=$(list_sprites || true)
-create() { # <name>: a new sprite; a create that times out may still have made it, so it counts once the pool lists it
-  echo "== creating $1"
-  "$FLY_BIN" sprites create -o "$org" --skip-console "$1" >/dev/null 2>&1 || list_sprites | grep -qx "$1"
-}
-pick=()  # the candidates that exist; a missing pool sprite is created only when every existing one is busy
-for name in "${candidates[@]}"; do
-  if grep -qx "$name" <<<"$existing"; then pick+=("$name"); elif [[ -n ${SPRITE_NAME:-} ]] && create "$name"; then pick+=("$name"); fi
-done
-waited=0 announced=0 current=0
-while (( ${#names[@]} < slots )); do
-  missing=$(( slots - ${#names[@]} )); busy=; held=0
-  if [[ $(cat "$tmp/mode") = coordinator ]]; then
-    want=$missing; (( ! warm )) || want=any:$missing
-    code=0; out=$(coord acquire "$want" "$stale_s" "$max_age" "$fp" "$owner" "$short" "${pick[@]}" 2>&1) || code=$?
-    if (( code != 0 && code != 75 )) && ! grep -qx "$coordinator" <<<"$existing"; then
-      create "$coordinator" || true; existing=$(list_sprites || true)
-      code=0; out=$(coord acquire "$want" "$stale_s" "$max_age" "$fp" "$owner" "$short" "${pick[@]}" 2>&1) || code=$?
-    fi
-    if (( code != 0 && code != 75 )); then
-      echo fallback > "$tmp/mode"; echo "== the coordinator $coordinator could not be reached; probing the sprites one by one (their ~/lease locks alone)" >&2
-      continue
-    fi
-    current=$(grep -c '^current ' <<<"$out" || true)
-    got=($(awk '$1 == "lease" { print $2 ":" $3 ":" $4 ":" $5 }' <<<"$out")); busy=$(awk '$1 == "busy" { print "   " $2 ": " $3 ", renewed " $4 " ago" }' <<<"$out")
-    # Claim them all at once. One whose own lock is someone else's goes back to the coordinator as held.
-    pids=()
-    for i in "${!got[@]}"; do
-      IFS=: read -r name lease age holder <<<"${got[i]}"
-      claim "$name" "$lease" "$age" "$holder" > "$tmp/claim.$i" & pids+=($!)
-    done
-    for p in "${pids[@]}"; do wait "$p" || true; done
-    for i in "${!got[@]}"; do
-      IFS=: read -r name lease age holder <<<"${got[i]}"; grep '^== ' "$tmp/claim.$i" || true
-      verdict=; rest=; read -r verdict rest < <(grep -v '^== ' "$tmp/claim.$i") || true
-      if [[ $verdict = ok ]]; then add "$name" "$lease" "$rest"
-      else coord hold "$name" "$lease" "${rest// /_}" >/dev/null 2>&1 || true; held=1; echo "== $name is still in use (${rest}); taking another"; fi
-    done
-    (( ! held )) || continue
-  else
-    for name in "${pick[@]}"; do
-      (( ${#names[@]} < slots )) || break
-      [[ " ${names[*]-} " != *" $name "* ]] || continue
-      lease=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
-      claim "$name" "$lease" > "$tmp/claim"; grep '^== ' "$tmp/claim" || true
-      verdict=; rest=; read -r verdict rest < <(grep -v '^== ' "$tmp/claim") || true
-      if [[ $verdict = ok ]]; then add "$name" "$lease" "$rest"; else busy+="   $name: $rest"$'\n'; fi
-    done
-  fi
-  (( ${#names[@]} < slots && ! warm )) || break
-  # Not enough free sprites: create a pool sprite that doesn't exist yet, else wait.
-  created=
-  for name in "${candidates[@]}"; do
-    grep -qx "$name" <<<"$existing" && continue
-    create "$name" && { pick+=("$name"); existing+=$'\n'$name; created=1; break; }
-  done
-  [[ -z $created ]] || continue
-  (( waited < wait_s )) || { echo "== not enough free sprites (${prefix}1..$pool in $org) for $(( wait_s / 60 )) minutes; raise SPRITE_POOL or SPRITE_WAIT_MINUTES" >&2; exit 75; }
-  (( announced )) || { echo "== waiting for $missing free sprite(s), up to $(( wait_s / 60 )) minutes${busy:+. In use:}"; [[ -z $busy ]] || printf '%s\n' "$busy"; announced=1; }
-  sleep 30; waited=$(( waited + 30 ))
-done
-mode=$(cat "$tmp/mode")
-if (( warm && ! ${#names[@]} && current )); then echo "== the $current free sprites are already at $short"; exit 0; fi
-(( ${#names[@]} )) || { echo "== no free sprite to warm" >&2; exit 75; }
-
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 # Every sprite gets the tree from here, or checks its own against it (a fraction of a second to write).
 tree=$tmp/tree; mkdir "$tree"; git archive "$sha" | tar x -C "$tree"
 ! declare -F sprite_tree >/dev/null || sprite_tree "$tree"
 
-worker() { # <slot index>: sync, start the job, follow it. Writes the exit status to tmp/code.<slot>, the synced fingerprint to tmp/fp.<slot>.
-  local k=$1 name=${names[$1]} lease=${leases[$1]} id t0=$SECONDS t1 how out attempt=0 verdict rest
-  echo - > "$tmp/fp.$k"; echo 1 > "$tmp/code.$k"
+if (( warm )); then
+  control prepare
+else
+  checkpoint=$(control resolve)
+  [[ $checkpoint =~ ^v[0-9]+$ ]] || { echo "== invalid checkpoint" >&2; exit 1; }
+fi
+
+worker() {
+  local t0=$SECONDS t1 how out attempt=0 try
   while :; do
-    attempt=$(( attempt + 1 )); id=$run-$(( k + 1 )); (( attempt == 1 )) || id+=-$attempt; echo "$id" > "$tmp/id.$k"; t1=$SECONDS
+    attempt=$(( attempt + 1 )); id=$run-$(( k + 1 )); (( attempt == 1 )) || id+=-$attempt; t1=$SECONDS
     # Sprites' API answers 429 when many execs start at once: a failed sync or start is tried again, after a pause.
     # A sync now and then stalls before ssh is up, where rsync's --timeout doesn't reach: each try gets 2 minutes.
     how=
@@ -780,53 +519,46 @@ worker() { # <slot index>: sync, start the job, follow it. Writes the exit statu
       if limit 120 rsync -az --delete --stats --timeout=20 "${rsync_keep[@]}" -e "$ssh_cmd" "$tree/" "sprite@$name:$sprite_dir/" > "$tmp/rsync.$k" 2>&1; then
         how=rsync; ! grep -q 'transferred file size: 0 B' "$tmp/rsync.$k" || how="in sync (checked by rsync)"; break
       fi
-      grep -v 'bind: warning' "$tmp/rsync.$k" | tail -2; (( try == 3 )) || sleep $(( try * 10 ))
+      grep -v 'bind: warning' "$tmp/rsync.$k" | tail -2 || true
+      (( try == 3 )) || retry_pause $(( try * 10 )) "$(< "$tmp/rsync.$k")"
     done
     if [[ -z $how ]]; then
       echo "== rsync to $name failed; sending the tree as a tar stream instead"
       # shellcheck disable=SC2086
       if remote "$name" 120 clean ${sprite_keep:-node_modules/} && tar czf - -C "$tree" . | limit 600 "$FLY_BIN" sprites exec -o "$org" -s "$name" --stdin -- sh -c "cd ~/$sprite_dir && tar xzf -"; then how=tar
-      else echo "== could not send the tree to $name"; remote "$name" 30 unlock "$lease" >/dev/null 2>&1 || true; return; fi
+      else echo "== could not send the tree to $name"; return 1; fi
     fi
+    local job
+    job=$(job_for $(( k + 1 )) "$id")
+    starting=1
     for try in 1 2 3; do
-      out=$(remote "$name" 60 start "$id" "$fp" "$(job_for $(( k + 1 )) "$lease" "$id")" "$lease" 2>&1) && break
-      # A lock gone between the claim and the start (a sprite restart can drop the last writes; seen 2026-11-06): claim
-      # it again and start. One that another run holds stays theirs.
-      if [[ $out == *"lock is gone, not this run's"* ]] && (( try < 3 )); then
-        verdict=; rest=; read -r verdict rest < <(claim "$name" "$lease" | grep -v '^== ') || true
-        [[ $verdict = ok ]] && continue
-      fi
-      [[ $out != *"not this run's"* ]] || { out="failed: $out"; break; }
-      out="failed: $out"; (( try == 3 )) || sleep $(( try * 10 ))
+      out=$(remote "$name" 60 start "$id" "$job" 2>&1) && break
+      if (( try == 3 )); then echo "== could not start the job on $name: $out"; return 1; fi
+      retry_pause $(( try * 10 )) "$out"
     done
-    if [[ $out = failed:* ]]; then
-      echo "== could not start the job on $name: $out"; remote "$name" 30 unlock "$lease" >/dev/null 2>&1 || true; return
-    fi
-    echo "$id" > "$tmp/job.$name"; touch "$tmp/started.$name"; echo "$fp" > "$tmp/fp.$k"
     echo "== sprite-test $(git log --oneline -1 "$sha" | cut -c1-80) on $name ($id): $how, started in $(( SECONDS - t1 ))s"
     # Long polls: each waits on the sprite up to 50 s for new output or the end. A failed poll is only a blip, the job
-    # carries on and the next poll reads from the same offset. After SPRITE_LOST_MINUTES with no answer, leave it running.
+    # carries on and the next poll reads from the same offset. After SPRITE_LOST_MINUTES with no answer, report lost contact.
     local chunk=$tmp/chunk.$k offset=0 answered=$SECONDS status=- size
     while :; do
-      if remote "$name" 90 poll "$id" "$offset" 50 > "$chunk" 2>/dev/null; then
+      if remote "$name" 90 poll "$id" "$offset" 50 > "$chunk" 2>"$tmp/poll.$k"; then
         answered=$SECONDS; IFS= read -r status < "$chunk" || status=-
         size=$(( $(wc -c < "$chunk") - ${#status} - 1 )); (( size > 0 )) || size=0
         tail -n +2 "$chunk"; offset=$(( offset + size ))
         (( size >= 1000000 )) && continue
         [[ $status = - ]] || break
       elif (( SECONDS - answered >= lost_s )); then
-        echo "== lost contact with $name; the job carries on. Log ~/runs/$id.log, status ~/runs/$id.exit there"; echo 69 > "$tmp/code.$k"; return
-      else sleep 5; fi
+        echo "== lost contact with $name ($id)"; return 69
+      else retry_pause 5 "$(< "$tmp/poll.$k")"; fi
     done
+    starting=0
     [[ $status = dead ]] || break
-    # Sprites now and then restarts a sprite: its processes go, and so can the last writes before it. Claim it again,
-    # sync again (~/.synced may be gone with them) and run the job once more (SPRITE_RETRIES, default 1).
+    # A restart may lose the last writes. Re-sync before retrying on our fork.
     echo "== the job died without an exit status: the sprite restarted under it"
     (( attempt <= ${SPRITE_RETRIES:-1} )) || { status=137; break; }
-    rm -f "$tmp/started.$name"; out=$(claim "$name" "$lease"); verdict=; rest=; read -r verdict rest < <(grep -v '^== ' <<<"$out") || true
-    [[ $verdict = ok ]] || { echo "== could not claim $name again ($rest)"; status=137; break; }
-    synced[k]=$rest; echo "== running it again on $name (retry $attempt of ${SPRITE_RETRIES:-1})"
+    echo "== running it again on $name (retry $attempt of ${SPRITE_RETRIES:-1})"
   done
+  [[ $status =~ ^[0-9]+$ ]] || { echo "== invalid job status from $name" >&2; return 1; }
   if [[ -n $artifacts && $status != 69 ]]; then
     mkdir -p "$artifact_output/shard-$(( k + 1 ))"
     local copied=
@@ -838,45 +570,78 @@ worker() { # <slot index>: sync, start the job, follow it. Writes the exit statu
       echo "== collected artifacts from $name into $artifact_output/shard-$(( k + 1 ))"
     else echo "== could not collect artifacts from $name"; status=1; fi
   fi
-  echo "== exit $status in $(( SECONDS - t0 ))s on $name; log ~/runs/$id.log there"
-  echo "$status" > "$tmp/code.$k"
+  echo "== exit $status in $(( SECONDS - t0 ))s on $name"
+  if (( keep )); then echo "== log ~/runs/$id.log on $name"; fi
+  return "$status"
 }
 
-release() {
-  [[ -z $beat ]] || { pkill -P "$beat" 2>/dev/null; kill "$beat" 2>/dev/null; wait "$beat" 2>/dev/null; beat=; } || true
-  [[ $mode = coordinator ]] || return 0
-  local i rel=()
-  for i in "${!names[@]}"; do rel+=("${names[i]}" "${leases[i]}" "$(cat "$tmp/fp.$i" 2>/dev/null || echo -)"); done
-  coord release "${rel[@]}" >/dev/null 2>&1 || echo "== could not release the leases; they lapse in ${stale_s}s" >&2
+# Each background shell owns its fork through cleanup. Preserve a command's
+# failure code, but make a cleanup failure visible even after a green job.
+finish_slot() {
+  local code=$1
+  trap - EXIT
+  trap '' INT TERM HUP
+  set +e
+  if (( starting && (warm || keep) && code == 130 )); then
+    remote "$name" 30 stop "$id" >/dev/null
+  fi
+  if (( warm )); then
+    if (( refreshing && starting )); then
+      echo "== verify the interrupted refresh on $name before removing ~/.sprite-test-refresh" >&2
+    elif (( refreshing )); then
+      remote "$name" 30 end "$run" || { (( code )) || code=1; }
+    fi
+  elif ! control finish "$name" "$owner_pid"; then
+    echo "== could not clean up $name. Retry with scripts/sprite-test --reap" >&2
+    (( code )) || code=1
+  fi
+  exit "$code"
 }
+
+run_slot() {
+  set +m
+  k=$1; owner_pid=${BASHPID:-$$}; starting=0; refreshing=0
+  trap 'exit 130' INT TERM HUP
+  if (( warm )); then
+    name=$sprite_golden
+    trap 'finish_slot "$?"' EXIT
+    remote "$name" 60 begin "$run"
+    refreshing=1
+  else
+    name=${sprite_golden%-golden}-job-$(nonce)
+    trap 'finish_slot "$?"' EXIT
+    echo "== forking $sprite_golden $checkpoint as $name"
+    control fork "$checkpoint" "$name" "$owner_pid" "$keep"
+  fi
+  worker
+  if (( warm )); then
+    remote "$name" 60 seal "$run"
+    version=$(control publish "$sha")
+    echo "== $name $version ready at $sha"
+  fi
+}
+
+workers=()
 stopping() {
   trap '' INT TERM HUP
   echo "== stopping the jobs" >&2
-  kill "${workers[@]}" 2>/dev/null || true
-  local i pids=()
-  for i in "${!names[@]}"; do
-    if [[ -e $tmp/started.${names[i]} ]]; then remote "${names[i]}" 30 stop "$(cat "$tmp/id.$i")" >/dev/null 2>&1 &
-    else remote "${names[i]}" 30 unlock "${leases[i]}" >/dev/null 2>&1 & fi
-    pids+=($!)
-  done
-  for p in "${pids[@]}"; do wait "$p" || true; done
-  release; exit 130
+  for p in "${workers[@]}"; do kill -TERM -- "-$p" 2>/dev/null || true; done
+  wait || true
+  exit 130
 }
 trap stopping INT TERM HUP
-
-for k in "${!names[@]}"; do
-  if (( slots == 1 && ! warm )); then worker "$k" &
-  elif (( warm )); then worker "$k" > >(sed -u "s/^/[${names[k]}] /") 2>&1 &
-  else worker "$k" > >(sed -u "s/^/[$(( k + 1 ))\/$slots] /") 2>&1 & fi
+# Put each slot in its own process group so cancellation interrupts a long
+# poll immediately and the slot's EXIT trap can still clean up.
+set -m
+for (( i=0; i<slots; i++ )); do
+  if (( slots == 1 )); then run_slot "$i" &
+  else run_slot "$i" > >(trap '' TERM; sed -u "s/^/[$(( i + 1 ))\/$slots] /") 2>&1 & fi
   workers+=($!)
 done
-for p in "${workers[@]}"; do wait "$p" || true; done
-release
-status=0 ready=0
-for k in "${!names[@]}"; do
-  code=$(cat "$tmp/code.$k" 2>/dev/null || echo 1)
-  if (( code == 0 )); then ready=$(( ready + 1 )); elif (( status == 0 || status == 69 )); then status=$code; fi
+set +m
+status=0
+for p in "${workers[@]}"; do
+  code=0; wait "$p" || code=$?
+  if (( code && (status == 0 || status == 69) )); then status=$code; fi
 done
-sleep 0.2  # the prefixing seds
-if (( warm )); then echo "== $ready of ${#names[@]} sprites ready at $short$( (( ! current )) || echo ", $current were already") (busy ones were left alone; at most $max_leases per pass: run --warm again for the rest)"; exit 0; fi
 exit "$status"
