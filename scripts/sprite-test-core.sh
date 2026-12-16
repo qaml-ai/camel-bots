@@ -488,25 +488,20 @@ proxy='"$FLY_BIN" sprites proxy -o "$SPRITE_ORG" -s %h --ssh'
 ssh_cmd="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o 'ProxyCommand=$proxy'"
 list_sprites() { "$FLY_BIN" sprites list -o "$org" 2>/dev/null; }
 
-# Sprites 2 accepts 128 argv entries of up to 8192 bytes each. The encoded job exceeds that size, and a large
-# pool can exceed the count. In either case send NUL-terminated arguments and require them all before taking action.
+# Sprites 2 accepts 128 argv entries of up to 8192 bytes each. Send the script and all arguments as NUL-terminated
+# fields on stdin. Read the entire request before running anything, so a dropped stream can't start a partial job.
 sprite_bash() {
-  local secs=$1 name=$2 body=$3 label=$4 arg LC_ALL=C
+  local secs=$1 name=$2 body=$3 label=$4
   shift 4
-  local cmd=("$FLY_BIN" sprites exec -o "$org" -s "$name")
-  for arg in "$@"; do
-    if (( $# + 4 > 128 || ${#arg} > 8192 )); then
-      printf '%s\0' "$@" | limit "$secs" "${cmd[@]}" --stdin -- bash -c '
-        for ((i=$1; i>0; i--)); do
-          IFS= read -r -d "" arg || { echo "incomplete sprite-test input" >&2; exit 1; }
-          set -- "$@" "$arg"
-        done
-        shift
-      '"$body" "$label" "$#"
-      return
-    fi
-  done
-  limit "$secs" "${cmd[@]}" --no-stdin -- bash -c "$body" "$label" "$@"
+  printf '%s\0' "$body" "$@" | limit "$secs" "$FLY_BIN" sprites exec -o "$org" -s "$name" --stdin -- bash -c '
+    fields=()
+    for ((i=0; i<=$1; i++)); do
+      IFS= read -r -d "" field || { echo "incomplete sprite-test input" >&2; exit 1; }
+      fields+=("$field")
+    done
+    set -- "${fields[@]:1}"
+    source <(printf "%s\n" "${fields[0]}")
+  ' "$label" "$#"
 }
 coord() { sprite_bash 20 "$coordinator" "$COORD" coord "$@"; }
 remote() { local name=$1 secs=$2; shift 2; sprite_bash "$secs" "$name" "$REMOTE" remote "$sprite_dir" "$@"; }
