@@ -68,10 +68,11 @@ def reserve(slots, cooldown=0):
         wait(ready - now)
 
 
-def fly(command, *args, confirm=None, before=None, retries=0):
+def fly(command, *args, confirm=None, before=None, retries=0, script=None):
     slots = {"fork": ("creates", "checkpoints"), "create": ("creates",),
              "checkpoint create": ("checkpoints",)}.get(command)
     argv = [os.environ["FLY_BIN"], "sprites", *command.split(), "-o", org, *args]
+    stdin = {"stdin": subprocess.DEVNULL} if script is None else {"input": script}
     backoff = 1
     while True:
         if slots:
@@ -83,11 +84,11 @@ def fly(command, *args, confirm=None, before=None, retries=0):
         if confirm:
             mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
         try:
-            result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
-                                    text=True, start_new_session=command in ("fork", "info"))
+            result = subprocess.run(argv, **stdin, capture_output=True, text=True,
+                                    start_new_session=command in ("fork", "info"))
             if result.returncode == 0:
                 try:
-                    value = json.loads(result.stdout) if "--json" in args else None
+                    value = json.loads(result.stdout) if "--json" in args else result.stdout
                 except json.JSONDecodeError as exc:
                     raise RuntimeError(f"invalid JSON from fly sprites {command}") from exc
                 if confirm:
@@ -135,26 +136,76 @@ def check_golden(create=False):
     fly("create", "--skip-console", "--label", marker, golden)
 
 
-def checkpoint(sha=None):
+def versions(include_auto=False):
+    flags = ["--include-auto"] if include_auto else []
+    rows = fly("checkpoint list", "-s", golden, *flags, "--json")
+    return {row["id"] for row in rows if re.fullmatch(r"v[1-9][0-9]*", row["id"])
+            and (include_auto or not row.get("is_auto"))}
+
+
+def checkpoint_marker(name, action, owner=None, record=None):
+    # The checkpoint captures the staged file. Only a verified create can
+    # replace the published file that clients read on the live golden.
+    args = (owner, record) if record is not None else ()
+    contents = fly("exec", "-s", name, "--stdin", "--", "sh", "-se", "--", action, *args, script=r'''
+        cd "$HOME"
+        case "$1" in
+          read) if [ -f .sprite-test-published ]; then cat .sprite-test-published; fi ;;
+          verify) cat .sprite-test-snapshot ;;
+          seal|publish)
+            [ "$(readlink .sprite-test-refresh)" = "$2" ] || { echo "lost refresh ownership" >&2; exit 1; }
+            if [ "$1" = seal ]; then
+              file=.sprite-test-snapshot
+              tmp=$(mktemp .sprite-test-snapshot.XXXXXXXX)
+              printf '%s\n' "$3" > "$tmp"
+              mv -fT "$tmp" "$file"
+            else
+              file=.sprite-test-published
+              [ "$(cat .sprite-test-snapshot)" = "$3" ] || { echo "checkpoint marker changed" >&2; exit 1; }
+              mv -fT .sprite-test-snapshot "$file"
+            fi
+            sync
+            cat "$file" ;;
+          *) exit 2 ;;
+        esac
+    ''')
+    # An empty stdin stream can make sh exit successfully without doing any work.
+    if record is not None and contents != record + "\n":
+        raise RuntimeError(f"could not confirm checkpoint marker {action} on {name}")
+    return contents[:-1] if contents.endswith("\n") else contents
+
+
+def publish(sha, owner):
     check_golden()
-    if sha is not None:
-        if not re.fullmatch(r"[0-9a-f]{40}", sha):
-            raise ValueError("expected a full commit SHA")
-        # Distinguish repeated refreshes of one commit even if create omits the version.
-        published = f"{marker} {sha} {uuid.uuid4().hex}"
-        result = fly("checkpoint create", "-s", golden, "--comment", published, "--json")
-    # Fly lists newest first and may omit the ID from the create response.
-    for row in fly("checkpoint list", "-s", golden, "--json"):
-        version = row["id"]
-        comment = row.get("comment") or ""
-        if row.get("is_auto") or not re.fullmatch(r"v[0-9]+", version):
-            continue
-        if re.fullmatch(rf"{marker} [0-9a-f]{{40}} [0-9a-f]{{32}}", comment):
-            if sha and (comment != published or result["sprite"] != golden
-                        or result.get("checkpoint", version) != version):
-                raise RuntimeError(f"could not verify new checkpoint on {golden}")
-            return version, comment.split()[1]
-    raise RuntimeError(f"no marked checkpoint on {golden}, run scripts/sprite-test --warm")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("expected a full commit SHA")
+    # Fly assigns the ID during create. Stage the next candidate, then fail
+    # closed on gaps, concurrent creates or a missing/ambiguous confirmation.
+    before = versions(include_auto=True)
+    version = "v" + str(1 + max((int(v[1:]) for v in before), default=0))
+    record = f"{version} {sha} {uuid.uuid4().hex}"
+    checkpoint_marker(golden, "seal", owner, record)
+    result = fly("checkpoint create", "-s", golden, "--json")
+    if (result["sprite"] != golden or result.get("checkpoint", version) != version
+            or versions() - before != {version}):
+        raise RuntimeError(f"could not verify new checkpoint {version} on {golden}, retry --refresh")
+    checkpoint_marker(golden, "publish", owner, record)
+    return version
+
+
+def parse_marker(record):
+    if not re.fullmatch(r"v[1-9][0-9]* [0-9a-f]{40} [0-9a-f]{32}", record):
+        raise ValueError(f"missing or invalid checkpoint marker on {golden}, run scripts/sprite-test --warm")
+    return record.split()
+
+
+def resolve():
+    check_golden()
+    record = checkpoint_marker(golden, "read")
+    version, _, _ = parse_marker(record)
+    if version not in versions():
+        raise RuntimeError(f"published checkpoint {version} missing on {golden}, run scripts/sprite-test --refresh")
+    return record
 
 
 def identity(name, sprite=None, *, newly_forked=False):
@@ -163,7 +214,8 @@ def identity(name, sprite=None, *, newly_forked=False):
             raise RuntimeError(f"unexpected fork identity for {name}")
         sprite.setdefault("name", name)  # Already verified via sprite_name.
     if sprite is None or not sprite.get("id"):
-        # A new name can take a moment to appear after the fork event.
+        # The fork event may supply only status and vm_id. Only the sprite
+        # ID authorizes cleanup. A new name can take a moment to appear.
         sprite = fly("info", "-s", name, "--json", retries=2 if newly_forked else 0)
     if (not isinstance(sprite, dict) or sprite.get("name") != name or sprite.get("organization", org) != org
             or not isinstance(sprite.get("id"), str) or not sprite["id"].strip()):
@@ -180,10 +232,10 @@ def receipt(name):
     return path
 
 
-def fork(version, name, pid, keep):
+def fork(record, name, pid, keep):
+    version, _, _ = parse_marker(record)
     path = receipt(name)
-    if (path.exists() or not 0 < int(pid) <= 2147483647
-            or keep not in ("0", "1") or not re.fullmatch(r"v[0-9]+", version)):
+    if path.exists() or not 0 < int(pid) <= 2147483647 or keep not in ("0", "1"):
         raise ValueError(f"invalid fork request or existing receipt for {name}")
 
     def confirm(result):
@@ -198,6 +250,9 @@ def fork(version, name, pid, keep):
             raise
 
     fly("fork", "-s", golden, "--checkpoint", version, "--name", name, "--json", confirm=confirm)
+    # Save the receipt first so a mismatched snapshot still gets cleaned up.
+    if checkpoint_marker(name, "verify") != record:
+        raise RuntimeError(f"{name} does not contain the published checkpoint marker for {version}")
 
 
 def alive(pid):
@@ -254,7 +309,7 @@ def report(op, days="0"):
     if not days.isdecimal():
         raise ValueError("--reap expects a nonnegative number of days")
     if op != "reap":
-        version, sha = checkpoint()
+        version, sha, _ = parse_marker(resolve())
         print(golden, version, sha)
     counts = dict(active=0, kept=0, orphan=0)
     failed = False
@@ -296,8 +351,10 @@ if __name__ == "__main__":
         deadline = time.monotonic() + minutes * 60
         if op == "prepare":
             check_golden(create=True)
-        elif op in ("resolve", "publish"):
-            print(checkpoint(args[0] if op == "publish" else None)[0])
+        elif op == "resolve":
+            print(resolve())
+        elif op == "publish":
+            print(publish(*args))
         elif op == "fork":
             fork(*args)
         elif op == "finish":

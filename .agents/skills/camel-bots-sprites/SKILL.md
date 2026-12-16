@@ -32,7 +32,9 @@ scripts/sprite-test --fetch NAME runs/ID.log ./run.log   # use the retained fork
 scripts/sprite-test --stats                              # golden checkpoint and local fork summary
 ```
 
-Each invocation pins the latest marked checkpoint. Each shard runs on its own durable `bots-job-…` fork with
+Each invocation pins the checkpoint in `~/.sprite-test-published` on `bots-golden` and checks the ID against Fly's
+list. A missing marker requires a trusted refresh. Each fork verifies the checkpoint ID, commit and nonce
+before sync. Each shard runs on its own durable `bots-job-…` fork with
 Node 24, a fresh Postgres container and `TEST_DATABASE_URL`. The script runs `npm ci` when a lockfile or Node
 changes. `SPRITE_SHARDS` sets the full pass's shard count (default 6). Remove obsolete pool settings.
 `--grow` and `SPRITE_NAME` are rejected.

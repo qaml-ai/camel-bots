@@ -71,9 +71,9 @@ case $op in
 begin)
   mkdir -p ~/runs "$dir" || exit 1
   ln -sT "$1" "$guard" || { echo "== another refresh owns $guard (check before clearing an interrupted refresh)" >&2; exit 1; } ;;
-seal|end)
+end)
   [ "$(readlink "$guard")" = "$1" ] || { echo "== lost refresh ownership" >&2; exit 1; }
-  if [ "$op" = seal ]; then sync; else rm "$guard"; fi ;;
+  rm "$guard" ;;
 clean) # <kept...>: before a tar sync, every file but the kept paths goes (rsync exclude syntax: name/ or /path/)
   cd "$dir" || exit 0
   set -- "$@"; prune=
@@ -504,7 +504,8 @@ tree=$tmp/tree; mkdir "$tree"; git archive "$sha" | tar x -C "$tree"
 if (( warm )); then
   control prepare
 else
-  checkpoint=$(control resolve)
+  publication=$(control resolve)
+  checkpoint=${publication%% *}
   [[ $checkpoint =~ ^v[0-9]+$ ]] || { echo "== invalid checkpoint" >&2; exit 1; }
 fi
 
@@ -611,12 +612,11 @@ run_slot() {
     name=${sprite_golden%-golden}-job-$(nonce)
     trap 'finish_slot "$?"' EXIT
     echo "== forking $sprite_golden $checkpoint as $name"
-    control fork "$checkpoint" "$name" "$owner_pid" "$keep"
+    control fork "$publication" "$name" "$owner_pid" "$keep"
   fi
   worker
   if (( warm )); then
-    remote "$name" 60 seal "$run"
-    version=$(control publish "$sha")
+    version=$(control publish "$sha" "$run")
     echo "== $name $version ready at $sha"
   fi
 }

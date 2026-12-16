@@ -30,7 +30,7 @@ the search for `fly` or `flyctl` on PATH and then `~/.fly/bin/fly`. For first-ti
 
 Once the organization uses Sprites 2, an operator runs `scripts/sprite-test --warm origin/main` before the first
 job. This creates the shared `bots-golden` sprite with a management label, installs the packages, Node 24 and Docker,
-prepares dependency caches and publishes a marked checkpoint. If the name already belongs to an unrelated sprite,
+prepares dependency caches and publishes a checkpoint. If the name already belongs to an unrelated sprite,
 stop and resolve the name conflict. Leave existing Sprites 1 workers alone.
 
 Use `scripts/sprite-test --refresh origin/main` to update the checkpoint after toolchain or dependency changes.
@@ -40,10 +40,18 @@ Only one refresh can write the golden checkout at a time. If a client disappears
 the run ID with `readlink ~/.sprite-test-refresh` on the golden sprite. Verify the publisher and its job have
 stopped before removing that symlink and rerunning the refresh. Jobs can still use the previous checkpoint.
 
+Fly assigns the ID when it takes the checkpoint. Before that step the publisher writes the expected next
+`vN`, full commit SHA and a fresh nonce to `~/.sprite-test-snapshot` on the golden and syncs it to disk.
+It checks the create result and requires exactly that one new manual ID in Fly's list. Only then does it rename
+the marker to `~/.sprite-test-published` on the golden. If IDs skip or another checkpoint appears during this
+step, inspect the list and retry the refresh. Older goldens without a published marker need one trusted refresh.
+
 ### Run and recover
 
-Each run selects the newest marked checkpoint once. Each shard gets a unique `bots-job-…` fork of that version,
-syncs the requested tree, and starts a fresh Postgres container. If a worker restarts, the script retries the job
+Each run reads the published marker once from the golden and verifies its ID still exists in Fly's list.
+Checkpoint comments and list order have no role in selection. Each shard gets a unique `bots-job-…` fork of
+that version and checks the captured marker against the full publication before syncing the requested tree
+and starting a fresh Postgres container. If a worker restarts, the script retries the job
 on that same fork. The durable disk keeps its files across cold starts. Use `--artifacts=DIR --output=LOCAL` to
 retrieve results under `LOCAL/shard-N` before cleanup.
 

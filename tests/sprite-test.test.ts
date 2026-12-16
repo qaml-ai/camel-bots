@@ -10,6 +10,10 @@ import { fileURLToPath } from "node:url";
 const script = fileURLToPath(new URL("../scripts/sprite-test", import.meta.url));
 const core = fileURLToPath(new URL("../scripts/sprite-test-core.sh", import.meta.url));
 
+function markerArgs(name: string, action: string, org = "camelai") {
+  return ["sprites", "exec", "-o", org, "-s", name, "--stdin", "--", "sh", "-se", "--", action];
+}
+
 test("scripts/sprite-test and its core are valid bash", () => {
   execFileSync("bash", ["-n", script]);
   execFileSync("bash", ["-n", core]);
@@ -35,7 +39,9 @@ function fixture(t: TestContext, runner = script) {
   mkdirSync(golden);
   writeFileSync(join(golden, "label"), "sprite-test-bots");
   writeFileSync(join(golden, "version"), "7");
-  writeFileSync(join(golden, "comment"), "sprite-test-bots " + "a".repeat(40) + " " + "b".repeat(32));
+  const published = join(golden, ".sprite-test-published");
+  writeFileSync(published, "v7 " + "a".repeat(40) + " " + "b".repeat(32) + "\n");
+  copyFileSync(published, join(golden, "snapshot-v7"));
   const env: NodeJS.ProcessEnv = {
     PATH: bin, HOME: root, ROOT: root, FLY_BIN: fly, GIT_CONFIG_NOSYSTEM: "1",
     JOB_EXIT: "0", SPRITE_WAIT_MINUTES: "0", SPRITE_LOST_MINUTES: "0",
@@ -53,17 +59,33 @@ function fixture(t: TestContext, runner = script) {
     golden=$ROOT/bots-golden
     if [[ $2 == checkpoint ]]; then
       [[ $4 == -o && $5 == "$SPRITE_ORG" && $6 == -s && $7 == bots-golden ]]
+      version=$(cat "$golden/version")
       if [[ $3 == create ]]; then
-        [[ $# == 10 && $8 == --comment && \${10} == --json ]]
-        version=$(cat "$golden/version")
-        echo "$((version+1))" > "$golden/version"
-        echo "$9" > "$golden/comment"
-        printf '{"sprite":"bots-golden","checkpoint":"v%s"}\\n' "$((version+1))"
+        [[ $# == 8 && $8 == --json ]]
+        if [[ -e $ROOT/fail-checkpoint ]]; then echo operation_timeout >&2; exit 1; fi
+        version=$((version+1))
+        if [[ -e $ROOT/gap ]]; then version=$((version+1)); fi
+        # Capture exactly the bytes on disk at the instant Fly snapshots the golden.
+        cp "$golden/.sprite-test-snapshot" "$golden/snapshot-v$version"
+        if [[ -e $ROOT/concurrent ]]; then
+          version=$((version+1))
+          cp "$golden/.sprite-test-snapshot" "$golden/snapshot-v$version"
+        fi
+        echo "$version" > "$golden/version"
+        if [[ -e $ROOT/no-version ]]; then echo '{"sprite":"bots-golden"}'
+        else printf '{"sprite":"bots-golden","checkpoint":"v%s"}\\n' "$version"; fi
       else
-        [[ $3 == list && $# == 8 && $8 == --json ]]
-        printf '[{"id":"Current"},{"id":"v100","is_auto":true,"comment":"%s"},{"id":"v99","comment":"manual"}' "$(cat "$golden/comment")"
-        version=$(cat "$golden/version")
-        if (( version )); then printf ',{"id":"v%s","comment":"%s"}' "$version" "$(cat "$golden/comment")"; fi
+        [[ $3 == list && ( ( $# == 8 && $8 == --json ) || ( $# == 9 && $8 == --include-auto && $9 == --json ) ) ]]
+        # Live Sprites 2 lists only id and create_time, including oldest-first lists.
+        printf '['; sep=
+        for ((i=1; i<=version; i++)); do
+          [[ -f $golden/snapshot-v$i ]] || continue
+          printf '%s{"id":"v%s","create_time":"2026-12-16T17:00:00Z"}' "$sep" "$i"
+          sep=,
+        done
+        if [[ -e $ROOT/decoys ]]; then
+          printf '%s{"id":"Current"},{"id":"v100","is_auto":true},{"id":"v99","comment":"sprite-test-bots %040d %032d"}' "$sep" 1 2
+        fi
         echo ']'
       fi
       exit
@@ -84,11 +106,12 @@ function fixture(t: TestContext, runner = script) {
       create)
         [[ $# == 8 && $5 == --skip-console && $6 == --label && $7 == sprite-test-bots && $8 == bots-golden ]]
         mkdir "$golden"
-        echo "$7" > "$golden/label"; echo 0 > "$golden/version"; touch "$golden/comment"
+        echo "$7" > "$golden/label"; echo 0 > "$golden/version"
         if [[ -e $ROOT/timed-out ]]; then echo operation_timeout >&2; exit 1; fi
         echo "Created $8"; exit ;;
       fork)
-        [[ $# == 11 && $5 == -s && $6 == bots-golden && $7 == --checkpoint && $8 == "v$(cat "$golden/version")" ]]
+        [[ $# == 11 && $5 == -s && $6 == bots-golden && $7 == --checkpoint && $8 =~ ^v[1-9][0-9]*$ ]]
+        [[ -f $golden/snapshot-$8 && \${8#v} -le $(cat "$golden/version") ]]
         name=\${10}
         [[ $9 == --name && $name =~ ^bots-job-[0-9a-f]{24}$ && \${11} == --json ]]
         if [[ -e $ROOT/limited ]]; then rm "$ROOT/limited"; echo "429 rate_limited Retry-After: 2" >&2; exit 1; fi
@@ -98,10 +121,13 @@ function fixture(t: TestContext, runner = script) {
         fi
         if [[ -e $ROOT/collision ]]; then echo already_exists >&2; exit 1; fi
         mkdir "$ROOT/$name"; mkdir "$ROOT/$name/bots" "$ROOT/$name/runs"
+        cp "$golden/snapshot-$8" "$ROOT/$name/.sprite-test-snapshot"
+        if [[ -e $ROOT/wrong-nonce ]]; then sed -i 's/ [0-9a-f]*$/ 00000000000000000000000000000000/' "$ROOT/$name/.sprite-test-snapshot"; fi
         echo "id-$name" > "$ROOT/$name/id"
         if [[ -e $ROOT/slow-fork ]]; then touch "$ROOT/forking"; /bin/sleep 0.4; fi
         printf '{"source":"%s","checkpoint":"%s","sprite_name":"%s"' "$6" "$8" "$name"
-        if [[ ! -e $ROOT/no-id ]]; then printf ',"sprite":{"name":"%s","id":"id-%s"}' "$name" "$name"; fi
+        if [[ -e $ROOT/vm-only ]]; then printf ',"sprite":{"status":"running","vm_id":"vm-fixture"}'
+        elif [[ ! -e $ROOT/no-id ]]; then printf ',"sprite":{"name":"%s","id":"id-%s"}' "$name" "$name"; fi
         echo '}'; exit ;;
       info)
         [[ $# == 7 && $5 == -s && $7 == --json && ! -e $ROOT/$6/destroyed ]]
@@ -130,6 +156,7 @@ function fixture(t: TestContext, runner = script) {
     for arg in "$@"; do
       (( \${#arg} <= 8192 )) || { echo invalid_argv >&2; exit 2; }
     done
+    if [[ $1 == sh && $2 == -se && -e $ROOT/drop-$4 ]]; then exec < /dev/null; fi
     if [[ $1 == bash && \${4:-} == remote ]]; then
       # Inspect a separate copy, leaving stdin at byte zero for the real reader.
       mapfile -d '' -t fields < "$call/stdin"
@@ -212,7 +239,7 @@ function fixture(t: TestContext, runner = script) {
   });
   const flag = (name: string) => writeFileSync(join(root, name), "");
   const forks = () => calls().filter(({ args }) => args[1] === "fork").map(({ args }) => args[9]);
-  return { root, bin, fly, jobs, golden, git, env, run, calls, scripts, flag, forks };
+  return { root, bin, fly, jobs, golden, published, git, env, run, calls, scripts, flag, forks };
 }
 
 test("invalid options fail before calling flyctl", (t) => {
@@ -279,7 +306,7 @@ test("start retries, rsync falls back to tar, and a targeted job preserves argv 
   assert.equal(readFileSync(join(root, "delays"), "utf8"), "10\n20\n7\n");
   assert.equal(calls().filter(({ args }) => args[1] === "proxy").length, 3);
   for (const { args } of calls()) assert.ok(args.every((arg) => Buffer.byteLength(arg) <= 8192));
-  const [tar] = calls().filter(({ args }) => args[8] === "sh");
+  const [tar] = calls().filter(({ args }) => args[8] === "sh" && args[9] === "-c");
   const [start] = requests.filter(({ op }) => op === "start");
   const prefix = ["sprites", "exec", "-o", "camelai", "-s", name, "--stdin", "--"];
   assert.deepEqual(tar.args, [...prefix, "sh", "-c", "cd ~/bots && tar xzf -"]);
@@ -369,7 +396,8 @@ test("a fork 429 shares Retry-After, exhausts a zero wait budget and never earns
   assert.ok(until - creates[0] >= 2);
   assert.equal(forks().length, 1);
   assert.equal(existsSync(join(jobs, forks()[0] + ".json")), false);
-  assert.ok(calls().every(({ args }) => !["destroy", "exec", "proxy"].includes(args[1])));
+  assert.deepEqual(calls().filter(({ args }) => ["destroy", "exec", "proxy"].includes(args[1])).map(({ args }) => args),
+    [markerArgs("bots-golden", "read")]);
 });
 
 test("429 without Retry-After backs off exponentially and retries the exact fork", (t) => {
@@ -417,19 +445,20 @@ test("PATH and ~/.fly/bin/fly discovery, JSON list, status and stats", (t) => {
   symlinkSync(fly, join(bin, "fly"));
   assert.match(run(0, "--stats"), /bots-golden v7 [a-f0-9]{40}\nactive=0 kept=0 orphan=0/);
   const list = ["sprites", "list", "-o", "fixture-org", "--prefix", "bots-golden", "--json"];
+  const read = markerArgs("bots-golden", "read", "fixture-org");
   const checkpoints = ["sprites", "checkpoint", "list", "-o", "fixture-org", "-s", "bots-golden", "--json"];
   mkdirSync(join(root, ".fly/bin"), { recursive: true });
   renameSync(join(bin, "fly"), join(root, ".fly/bin/fly"));
   assert.match(run(0, "--status"), /bots-golden v7 [a-f0-9]{40}/);
   run(0, "--reap", "30");
-  assert.deepEqual(calls().map(({ args }) => args), [list, checkpoints, list, checkpoints]);
+  assert.deepEqual(calls().map(({ args }) => args), [list, read, checkpoints, list, read, checkpoints]);
   env.FLY_BIN = join(root, "missing");
   assert.match(run(2, "--status"), /install flyctl/);
   assert.match(run(0, "--help"), /FLY_BIN/);
 });
 
-test("provision the golden once, then refresh and publish only after successful setup", (t) => {
-  const { run, golden, calls, scripts, git, env } = fixture(t);
+test("provision once and publish the marker captured in a comment-free checkpoint after successful setup", (t) => {
+  const { run, golden, published, calls, scripts, git, env, flag } = fixture(t);
   rmSync(golden, { recursive: true });
   assert.match(run(1, "HEAD", "true"), /--warm/);
   assert.deepEqual(calls().map(({ args }) => args[1]), ["list"]);
@@ -438,7 +467,7 @@ test("provision the golden once, then refresh and publish only after successful 
   const commands = calls().map(({ args }) => args);
   assert.deepEqual(commands[2], ["sprites", "create", "-o", "camelai", "--skip-console", "--label", "sprite-test-bots", "bots-golden"]);
   assert.deepEqual(commands[4], ["sprites", "proxy", "-o", "camelai", "-s", "bots-golden", "--ssh"]);
-  assert.deepEqual(scripts().map(({ op }) => op), ["begin", "start", "poll", "seal", "end"]);
+  assert.deepEqual(scripts().map(({ op }) => op), ["begin", "start", "poll", "end"]);
   const job = Buffer.from(scripts()[1].params[3], "base64").toString();
   assert.match(job, /^id=\S+ warm=1 /);
   assert.match(job, /set -- true\n/);
@@ -446,14 +475,30 @@ test("provision the golden once, then refresh and publish only after successful 
   assert.match(job, /latest-v24\.x/);
   assert.match(job, /npm ci --silent/);
   assert.match(job, /docker image inspect postgres:16-alpine.*\n  \[ "\$warm" = 0 \] \|\| return 0/);
-  const publish = commands.find((args) => args[1] === "checkpoint" && args[2] === "create")!;
-  assert.deepEqual(publish, ["sprites", "checkpoint", "create", "-o", "camelai", "-s", "bots-golden", "--comment", publish[8], "--json"]);
-  assert.match(publish[8], new RegExp("^sprite-test-bots " + sha + " [a-f0-9]{32}$"));
+  const first = readFileSync(published, "utf8").trim();
+  assert.match(first, new RegExp("^v1 " + sha + " [a-f0-9]{32}$"));
+  assert.equal(readFileSync(join(golden, "snapshot-v1"), "utf8"), first + "\n");
+  const owner = scripts()[0].params[2];
+  const create = commands.findIndex((args) => args[1] === "checkpoint" && args[2] === "create");
+  assert.deepEqual(commands.slice(create - 2, create + 3), [
+    ["sprites", "checkpoint", "list", "-o", "camelai", "-s", "bots-golden", "--include-auto", "--json"],
+    [...markerArgs("bots-golden", "seal"), owner, first],
+    ["sprites", "checkpoint", "create", "-o", "camelai", "-s", "bots-golden", "--json"],
+    ["sprites", "checkpoint", "list", "-o", "camelai", "-s", "bots-golden", "--json"],
+    [...markerArgs("bots-golden", "publish"), owner, first],
+  ]);
   env.JOB_EXIT = "7";
   run(7, "--refresh");
   assert.equal(readFileSync(join(golden, "version"), "utf8").trim(), "1");
+  assert.equal(readFileSync(published, "utf8").trim(), first);
   env.JOB_EXIT = "0";
+  flag("no-version");
   assert.match(run(0, "--refresh"), /bots-golden v2 ready/);
+  const second = readFileSync(published, "utf8").trim();
+  assert.match(second, new RegExp("^v2 " + sha + " [a-f0-9]{32}$"));
+  assert.notEqual(second.split(" ")[2], first.split(" ")[2]);
+  assert.equal(readFileSync(join(golden, "snapshot-v2"), "utf8"), second + "\n");
+  assert.equal(run(0, "--status").trim(), "bots-golden v2 " + sha);
   assert.equal(calls().filter(({ args }) => args[1] === "create").length, 1);
   assert.ok(calls().every(({ args }) => !["fork", "destroy"].includes(args[1])));
 });
@@ -468,11 +513,85 @@ test("a wrong org, unmarked sprite, competing refresh or missing checkpoint neve
   assert.match(run(1, "HEAD", "true"), /refusing/);
   writeFileSync(join(golden, "label"), "sprite-test-bots");
   writeFileSync(join(golden, "version"), "0");
-  assert.match(run(1, "HEAD", "true"), /no marked checkpoint/);
+  assert.match(run(1, "HEAD", "true"), /published checkpoint v7 missing/);
   symlinkSync("another", join(golden, ".sprite-test-refresh"));
   assert.match(run(1, "--refresh"), /another refresh/);
   assert.deepEqual(scripts().map(({ op }) => op), ["begin"]);
   assert.ok(calls().every(({ args }) => ["list", "checkpoint", "exec"].includes(args[1]) && args[2] !== "create"));
+});
+
+test("resolver requires a valid on-disk marker even when a checkpoint has a convincing comment", (t) => {
+  const { flag, published, run, forks } = fixture(t);
+  flag("decoys");
+  const record = readFileSync(published, "utf8");
+  assert.equal(run(0, "--status").trim(), "bots-golden v7 " + "a".repeat(40));
+  rmSync(published);
+  assert.match(run(1, "HEAD", "true"), /missing or invalid checkpoint marker/);
+  for (const invalid of ["v7", record.replace("a", "x"), record.replace("b", ""), record + "extra"]) {
+    writeFileSync(published, invalid);
+    assert.match(run(1, "HEAD", "true"), /invalid checkpoint marker/);
+  }
+  writeFileSync(published, record.replace("v7", "v100"));
+  assert.match(run(1, "HEAD", "true"), /published checkpoint v100 missing/);
+  assert.deepEqual(forks(), []);
+});
+
+test("failed and unexpected checkpoint creates leave the prior publication usable across clients", (t) => {
+  const { root, flag, published, run, calls } = fixture(t);
+  const prior = readFileSync(published, "utf8");
+  flag("fail-checkpoint");
+  assert.match(run(1, "--refresh"), /operation_timeout/);
+  assert.equal(readFileSync(published, "utf8"), prior);
+  rmSync(join(root, "fail-checkpoint"));
+  flag("gap");
+  assert.match(run(1, "--refresh"), /could not verify new checkpoint v8/);
+  assert.equal(readFileSync(published, "utf8"), prior);
+  // Fly now lists v7 and v9, with no comments. Neither list order nor the
+  // unconfirmed v8 marker on the golden can change the version selected.
+  run(0, "HEAD", "true");
+  assert.equal(calls().find(({ args }) => args[1] === "fork")?.args[7], "v7");
+  rmSync(join(root, "gap"));
+  assert.match(run(0, "--refresh"), /bots-golden v10 ready/);
+});
+
+test("an interrupted marker write or ambiguous create cannot publish a checkpoint", (t) => {
+  const { root, run, flag, published, calls } = fixture(t);
+  const prior = readFileSync(published, "utf8");
+  flag("drop-seal");
+  assert.match(run(1, "--refresh"), /could not confirm checkpoint marker seal/);
+  assert.ok(calls().every(({ args }) => args[2] !== "create"));
+  rmSync(join(root, "drop-seal"));
+  flag("drop-publish");
+  assert.match(run(1, "--refresh"), /could not confirm checkpoint marker publish/);
+  assert.equal(readFileSync(published, "utf8"), prior);
+  rmSync(join(root, "drop-publish"));
+  flag("no-version");
+  flag("concurrent");
+  assert.match(run(1, "--refresh"), /could not verify new checkpoint v9/);
+  assert.equal(readFileSync(published, "utf8"), prior);
+  assert.match(run(0, "--status"), /bots-golden v7/);
+});
+
+test("a fork with the wrong marker nonce is destroyed before sending the checkout", (t) => {
+  const { run, calls, flag, forks } = fixture(t);
+  flag("wrong-nonce");
+  assert.match(run(1, "HEAD", "true"), /does not contain the published checkpoint marker/);
+  const [name] = forks();
+  assert.deepEqual(calls().slice(4).map(({ args }) => args), [
+    markerArgs(name, "verify"),
+    ["sprites", "info", "-o", "camelai", "-s", name, "--json"],
+    ["sprites", "destroy", "-o", "camelai", "--yes", name],
+  ]);
+});
+
+test("a fork response containing status and vm_id needs a sprite ID from info before use", (t) => {
+  const { run, flag, jobs, forks, calls } = fixture(t);
+  flag("vm-only");
+  run(0, "--keep", "HEAD", "true");
+  const [name] = forks();
+  assert.deepEqual(calls()[4].args, ["sprites", "info", "-o", "camelai", "-s", name, "--json"]);
+  assert.deepEqual(calls()[5].args, markerArgs(name, "verify"));
+  assert.equal(JSON.parse(readFileSync(join(jobs, name + ".json"), "utf8")).id, "id-" + name);
 });
 
 test("ambiguous creation waits for a new explicit refresh, and fork collisions never authorize cleanup", (t) => {
@@ -487,7 +606,8 @@ test("ambiguous creation waits for a new explicit refresh, and fork collisions n
   flag("collision");
   assert.match(run(1, "HEAD", "true"), /already_exists/);
   run(0, "--reap");
-  assert.deepEqual(calls().slice(before).map(({ args }) => args[1]), ["list", "checkpoint", "fork"]);
+  assert.deepEqual(calls().slice(before).map(({ args }) => args[1]), ["list", "exec", "checkpoint", "fork"]);
+  assert.deepEqual(calls()[before + 1].args, markerArgs("bots-golden", "read"));
 });
 
 test("each shard gets a unique fork of the same checkpoint and downloads artifacts before destroy", (t) => {
@@ -505,7 +625,8 @@ test("each shard gets a unique fork of the same checkpoint and downloads artifac
     const commands = calls().map(({ args }) => args).filter((args) => args.includes(name));
     assert.deepEqual(commands[0], ["sprites", "fork", "-o", "camelai", "-s", "bots-golden", "--checkpoint", "v7", "--name", name, "--json"]);
     const proxy = ["sprites", "proxy", "-o", "camelai", "-s", name, "--ssh"];
-    assert.deepEqual(commands[1], proxy);
+    assert.deepEqual(commands[1], markerArgs(name, "verify"));
+    assert.deepEqual(commands[2], proxy);
     assert.deepEqual(commands.slice(-3), [proxy, ["sprites", "info", "-o", "camelai", "-s", name, "--json"],
       ["sprites", "destroy", "-o", "camelai", "--yes", name]]);
     const start = scripts().find(({ args, op }) => args[5] === name && op === "start")!;
@@ -526,8 +647,9 @@ test("--keep allows --fetch by exact name and leaves the retained fork alone on 
   assert.match(run(0, "--keep", "HEAD", "true"), /kept bots-job-/);
   const [name] = forks();
   const id = scripts()[0].params[2];
-  assert.deepEqual(calls()[3].args, ["sprites", "info", "-o", "camelai", "-s", name, "--json"]);
-  assert.deepEqual(calls()[4].args, calls()[3].args);
+  assert.deepEqual(calls()[4].args, ["sprites", "info", "-o", "camelai", "-s", name, "--json"]);
+  assert.deepEqual(calls()[5].args, calls()[4].args);
+  assert.deepEqual(calls()[6].args, markerArgs(name, "verify"));
   run(2, "--fetch", name + "a", "runs/test.log");
   assert.match(run(0, "--fetch", name, "~/runs/" + id + ".log", "./saved.log"), /== fetched/);
   assert.deepEqual(calls().slice(-2).map(({ args }) => args), [
