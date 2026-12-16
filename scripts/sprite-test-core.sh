@@ -17,7 +17,7 @@
 #   source "$core" "$@"
 #
 # What every repo gets: a lease per sprite from a shared coordinator, the committed tree (or --dirty's working tree) sent
-# by rsync, Node 24 first on PATH, Docker with Buildx (dockerd as a sprite-env service), a fresh Postgres 16 container
+# by rsync, Node 24 first on PATH, Docker with Buildx (dockerd under systemd), a fresh Postgres 16 container
 # per run with CI's flags (tmpfs, durability off, 1000 connections, as .github/actions/test-postgres), npm ci when
 # package-lock.json or Node changed, then the command, detached, followed with long polls. Options and settings: the
 # usage text below (scripts/sprite-test --help). Exit status: the command's (the worst shard's); 75 when not enough sprites
@@ -36,18 +36,18 @@
 # be reached within about 20 s, the run says so and probes the sprites one by one, on ~/lease alone.
 #
 # Sync. git archive of the commit into a temporary directory (never the working directory), sent with rsync over ssh
-# through `sprite proxy --ssh` (no sshd or keys on the sprite); the kept paths stay, --delete removes the rest. rsync runs
+# through `fly sprites proxy --ssh`. The kept paths stay, --delete removes the rest. rsync runs
 # every time, even when ~/.synced names the commit: it checks the tree. If rsync fails, the tree goes as a tar stream.
 #
-# The job starts detached (nohup setsid) from one short exec. Every minute it refreshes ~/lease and renews a Sprites task
-# (a sprite pauses a few seconds after its last exec ends unless a task holds it awake). Sprites restarts a sprite now
-# and then, dropping its processes and last writes: a job gone without an exit status runs again on the same sprite.
+# The job starts detached (nohup setsid) from one short exec. Every minute it refreshes ~/lease and renews a keep-awake
+# hold (a background job alone won't keep a sprite awake). A restart can drop processes and recent writes.
+# A job gone without an exit status runs again on the same sprite.
 # Ctrl-C stops the jobs; if the script dies instead, the jobs finish anyway and free their sprites.
 
 SPRITE_CORE_VERSION=1
 # Each feature a repo's configuration may name in sprite_requires. Add one whenever the core gains something a repo
 # relies on, so a repo whose configuration needs it fails at once on an older core instead of misbehaving.
-SPRITE_CORE_FEATURES="leases warm status stats grow reap fetch dirty dirty-denylist shards artifacts targeted hooks docker postgres-docker node24 check-core"
+SPRITE_CORE_FEATURES="sprites2 leases warm status stats grow reap fetch dirty dirty-denylist shards artifacts targeted hooks docker postgres-docker node24 check-core"
 
 sprite_core=${BASH_SOURCE[0]}
 sprite_core_missing=
@@ -98,6 +98,8 @@ scripts/sprite-test [options] [ref] [command...]: run tests at <ref> (default HE
 Settings: SPRITE_SHARDS, SPRITE_NAME (pin sprites), SPRITE_POOL (default $sprite_pool), SPRITE_ORG, SPRITE_COORDINATOR,
 SPRITE_LEASE_STALE, SPRITE_WAIT_MINUTES (30), SPRITE_RUN_HOURS (2), SPRITE_LOST_MINUTES (10), SPRITE_RETRIES (1),
 SPRITE_MAX_LEASES (8: sprites one invocation may hold; --warm takes that many per pass).
+Requires flyctl >= 0.5.34 (FLY_BIN, fly or flyctl on PATH, or ~/.fly/bin/fly).
+Authenticate with fly auth login, SPRITE_TOKEN or FLY_API_TOKEN.
 Core: $sprite_core (version $SPRITE_CORE_VERSION).
 USAGE
 }
@@ -175,7 +177,6 @@ EOF
 # A pool sprite's side: remote <dir> <op> <args...>, with the checkout at ~/<dir>.
 read -r -d '' REMOTE <<'EOF' || true
 dir=$HOME/$1; op=$2; shift 2
-api=/.sprite/bin/sprite-env
 mine() { [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$1" ]; }
 case $op in
 claim) # <lease> <owner> <stale> [held-minutes] [holder]: take ~/lease. The last line is "claimed <synced fingerprint>" or "held <holder> <age>".
@@ -185,10 +186,10 @@ claim) # <lease> <owner> <stale> [held-minutes] [holder]: take ~/lease. The last
     age=$(( $(date +%s) - $(stat -c %Y ~/lease 2>/dev/null || date +%s) ))
     holder=$(cut -d' ' -f2 ~/lease/owner 2>/dev/null); holder=${holder:-unknown}
     if [ -z "${4:-}" ] && [ "$age" -le "$3" ]; then echo "held $holder ${age}s"; exit 0; fi
-    # The lease is stale or over-age: stop what it left (a job, or an old version's service and task).
+    # The lease is stale or over-age. Stop its job, any old job services and its keep-awake hold.
     pid=$(cat ~/lease/pid 2>/dev/null) && kill -TERM -- "-$pid" 2>/dev/null
-    for s in $($api services list 2>/dev/null | grep -o 'sprite-test-[0-9-]*' | sort -u); do $api services delete "$s" >/dev/null 2>&1; done
-    $api curl -X DELETE /v1/tasks/sprite-test >/dev/null 2>&1
+    for s in $(sprite-env services list 2>/dev/null | grep -o 'sprite-test-[0-9-]*' | sort -u); do sprite-env services delete "$s" >/dev/null 2>&1; done
+    sprite-env keep-awake --release >/dev/null 2>&1
     mv ~/lease ~/lease.dead.$$ 2>/dev/null && rm -rf ~/lease.dead.$$
     mkdir ~/lease 2>/dev/null || { echo "held someone-else 0s"; exit 0; }
     # Whoever held it may have changed the checkout: sync it again.
@@ -255,7 +256,7 @@ EOF
 read -r -d '' JOB <<'EOF' || true
 echo $$ > ~/runs/$id.pid; [ ! -d ~/lease ] || echo $$ > ~/lease/pid
 exec > ~/runs/$id.log 2>&1 < /dev/null
-api=/.sprite/bin/sprite-env; hold=; checkout=$PWD
+hold=; checkout=$PWD
 finish() {
   [ -z "$hold" ] || kill "$hold" 2>/dev/null
   # Capture while we still own the checkout; ~/runs is outside it.
@@ -263,7 +264,10 @@ finish() {
     tar czf ~/runs/$id.artifacts.tar.gz -C "$checkout/$artifacts" . || { echo '== artifact snapshot failed'; set -- 1; }
   fi
   echo "$1" > ~/runs/$id.exit.new && mv ~/runs/$id.exit.new ~/runs/$id.exit
-  if [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ]; then $api curl -X DELETE /v1/tasks/sprite-test >/dev/null 2>&1; rm -rf ~/lease; fi
+  if [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ]; then
+    sprite-env keep-awake --release >/dev/null 2>&1
+    rm -rf ~/lease
+  fi
   exit 0
 }
 cmd=
@@ -279,10 +283,13 @@ stop_job() {
   finish 137
 }
 trap stop_job TERM INT HUP
-# Without a task the sprite pauses a few seconds after the last exec ends, and the job with it. The task lasts 5 minutes
-# and is renewed every minute, with the lock, until the job ends.
+# Renew the five-minute hold with the lock so a detached job can finish even if its client disconnects.
 job_pid=$$
-(while kill -0 "$job_pid" 2>/dev/null && [ ! -e ~/runs/$id.exit ] && [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ] && [ "$SECONDS" -lt "$max_age" ]; do touch -c ~/lease; $api curl -X PUT /v1/tasks/sprite-test -d '{"expire":"5m"}' >/dev/null 2>&1; sleep 60; done) & hold=$!
+(while kill -0 "$job_pid" 2>/dev/null && [ ! -e ~/runs/$id.exit ] && [ "$(cut -d' ' -f1 ~/lease/owner 2>/dev/null)" = "$lease" ] && [ "$SECONDS" -lt "$max_age" ]; do
+  touch -c ~/lease
+  sprite-env keep-awake --for 5m >/dev/null || echo '== could not renew the keep-awake hold'
+  sleep 60
+done) & hold=$!
 # Node 24 first, as CI runs it.
 export PATH=$HOME/.node24/bin:$PATH TERM=dumb
 for v in $pg_env; do export "$v=postgres://postgres:test@127.0.0.1:$pg_port/postgres"; done
@@ -307,10 +314,10 @@ setup() (
   sync; echo "core-2 $apt" > ~/.setup-core
 )
 
-# Docker, set up once per sprite. A sprite has no systemd, so dockerd is a sprite-env service (it starts at boot and
-# restarts on a crash), with overlay2 on the sprite's local disk (docker_root below) and the classic image store, the default
-# bridge kept, and the socket in this user's group (no sudo). A sprite's root has no CAP_SYS_PTRACE and its kernel no
-# xt_socket; measured 2026-11-06 (kernel 6.12.115-fly, Docker 29.1.3), with plain, bridge and `--network container:<id>`
+# Docker, set up once per sprite. On Sprites 2 docker.io starts under systemd at install and on boot. Keep overlay2,
+# the classic image store, the default bridge and the socket in this user's group (no sudo). The runtime workarounds
+# below come from Sprites 1, where root had no CAP_SYS_PTRACE and the kernel no xt_socket.
+# Measured 2026-11-06 (kernel 6.12.115-fly, Docker 29.1.3), with plain, bridge and `--network container:<id>`
 # containers and `docker exec` as root and as uid 1000:
 #   Ubuntu's runc 1.4 (and 1.2.8, 1.3.3): a container in another's network namespace fails to start ("error spawning
 #     mount remapping thread: ... open /proc/<pid>/ns/mnt: permission denied").
@@ -319,15 +326,14 @@ setup() (
 #     runs. Until then its init (runc:[2:INIT]) is not dumpable, so an exec in that window fails ("failed to open
 #     /proc/<pid>/ns/ipc: Permission denied", then "error executing setns process"); workerd execs at once after start.
 # So runc 1.1.15, checked against its release's checksum, is the default runtime, behind a wrapper whose `start` returns
-# once the container's process runs. Still impossible here: `docker exec` into a container whose process is not root
-# (probe readiness over TCP), and starting a bridge container whose image starts as non-root (`USER`, `-u`). The
-# daemon's configuration and the wrapper are the marker: a sprite whose /etc/docker/daemon.json or wrapper differs (none
-# yet, or older ones) is set up again.
-# Docker's data-root is the sprite's local disk (/dev/vdb, mounted at /tmp), not /var/lib/docker: that is a network block
-# device (nbd0) whose write latency grows with use. Measured 2026-11-14 over the rt-pool sprites: a 4 KiB O_DSYNC write
+# once the container's process runs. Sprites 1 still couldn't exec into a container whose process ran as non-root
+# (probe readiness over TCP), or start a bridge container as non-root (`USER`, `-u`). Reconfigure Docker whenever
+# the daemon configuration, systemd socket drop-in or wrapper changes.
+# Keep Docker's data-root under /tmp. On Sprites 1 this was a local disk (/dev/vdb) and /var/lib/docker was network
+# storage (nbd0). Measured 2026-11-14 over the rt-pool sprites: a 4 KiB O_DSYNC write
 # took 525 ms on nbd0 against 3.9 ms on vdb on the same sprite (rt-pool-4), a warm `docker run --rm <image> true` took
 # 22 to 27 s there against under 1 s on a fresh sprite, and the mean write latency per sprite (26 to 270 ms) tracked its
-# computer tests' cold start (r = 0.79), whose tail failed them. The local disk is 20 GB and may be wiped: the data-root
+# computer tests' cold start (r = 0.79), whose tail failed them. Sprites 2 has one root disk. The data-root
 # is only a cache (images rebuild, a run's containers are its own), recreated when missing. Each run first removes what
 # runs leak (containers, workerd's snapshot images, dangling images, unused volumes) and then needs docker_min_free_kb
 # free on that disk, after a full prune if need be: a full disk fails the run here, not halfway through a test.
@@ -344,6 +350,9 @@ docker_up() {
   # An older camel-bots sprite-test marked its setup with a file ~/.docker, where the docker CLI keeps its config directory.
   [ ! -f ~/.docker ] || rm -f ~/.docker
   dir=/usr/local/lib/sprite-docker; runc=$dir/runc-1.1.15
+  # With socket activation systemd creates the socket before dockerd reads daemon.json.
+  socket_conf=/etc/systemd/system/docker.socket.d/sprite-test.conf
+  socket_unit=$(printf '[Socket]\nSocketGroup=%s' "$(id -gn)")
   want=$(printf '{\n  "group": "%s",\n  "features": { "containerd-snapshotter": false },\n  "storage-driver": "overlay2",\n  "data-root": "%s",\n  "runtimes": { "runc-1.1": { "path": "%s" } },\n  "default-runtime": "runc-1.1",\n  "live-restore": true,\n  "log-driver": "local",\n  "log-opts": { "max-size": "10m", "max-file": "3" }\n}' "$(id -gn)" "$docker_root" "$dir/runc")
   wrapper=$(cat <<'WRAPPER'
 #!/bin/sh
@@ -372,7 +381,7 @@ exit 0
 WRAPPER
 )
   if [ "$(cat /etc/docker/daemon.json 2>/dev/null)" != "$want" ] || [ "$(cat "$dir/runc" 2>/dev/null)" != "$wrapper" ] || [ ! -x "$runc" ] \
-    || ! command -v docker >/dev/null || ! docker buildx version >/dev/null 2>&1; then
+    || [ "$(cat "$socket_conf" 2>/dev/null)" != "$socket_unit" ] || ! command -v docker >/dev/null || ! docker buildx version >/dev/null 2>&1; then
     echo '== setting up Docker on this sprite'
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-buildx >/dev/null 2>&1 \
       || { sudo apt-get update -qq >/dev/null 2>&1 && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-buildx >/dev/null 2>&1; } \
@@ -387,23 +396,21 @@ WRAPPER
         && echo "$sum  $runc.new" | sha256sum -c --quiet && sudo chmod 755 "$runc.new" && sudo mv "$runc.new" "$runc"; } \
       || { echo '== could not install runc 1.1.15'; sudo rm -f "$runc.new"; return 1; }
     printf '%s\n' "$wrapper" | sudo tee "$dir/runc" >/dev/null && sudo chmod 755 "$dir/runc" || return 1
-    # Stop whatever runs now (the service, or a daemon started by hand), then start the service on the new configuration.
-    $api services stop docker >/dev/null 2>&1; sudo pkill -x dockerd 2>/dev/null; sleep 1
     sudo mkdir -p /etc/docker && printf '%s\n' "$want" | sudo tee /etc/docker/daemon.json >/dev/null || return 1
-    $api services get docker >/dev/null 2>&1 \
-      || $api services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd --no-stream >/dev/null 2>&1
-    $api services start docker >/dev/null 2>&1
+    sudo mkdir -p "${socket_conf%/*}" && printf '%s\n' "$socket_unit" | sudo tee "$socket_conf" >/dev/null || return 1
+    sudo systemctl daemon-reload || return 1
+    sudo systemctl restart docker.socket docker.service
   fi
-  # A wiped local disk takes the data-root with it: start the daemon again so it recreates it.
+  # A cleared /tmp takes the data-root with it. Restart the daemon so it recreates it.
   if [ ! -d "$docker_root/overlay2" ] && timeout -k 2 10 docker info >/dev/null 2>&1; then
-    echo "== $docker_root is gone (the local disk was wiped); restarting Docker to recreate it"
-    $api services stop docker >/dev/null 2>&1; sudo pkill -x dockerd 2>/dev/null; sleep 1; $api services start docker >/dev/null 2>&1
+    echo "== $docker_root is gone; restarting Docker to recreate it"
+    sudo systemctl restart docker
   fi
-  for i in $(seq 60); do timeout -k 2 10 docker info >/dev/null 2>&1 && break; [ "$i" != 10 ] || $api services start docker >/dev/null 2>&1; sleep 1; done
+  for i in $(seq 60); do timeout -k 2 10 docker info >/dev/null 2>&1 && break; [ "$i" != 10 ] || sudo systemctl start docker; sleep 1; done
   timeout -k 2 10 docker info >/dev/null 2>&1 \
-    || { echo '== Docker is not running (sprite-env services list; /.sprite/logs/services/docker.log)'; return 1; }
+    || { echo '== Docker is not running (sudo journalctl -u docker)'; return 1; }
   [ "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" = "$docker_root" ] \
-    || { echo "== Docker's data-root is not $docker_root (sprite-env services list; /.sprite/logs/services/docker.log)"; return 1; }
+    || { echo "== Docker's data-root is not $docker_root (sudo journalctl -u docker)"; return 1; }
   # The lease owns the sprite: any container still here is an earlier run's, and what runs leak goes with it.
   docker_prune
   if [ "$(docker_free_kb)" -lt "$docker_min_free_kb" ]; then
@@ -471,9 +478,38 @@ EOF
 
 # limit <seconds> <command...>: the command, ended by SIGALRM after <seconds>.
 limit() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
-coord() { limit 20 sprite exec -o "$org" -s "$coordinator" --no-stdin -- bash -c "$COORD" coord "$@"; }
-remote() { local name=$1 secs=$2; shift 2; limit "$secs" sprite exec -o "$org" -s "$name" --no-stdin -- bash -c "$REMOTE" remote "$sprite_dir" "$@"; }
-ssh_cmd="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o ProxyCommand=\"sprite proxy -o $org -s %h --ssh\""
+
+case ${1:-} in -h|--help) usage; exit 0 ;; esac
+# Leave authentication to flyctl. The proxy runs in a separate shell, so pass paths and the org through its environment.
+FLY_BIN=${FLY_BIN:-$(command -v fly || command -v flyctl || echo "$HOME/.fly/bin/fly")}
+command -v "$FLY_BIN" >/dev/null || { echo '== install flyctl >= 0.5.34 or set FLY_BIN to its executable' >&2; exit 2; }
+export FLY_BIN SPRITE_ORG=$org
+proxy='"$FLY_BIN" sprites proxy -o "$SPRITE_ORG" -s %h --ssh'
+ssh_cmd="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o 'ProxyCommand=$proxy'"
+list_sprites() { "$FLY_BIN" sprites list -o "$org" 2>/dev/null; }
+
+# Sprites 2 accepts 128 argv entries of up to 8192 bytes each. The encoded job exceeds that size, and a large
+# pool can exceed the count. In either case send NUL-terminated arguments and require them all before taking action.
+sprite_bash() {
+  local secs=$1 name=$2 body=$3 label=$4 arg LC_ALL=C
+  shift 4
+  local cmd=("$FLY_BIN" sprites exec -o "$org" -s "$name")
+  for arg in "$@"; do
+    if (( $# + 4 > 128 || ${#arg} > 8192 )); then
+      printf '%s\0' "$@" | limit "$secs" "${cmd[@]}" --stdin -- bash -c '
+        for ((i=$1; i>0; i--)); do
+          IFS= read -r -d "" arg || { echo "incomplete sprite-test input" >&2; exit 1; }
+          set -- "$@" "$arg"
+        done
+        shift
+      '"$body" "$label" "$#"
+      return
+    fi
+  done
+  limit "$secs" "${cmd[@]}" --no-stdin -- bash -c "$body" "$label" "$@"
+}
+coord() { sprite_bash 20 "$coordinator" "$COORD" coord "$@"; }
+remote() { local name=$1 secs=$2; shift 2; sprite_bash "$secs" "$name" "$REMOTE" remote "$sprite_dir" "$@"; }
 candidates=(${SPRITE_NAME:-$(for i in $(seq "$pool"); do echo "$sprite_prefix$i"; done)})
 prefix=$sprite_prefix
 # Perishable (-p): a kept path does not stop rsync --delete from removing a directory the tree no longer has ("cannot
@@ -481,7 +517,6 @@ prefix=$sprite_prefix
 rsync_keep=(); for k in ${sprite_keep:-node_modules/}; do rsync_keep+=("--filter=-p $k"); done
 
 case ${1:-} in
--h|--help) usage; exit 0 ;;
 --status)
   echo "== leases (coordinator $coordinator)"
   coord list "$stale_s" "$max_age" "$prefix" 2>/dev/null || echo "(the coordinator could not be reached)"
@@ -497,33 +532,33 @@ case ${1:-} in
   exit 0 ;;
 --fetch)
   name=${2:-}; from=${3:-}; to=${4:-}
-  { [[ -n $name && -n $from ]] && grep -qx "$name" <<<"$(sprite list -o "$org" 2>/dev/null)" ; } || {
+  { [[ -n $name && -n $from ]] && grep -qx "$name" <<<"$(list_sprites)" ; } || {
     echo "== --fetch takes a sprite and a path: --fetch ${prefix}4 '~/runs/<id>.log' ./run.log" >&2; exit 2; }
   [[ -n $to ]] || to=./$(basename "${from%/}")
-  # rsync, not `sprite file pull`: 60 ms a file there, about 8 MB/s here.
+  # Use the same rsync transport for a single log or a whole directory.
   limit 600 rsync -az --timeout=20 -e "$ssh_cmd" "sprite@$name:${from#~/}" "$to" || {
     echo "== could not fetch $name:$from (a path must be relative to the sprite's home: ~/runs/...)" >&2; exit 1; }
   echo "== fetched $name:$from to $to"; exit 0 ;;
 --stats)
-  list=$(sprite list -o "$org" 2>/dev/null || true)
+  list=$(list_sprites || true)
   echo "== the pool: $(printf '%s\n' "$list" | grep -c "^$prefix") $prefix* sprites (SPRITE_POOL=$pool)"
   coord stats "$stale_s" "$max_age" "$prefix" 2>/dev/null || echo "(the coordinator could not be reached)"
   exit 0 ;;
 --reap)
   days=${2:-${SPRITE_REAP_DAYS:-14}}
   [[ $days =~ ^[0-9]+$ ]] || { echo "== --reap takes a number of days: --reap 30" >&2; exit 2; }
-  echo "== sprites no lease holds and nothing has synced in $days days (deleting one is yours: sprite delete -o $org <name>)"
+  echo "== sprites no lease holds and nothing has synced in $days days (deleting one is yours: fly sprites destroy -o $org --yes <name>)"
   coord reap "$days" "$prefix" 2>/dev/null || echo "(the coordinator could not be reached)"
   exit 0 ;;
 --grow)
   n=${2:-1}; [[ $n =~ ^[1-9][0-9]*$ ]] || { echo "== --grow takes a count: --grow 4" >&2; exit 2; }
-  list=$(sprite list -o "$org" 2>/dev/null || true)
+  list=$(list_sprites || true)
   max=$(printf '%s\n' "$list" | grep -o "^${prefix}[0-9]\\+" | sed "s/^${prefix}//" | sort -n | tail -1); max=${max:-0}
   made=()
   for i in $(seq $(( max + 1 )) $(( max + n ))); do
     name=$prefix$i; made+=("$name"); echo "== creating $name"
-    sprite create -o "$org" --skip-console "$name" >/dev/null 2>&1 || true
-    grep -qx "$name" <<<"$(sprite list -o "$org" 2>/dev/null)" || { echo "== $name did not appear in the pool; stopping" >&2; exit 1; }
+    "$FLY_BIN" sprites create -o "$org" --skip-console "$name" >/dev/null 2>&1 || true
+    grep -qx "$name" <<<"$(list_sprites)" || { echo "== $name did not appear in the pool; stopping" >&2; exit 1; }
   done
   echo "== warming ${made[*]}"; exec env SPRITE_NAME="${made[*]}" bash "$0" --warm ;;
 esac
@@ -669,10 +704,10 @@ claim() { # <name> <lease> [held-minutes holder]: prints "ok <synced>" or "no <w
   rm -f "$err"
 }
 add() { names+=("$1"); leases+=("$2"); synced+=("$3"); echo "$1 $2" >> "$tmp/leases"; }
-existing=$(sprite list -o "$org" 2>/dev/null || true)
+existing=$(list_sprites || true)
 create() { # <name>: a new sprite; a create that times out may still have made it, so it counts once the pool lists it
   echo "== creating $1"
-  sprite create -o "$org" --skip-console "$1" >/dev/null 2>&1 || sprite list -o "$org" 2>/dev/null | grep -qx "$1"
+  "$FLY_BIN" sprites create -o "$org" --skip-console "$1" >/dev/null 2>&1 || list_sprites | grep -qx "$1"
 }
 pick=()  # the candidates that exist; a missing pool sprite is created only when every existing one is busy
 for name in "${candidates[@]}"; do
@@ -685,7 +720,7 @@ while (( ${#names[@]} < slots )); do
     want=$missing; (( ! warm )) || want=any:$missing
     code=0; out=$(coord acquire "$want" "$stale_s" "$max_age" "$fp" "$owner" "$short" "${pick[@]}" 2>&1) || code=$?
     if (( code != 0 && code != 75 )) && ! grep -qx "$coordinator" <<<"$existing"; then
-      create "$coordinator" || true; existing=$(sprite list -o "$org" 2>/dev/null || true)
+      create "$coordinator" || true; existing=$(list_sprites || true)
       code=0; out=$(coord acquire "$want" "$stale_s" "$max_age" "$fp" "$owner" "$short" "${pick[@]}" 2>&1) || code=$?
     fi
     if (( code != 0 && code != 75 )); then
@@ -755,7 +790,7 @@ worker() { # <slot index>: sync, start the job, follow it. Writes the exit statu
     if [[ -z $how ]]; then
       echo "== rsync to $name failed; sending the tree as a tar stream instead"
       # shellcheck disable=SC2086
-      if remote "$name" 120 clean ${sprite_keep:-node_modules/} && tar czf - -C "$tree" . | limit 600 sprite exec -o "$org" -s "$name" --stdin -- sh -c "cd ~/$sprite_dir && tar xzf -"; then how=tar
+      if remote "$name" 120 clean ${sprite_keep:-node_modules/} && tar czf - -C "$tree" . | limit 600 "$FLY_BIN" sprites exec -o "$org" -s "$name" --stdin -- sh -c "cd ~/$sprite_dir && tar xzf -"; then how=tar
       else echo "== could not send the tree to $name"; remote "$name" 30 unlock "$lease" >/dev/null 2>&1 || true; return; fi
     fi
     for try in 1 2 3; do

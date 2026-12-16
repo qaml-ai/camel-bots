@@ -21,17 +21,31 @@ deploy when their watched paths change or when requested in a manual run. Deploy
 
 ## Docker on a sprite
 
+Use flyctl v0.5.34 or later with `fly auth login`, `SPRITE_TOKEN` or `FLY_API_TOKEN`. Set `FLY_BIN` to override
+the search for `fly` or `flyctl` on PATH and then `~/.fly/bin/fly`. For first-time SSH access, approve the key via
+`ssh camelai@sprites.dev`. The client uses `fly sprites` for the shared coordinator and all pool members.
+
+[Turning on Sprites 2](https://docs.fly.io/sprites/sprites-2/move-from-sprites-1.md) leaves existing sprites on
+Sprites 1. After the switch, pin a fresh worker with `SPRITE_NAME=bots-pool-N scripts/sprite-test --warm` using an
+unused number. Keep the shared coordinator and its lease data intact. Use the default pool only once its workers
+have been migrated. Check PID 1 with `fly sprites exec -o camelai -s bots-pool-N -- ps -p 1 -o comm=`.
+The current base image runs systemd. Check the warm summary for a ready worker, then run
+`SPRITE_NAME=bots-pool-N scripts/sprite-test --targeted tests/sprite-test.test.ts` and fetch its log with
+`scripts/sprite-test --fetch bots-pool-N runs/<id>.log` before expanding to the rest of the pool.
+
 `scripts/sprite-test` runs its Postgres in Docker, as CI does (`postgres:16-alpine`, a tmpfs data directory, durability
 off, 1000 connections, a fresh container per run on port 55432), and a check that needs a container can use the same
-daemon. The setup is the sprite-test core's (`scripts/sprite-test-core.sh`,
-`docker_up`), the same on camelRun's pool; it runs once per sprite and again whenever its configuration changes.
+daemon. In `scripts/sprite-test-core.sh`, `docker_up` installs Ubuntu's `docker.io` and `docker-buildx`. The package
+starts Docker under systemd at install and boot. The script sets the socket group in `docker.socket` and the daemon
+configuration so the current user can run Docker immediately. It keeps the overlay2 cache in `/tmp/sprite-docker`.
+Use `sudo journalctl -u docker` for failures. Never start a second daemon as a Sprite service.
 
-A Sprite is a microVM without systemd whose root is already an overlay, its root has no `CAP_SYS_PTRACE`, and its kernel
-has no `xt_socket`. So:
+### Sprites 1 measurements to recheck on Sprites 2
 
-- Docker is Ubuntu's `docker.io` and `docker-buildx`, the daemon a Sprite service
-  (`sprite-env services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd`: it starts at boot and restarts on a
-  crash; `sprite-env services list` shows it), and the socket in the sprite user's group, so no `sudo docker`.
+The old pool had an overlay root, no `CAP_SYS_PTRACE` and no `xt_socket`. These results explain the retained
+Docker settings and runc wrapper. Sprites 2 uses a single root disk. Check the storage layout, bridge networking,
+container startup and immediate exec on a new worker before changing those settings.
+
 - `"storage-driver": "overlay2"` and `"features": {"containerd-snapshotter": false}`: the Sprite mounts a dedicated ext4
   at `/var/lib/docker`, while the image store Docker 29 prefers (`/var/lib/containerd`) would sit on the overlay root and
   fail with `overlayfs: maximum fs stacking depth exceeded`.
@@ -44,7 +58,7 @@ has no `xt_socket`. So:
 - The default **bridge works**: `-p`/`-P`, outbound traffic, and `docker build` with `RUN` steps. Host networking works
   too, and the Postgres container uses it.
 
-What still does not work, all for want of `CAP_SYS_PTRACE`:
+The old pool also had these limitations.
 
 - **No `docker exec` into a container whose process is not root**: `setns` fails (`error executing setns process`). The
   `postgres` image's server runs as uid 70, so probe readiness over TCP, never with `docker exec`.
@@ -61,7 +75,7 @@ What it costs, measured on a pool sprite (Ubuntu 26.04.1, kernel 6.12.115-fly, D
   `--tmpfs /var/lib/postgresql/data`.
 - Not a problem: `docker ps` 25-40 ms, a container start 0.4-0.8 s, `postgres:16-alpine` accepting connections about
   2 s after `docker run`, pulling that image about 11 s, container CPU identical to the Sprite's own.
-- A checkpoint restore does not roll back images (`/var/lib/docker` is a separate volume); pull them again.
+- In that layout, restoring a checkpoint left images on the separate `/var/lib/docker` volume unchanged.
 
 ## When main is red
 
@@ -165,7 +179,7 @@ returned. It now ends the turn while the preview waits, and takes under a second
   of time (counts, mostly) used 4 to 78 ms of CPU and a second of wall time: the disk was saturated (writeback up to
   320 MB/s, iowait up to 55%), the rig's database was on it, and the statement deadline (live's 1 s, guard.c) is
   wall-clock. The template rig keeps its database in /dev/shm now when it has a gigabyte free (CI's runners give it
-  half their memory), and scripts/sprite-test gives the pool's sprites 2 GB (theirs is 64 MB). The limit and the guard
+  half their memory), and scripts/sprite-test tries to raise smaller mounts to 2 GB. The limit and the guard
   stay live's. 0 of 60 failed in each of two runs at the same load, the slowest statement 347 ms (118 ms of CPU), with
   /dev/shm at 638 MB at most.
 

@@ -16,15 +16,15 @@ core=$(dirname "${BASH_SOURCE[0]}")/sprite-test-core.sh
 
 # The core features this configuration uses; a core without one of them stops here (tests/sprite-test.test.ts checks
 # the same).
-sprite_requires="leases dirty-denylist targeted hooks docker postgres-docker node24 check-core"
+sprite_requires="sprites2 leases dirty-denylist targeted hooks docker postgres-docker node24 check-core"
 sprite_prefix=bots-pool- sprite_pool=33 sprite_shards=6 sprite_dir=bots
 sprite_keep="node_modules/ /workerd/node_modules/ /workerd/dist/"
 sprite_build_path=workerd
 # psql for debugging; gcc/libseccomp-dev for agent-launcher; fonts-noto-cjk for Japanese titles in screenshots.
 sprite_apt="postgresql-client gcc libc6-dev libseccomp-dev fonts-noto-cjk"
 sprite_pg_env=TEST_DATABASE_URL
-# /dev/shm as CI's runners have it (half their memory; a sprite's is 64 MB): the template tests keep their bots' databases
-# there, off the disk (tests/template-harness.ts). It takes memory only as files fill it. A stopped run's go.
+# Try to raise small /dev/shm mounts to 2 GB for the template tests' databases (tests/template-harness.ts).
+# It takes memory only as files fill it. Remove any databases left by a stopped run.
 read -r -d '' sprite_prepare <<'PREPARE' || true
 [ "$(cat ~/.workerd 2>/dev/null)" = "$build" ] || { echo '== building workerd (workerd/ changed)'; npm --prefix workerd ci --no-audit --no-fund >/dev/null && npm run -s build:workerd >/dev/null && sync && echo "$build" > ~/.workerd; } || exit 1
 [ "$(df -k --output=size /dev/shm | tail -1)" -ge 2097152 ] || sudo -n mount -o remount,size=2G /dev/shm || echo '== /dev/shm stays small: the template tests keep their databases on disk'

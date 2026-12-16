@@ -1,6 +1,6 @@
 ---
 name: camel-bots-sprites
-description: Run camel-bots tests, typecheck, builds and any other heavy work on the team's Fly.io Sprites pool instead of the laptop; fan out one job per sprite. For people logged in to the camelai Sprites org (sprite login -o camelai).
+description: Run camel-bots tests, typecheck, builds and other heavy work on the camelai Fly Sprites 2 pool with flyctl. Fan out one job per sprite.
 ---
 
 # camel-bots on Sprites
@@ -8,6 +8,13 @@ description: Run camel-bots tests, typecheck, builds and any other heavy work on
 `scripts/sprite-test [ref] [command...]` sends the committed tree at a ref to a leased sprite and runs a command there.
 The laptop keeps reading, editing and the loop you are driving; suites, typecheck, builds and anything over about 30
 seconds go here. Docker runs on a sprite, so container-dependent checks run here too.
+
+Use flyctl v0.5.34 or later. The script looks for `FLY_BIN` (path to the executable), then `fly` or `flyctl` on
+`PATH`, then `~/.fly/bin/fly`. Use `fly auth login` or let flyctl use `SPRITE_TOKEN` or `FLY_API_TOKEN`.
+For a new SSH key, run `ssh camelai@sprites.dev` once and follow the browser approval prompt.
+
+The org switch only changes new sprites. During migration pin `SPRITE_NAME` to fresh Sprites 2 workers until
+the pool has been rebuilt. Keep using the shared `rt-coordinator` for leases. See [docs/ci.md](../../../docs/ci.md#docker-on-a-sprite).
 
 ```sh
 scripts/sprite-test                                     # CI's pass at HEAD: unit suite sharded 6 ways, plus root typecheck, reuse tests and web checks on shard 1
@@ -48,22 +55,20 @@ scripts/sprite-test HEAD node --experimental-strip-types --disable-warning=Exper
 wait
 ```
 
-The pool grows when the work does: a sleeping sprite costs nothing, and a run creates the next `bots-pool-N` itself when
-every existing one is busy. To add one ahead of time, `sprite create -o camelai --skip-console bots-pool-33` then
+The script creates the next missing `bots-pool-N` when every existing one is busy. Sleeping sprites still incur storage
+charges. To add one ahead of time, use an unused name with `fly sprites create -o camelai --skip-console bots-pool-33` then
 `SPRITE_NAME=bots-pool-33 scripts/sprite-test --warm` (a new sprite sets itself up once: Node, packages, Postgres).
 
 **Never mount a sprite's filesystem.** Measured on the pools: sshfs costs one round trip per file (22.9 ms for a 1 KB
 read), so `grep -r` over 300 files takes 8.2 s against 0.004 s natively; worse, when the tunnel dies a mount returns
 **empty listings and `ENOENT` for files that exist**, and a write reports success and vanishes. Copy the tree and run the
-work natively, which is what this script does: rsync over `sprite proxy --ssh` (no sshd, no keys, no macFUSE), a tar
-stream if rsync fails. `--fetch` brings results back the same way, about 8 MB/s; `sprite file push`/`pull` is for one hot
-file only, at about 60 ms a file, and needs rsync 3.x. `sprite info`'s `Status` is noisy; a real `exec` is the probe.
+work natively. The script uses rsync over `fly sprites proxy -o camelai -s %h --ssh` with a tar stream over
+`fly sprites exec --stdin` if rsync fails. `--fetch` brings results back with rsync. For a single file use
+`fly sprites file pull` or `fly sprites file push` (push limit 16 MiB). Probe readiness with `fly sprites exec`.
 
-Docker runs on a sprite (bridge networking, `-p`, `docker build` included), with three limits: no `docker exec` into a
-container whose process is not root (probe over TCP), no bridge container whose image starts as non-root (use
-`--network host`), and no resource limits. A Postgres container on a tmpfs data directory halved a full run: 10 minutes
-and no failures, against 18 minutes and 9 load flakes before it. [docs/ci.md](../../../docs/ci.md) has the setup and
-the numbers.
+Docker runs under systemd. The script retains the Sprites 1 workarounds pending verification on Sprites 2.
+Probe Postgres over TCP, use `--network host` for images starting as non-root and avoid relying on container
+resource limits. Detached jobs renew a five-minute `sprite-env keep-awake` hold every minute with their lock.
 
 Leases, waiting, exit codes (75 no sprite free, 69 contact lost, 137 killed) and the sync/retry machinery: the core's
 header and `scripts/sprite-test --help`; the cross-repo rules are `~/.agents/skills/sprites/SKILL.md`. A shard's failures in at most 3

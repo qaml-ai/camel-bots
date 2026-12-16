@@ -29,11 +29,12 @@ Postgres is PlanetScale through Hyperdrive, blobs and pictures live in R2, analy
 ## Build and test
 
 **Offload heavy checks to the sprites pool** (`camel-bots-sprites` skill): suites, typechecks, builds, and `npm ci` go to `scripts/sprite-test` instead of running locally on the laptop.
+Use flyctl >= 0.5.34 with `fly auth login`, `SPRITE_TOKEN` or `FLY_API_TOKEN`. During the [Sprites 2 migration](docs/ci.md#docker-on-a-sprite), pin `SPRITE_NAME` to new workers.
 
 ```sh
 scripts/sprite-test                                     # full CI-equivalent pass (6 shards + typecheck + web)
 scripts/sprite-test --targeted tests/api.test.ts        # targeted files (or any command: HEAD npm run typecheck)
-scripts/sprite-test --status --stats --grow 4 --reap 30
+scripts/sprite-test --status                           # also --stats, --grow 4 or --reap 30, one mode per call
 ```
 
 Locally (Node 24, matching CI; Docker for Postgres):
