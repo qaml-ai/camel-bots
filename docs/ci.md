@@ -19,19 +19,80 @@ direct `DATABASE_URL`, then deploys the control plane with `wrangler deploy`. Th
 deploy when their watched paths change or when requested in a manual run. Deploy checks both production hosts'
 `/healthz?db=1` and the Roblox sign-in redirect before recording the deployed SHA in its artifact.
 
+## Forks on Sprites 2
+
+Use Python 3.8+ on Linux or macOS and flyctl v0.5.34 or later. Authenticate with `fly auth login`,
+`SPRITE_TOKEN` or `FLY_API_TOKEN`. Set `FLY_BIN` to override
+the search for `fly` or `flyctl` on PATH and then `~/.fly/bin/fly`. For first-time SSH access, approve the key via
+`ssh camelai@sprites.dev`. The default organization is `camelai`.
+
+### Provision and refresh
+
+Once the organization uses Sprites 2, an operator runs `scripts/sprite-test --warm origin/main` before the first
+job. This creates the shared `bots-golden` sprite with a management label, installs the packages, Node 24 and Docker,
+prepares dependency caches and publishes a checkpoint. If the name already belongs to an unrelated sprite,
+stop and resolve the name conflict. Leave existing Sprites 1 workers alone.
+
+Use `scripts/sprite-test --refresh origin/main` to update the checkpoint after toolchain or dependency changes.
+`--warm` and `--refresh` take a trusted committed ref and default to HEAD. Never use an unreviewed branch or
+credentials on the golden sprite. Every fork inherits its filesystem. Ordinary runs never refresh it.
+Only one refresh can write the golden checkout at a time. If a client disappears during provisioning, check
+the run ID with `readlink ~/.sprite-test-refresh` on the golden sprite. Verify the publisher and its job have
+stopped before removing that symlink and rerunning the refresh. Jobs can still use the previous checkpoint.
+
+Fly assigns the ID when it takes the checkpoint. Before that step the publisher writes the expected next
+`vN`, full commit SHA and a fresh nonce to `~/.sprite-test-snapshot` on the golden and syncs it to disk.
+It checks the create result and requires exactly that one new manual ID in Fly's list. Only then does it rename
+the marker to `~/.sprite-test-published` on the golden. If IDs skip or another checkpoint appears during this
+step, inspect the list and retry the refresh. Older goldens without a published marker need one trusted refresh.
+
+### Run and recover
+
+Each run reads the published marker once from the golden and verifies its ID still exists in Fly's list.
+Checkpoint comments and list order have no role in selection. Each shard gets a unique `bots-job-…` fork of
+that version and checks the captured marker against the full publication before syncing the requested tree
+and starting a fresh Postgres container. If a worker restarts, the script retries the job
+on that same fork. The durable disk keeps its files across cold starts. Use `--artifacts=DIR --output=LOCAL` to
+retrieve results under `LOCAL/shard-N` before cleanup.
+
+The script destroys the fork after success, failure, interruption or loss of contact. To retain logs for inspection,
+run `scripts/sprite-test --keep --targeted tests/sprite-test.test.ts`. Use the exact fork name and run ID from
+the output with `scripts/sprite-test --fetch NAME runs/ID.log ./run.log`. The transfer uses rsync over
+`fly sprites proxy --ssh`. After inspection, verify the retained fork's identity and remove it by exact name with
+`fly sprites destroy -o camelai NAME`. Sleeping forks still incur storage charges.
+
+Use `--status` or `--stats` for the checkpoint and forks tracked locally. **`--reap [days]` now deletes orphans.**
+The default age is zero days. It only removes confirmed forks created on this machine whose clients have exited.
+Running clients, kept forks and names whose identity has changed are excluded. The helper `scripts/sprite-forks.py`
+records the name, Fly ID, host, client PID and creation time under `${XDG_STATE_HOME:-~/.local/state}/sprite-test/ORG/jobs`.
+Cleanup checks the live ID before each destroy. If Fly never confirms a fork or its ID, inspect that exact name
+manually. A listing alone never authorizes cleanup. `--grow` and `SPRITE_NAME` are rejected. Remove old pool and
+coordinator settings.
+
+### Rate limits
+
+Parallel runs sharing local state use a rolling 60-second window per organization. A fork counts against both
+the 10 creates and 30 checkpoint, restore or fork operations allowed per minute by default. Excess requests queue.
+Other machines share the org limits, and Fly also defaults to 10 running sprites at once. On HTTP 429 the script
+honors `Retry-After` when available and backs off exponentially. `SPRITE_WAIT_MINUTES` defaults to 30.
+Exit 75 means the wait budget ran out. Check other active jobs and [Fly's limits](https://docs.fly.io/sprites/sprites-2/overview.md#limits)
+before increasing the wait.
+
 ## Docker on a sprite
 
 `scripts/sprite-test` runs its Postgres in Docker, as CI does (`postgres:16-alpine`, a tmpfs data directory, durability
 off, 1000 connections, a fresh container per run on port 55432), and a check that needs a container can use the same
-daemon. The setup is the sprite-test core's (`scripts/sprite-test-core.sh`,
-`docker_up`), the same on camelRun's pool; it runs once per sprite and again whenever its configuration changes.
+daemon. In `scripts/sprite-test-core.sh`, `docker_up` installs Ubuntu's `docker.io` and `docker-buildx`. The package
+starts Docker under systemd at install and boot. The script sets the socket group in `docker.socket` and the daemon
+configuration so the current user can run Docker immediately. It keeps the overlay2 cache in `/var/lib/docker` across cold starts.
+Use `sudo journalctl -u docker` for failures. Never start a second daemon as a Sprite service.
 
-A Sprite is a microVM without systemd whose root is already an overlay, its root has no `CAP_SYS_PTRACE`, and its kernel
-has no `xt_socket`. So:
+### Sprites 1 measurements to recheck on Sprites 2
 
-- Docker is Ubuntu's `docker.io` and `docker-buildx`, the daemon a Sprite service
-  (`sprite-env services create docker --cmd /usr/bin/sudo --args /usr/bin/dockerd`: it starts at boot and restarts on a
-  crash; `sprite-env services list` shows it), and the socket in the sprite user's group, so no `sudo docker`.
+The old pool had an overlay root, no `CAP_SYS_PTRACE` and no `xt_socket`. These results explain the retained
+Docker settings and runc wrapper. Sprites 2 uses a single root disk. Check the storage layout, bridge networking,
+container startup and immediate exec on a new worker before changing those settings.
+
 - `"storage-driver": "overlay2"` and `"features": {"containerd-snapshotter": false}`: the Sprite mounts a dedicated ext4
   at `/var/lib/docker`, while the image store Docker 29 prefers (`/var/lib/containerd`) would sit on the overlay root and
   fail with `overlayfs: maximum fs stacking depth exceeded`.
@@ -44,7 +105,7 @@ has no `xt_socket`. So:
 - The default **bridge works**: `-p`/`-P`, outbound traffic, and `docker build` with `RUN` steps. Host networking works
   too, and the Postgres container uses it.
 
-What still does not work, all for want of `CAP_SYS_PTRACE`:
+The old pool also had these limitations.
 
 - **No `docker exec` into a container whose process is not root**: `setns` fails (`error executing setns process`). The
   `postgres` image's server runs as uid 70, so probe readiness over TCP, never with `docker exec`.
@@ -61,7 +122,7 @@ What it costs, measured on a pool sprite (Ubuntu 26.04.1, kernel 6.12.115-fly, D
   `--tmpfs /var/lib/postgresql/data`.
 - Not a problem: `docker ps` 25-40 ms, a container start 0.4-0.8 s, `postgres:16-alpine` accepting connections about
   2 s after `docker run`, pulling that image about 11 s, container CPU identical to the Sprite's own.
-- A checkpoint restore does not roll back images (`/var/lib/docker` is a separate volume); pull them again.
+- In that layout, restoring a checkpoint left images on the separate `/var/lib/docker` volume unchanged.
 
 ## When main is red
 
@@ -165,7 +226,7 @@ returned. It now ends the turn while the preview waits, and takes under a second
   of time (counts, mostly) used 4 to 78 ms of CPU and a second of wall time: the disk was saturated (writeback up to
   320 MB/s, iowait up to 55%), the rig's database was on it, and the statement deadline (live's 1 s, guard.c) is
   wall-clock. The template rig keeps its database in /dev/shm now when it has a gigabyte free (CI's runners give it
-  half their memory), and scripts/sprite-test gives the pool's sprites 2 GB (theirs is 64 MB). The limit and the guard
+  half their memory), and scripts/sprite-test tries to raise smaller mounts to 2 GB. The limit and the guard
   stay live's. 0 of 60 failed in each of two runs at the same load, the slowest statement 347 ms (118 ms of CPU), with
   /dev/shm at 638 MB at most.
 
