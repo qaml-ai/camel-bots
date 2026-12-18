@@ -24,13 +24,14 @@ test("the rate's default and ceilings; the breaker's limits and their 5x stay", 
   assert.deepEqual([safetyRateChoices(false), safetyRateChoices(true)], [[120, 300], [120, 300, 600, 1000]]);
 });
 
-test("a rate as used: held to its app's ceiling, never below the default", () => {
+test("a rate as used: held to its app's ceiling, never below the default or the node's floor", () => {
   assert.equal(moderationRate(1000, true), 1000);
   assert.equal(moderationRate(1000, false), 300);
   assert.equal(moderationRate(30, false), 120);
   assert.equal(moderationRate(150, false), 150);
   // A node's own limiter above the ceiling isn't lowered by it.
   assert.equal(moderationRate(0, false, 500), 500);
+  assert.equal(moderationRate(1000, false, 500), 500);
 });
 
 test("stored limits read: a rate below the default is the default, and only a stored false is off", () => {
