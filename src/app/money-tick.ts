@@ -85,11 +85,81 @@ const LEADING_COMMENTS = /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
 const CTE_WRITE = /\b(insert|update|delete|merge|truncate|alter|create|drop|grant|revoke|copy|lock|refresh|vacuum|analyze|cluster|reindex|call|do)\b/i;
 const LOCKING = /\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b|\bpg_advisory|\bnextval\s*\(|\bsetval\s*\(|\bpg_try_advisory|\binto\s+(temp|temporary|unlogged\s+)?(table\s+)?[a-z_"]/i;
 
+/** Whether `sql` has one statement: only one optional trailing semicolon, with no code after it. */
+function singleStatement(sql: string): boolean {
+  let i = 0;
+  let ended = false;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    if (/\s/.test(ch)) { i++; continue; }
+    if (ch === "-" && sql[i + 1] === "-") {
+      i += 2;
+      while (i < sql.length && sql[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        if (sql[i] === "/" && sql[i + 1] === "*") { depth++; i += 2; }
+        else if (sql[i] === "*" && sql[i + 1] === "/") { depth--; i += 2; }
+        else i++;
+      }
+      if (depth > 0) return false;
+      continue;
+    }
+    if (ended) return false;
+    if (ch === ";") { ended = true; i++; continue; }
+    if (ch === "'") {
+      const escapes = i > 0 && (sql[i - 1] === "E" || sql[i - 1] === "e")
+        && (i < 2 || !/[A-Za-z0-9_$]/.test(sql[i - 2]!));
+      i++;
+      let closed = false;
+      while (i < sql.length) {
+        if (escapes && sql[i] === "\\") { i += 2; continue; }
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") { i += 2; continue; }
+          i++; closed = true; break;
+        }
+        i++;
+      }
+      if (!closed) return false;
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      let closed = false;
+      while (i < sql.length) {
+        if (sql[i] === '"') {
+          if (sql[i + 1] === '"') { i += 2; continue; }
+          i++; closed = true; break;
+        }
+        i++;
+      }
+      if (!closed) return false;
+      continue;
+    }
+    if (ch === "$") {
+      const tag = /^(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)/.exec(sql.slice(i))?.[1];
+      if (tag) {
+        i += tag.length;
+        const close = sql.indexOf(tag, i);
+        if (close < 0) return false;
+        i = close + tag.length;
+        continue;
+      }
+    }
+    i++;
+  }
+  return true;
+}
+
 /** Whether `sql` is a plain read: one select (or a CTE of selects), with no locking clause, sequence or advisory lock. */
 export function isReadOnlySql(sql: string): boolean {
   const body = sql.replace(LEADING_COMMENTS, "");
   const verb = /^(select|with)\b/i.exec(body)?.[1]?.toLowerCase();
   if (!verb) return false;
+  if (!singleStatement(body)) return false;
   if (LOCKING.test(body)) return false;
   if (verb === "with" && CTE_WRITE.test(body)) return false;
   return true;
