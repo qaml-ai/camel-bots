@@ -16,7 +16,7 @@ test("Share: turn on mochi's link after reading what it means, copy it, then tur
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   const ask = page.getByRole("alertdialog", { name: "Let anyone add mochi?" });
-  await expect(ask).toContainText("After that, it uses your credits.");
+  await expect(ask).toContainText("Any free AI you have goes first, then your credits.");
   await expect(ask).toContainText("Any cost or limit on those keys is yours.");
   await ask.getByRole("button", { name: "Turn on" }).click();
   await expect(toggle).toBeChecked();
