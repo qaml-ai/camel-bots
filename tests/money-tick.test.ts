@@ -113,10 +113,18 @@ test("the read-only Db: plain reads pass, every write, locking read, advisory lo
   assert.equal(isReadOnlySql("select 1"), true);
   assert.equal(isReadOnlySql("\n  -- a note\n  with due as (select 1) select count(*) from due"), true);
   assert.equal(isReadOnlySql("select r.* from credit_rewards r where r.updated_at > now() and r.deleted is null and created_at < now()"), true);
+  assert.equal(isReadOnlySql("select ';' as semi"), true);
+  assert.equal(isReadOnlySql("select $$; delete from referrals$$"), true);
+  assert.equal(isReadOnlySql("select 1;"), true);
+  assert.equal(isReadOnlySql("select 1; -- trailing comment"), true);
+  assert.equal(isReadOnlySql("select 1; /* trailing comment */"), true);
+  assert.equal(isReadOnlySql("select 1 /* ; delete from referrals */"), true);
   for (const sql of [
     "insert into ops_state (key, value) values ('a', 'b')", "update users set name = 'x'", "delete from referrals", "begin", "commit",
     "with w as (update referrals set state = 'void' returning 1) select * from w", "select * from users where id = $1 for update",
     "select pg_advisory_xact_lock(1)", "select nextval('s')", "select * into t from users", "truncate users",
+    "select 1; delete from referrals", "select 1; update users set name = 'x'", "select 1; select 2",
+    "select 1; /* stacked */ delete from referrals", "select 'a\\' ; delete from referrals", "select $$;$$ ; delete from referrals",
   ]) assert.equal(isReadOnlySql(sql), false, sql);
   const guarded = readOnlyDb(db);
   assert.equal((await guarded.query("select 1 as one")).rows[0].one, 1);
