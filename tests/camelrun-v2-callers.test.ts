@@ -346,6 +346,9 @@ test("describePicture falls back from retired vision models, remembers success a
       calls.push("catalog");
       return Response.json({ models: [
         { id: "working", input: ["image"], cost: { input: 3 } },
+        { id: "azure/gpt-5-nano", input: ["image"], cost: { input: 0 } },
+        { id: "openrouter/google/gemini-2.5-flash:free", input: ["image"], cost: { input: 0 } },
+        { id: "openai/gpt-4o-mini", input: ["image"], cost: { input: 0 } },
         { id: "text", input: ["text"], cost: { input: 0 } },
         { id: "second", input: ["image"], cost: { input: 2 } },
         { id: "retired", input: ["image"], cost: { input: 1 } },
@@ -385,6 +388,9 @@ test("describePicture falls back from retired vision models, remembers success a
   assert.deepEqual(debits, [0.003, 0.003, 0.001, 0.003, 0.003]);
   const spend = await db.query("select usd from builder_preview_spend where owner = $1", [owner]);
   assert.equal(Number(spend.rows[0].usd), 0.013);
+  calls.length = 0;
+  assert.equal(await makeBuilder("azure/gpt-5-nano").describePicture(owner, picture), "A camel.");
+  assert.deepEqual(calls, ["azure/gpt-6-luna"]);
 });
 
 test("Builder describePicture, v2 catalog unwrapping, v2ForAgent (v2_agent match), and wordsOf use CamelRun v2 without hitting v1", async () => {

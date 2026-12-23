@@ -925,10 +925,9 @@ gets you fresh ones." Mixed takes at most 2 a category in 10. Difficulty follows
   adds about 100 tokens to the state's. Judging one typed guess is one question on a small state, about 250 tokens:
   **about $0.00001**. Checking one AI question is six questions on one state, about 800 tokens: **about $0.00003**. A
   topic check is about $0.00001. These are from the docs' prices.
-- `ctx.ai` runs on the model camelBots picks (DeepSeek V4.1 Flash today, list price about $0.15 per million tokens in and
-  $0.60 out, twice that at weekday peak, by camelRun's catalog notes). A batch of 7 is about 700 tokens in and 900 out:
-  **about $0.0007, $0.0015 at peak**. This is an estimate: the model can change, and reasoning tokens would add to it.
-- An AI round: two batches and 14 checks, **about $0.002, $0.005 at most**.
+- `ctx.ai` runs on the model camelBots picks. A batch of 7 uses about 700 tokens in and 900 out, plus any reasoning
+  tokens. One AI round takes two batches and 14 checks. The estimates below used DeepSeek V4.1 Flash.
+  See [OpenRouter pricing](https://openrouter.ai/pricing) for current rates.
 
 The bank, buttons rounds, counting and dice cost no AI at all.
 
@@ -940,10 +939,9 @@ The bank, buttons rounds, counting and dice cost no AI at all.
 | AI answer checks (typed rounds, daily form) | 0–10 | about 150 | 2,000 (the cap) |
 | AI a day | under $0.003 | about $0.006 | about $0.06, $0.12 at most |
 
-A daily question from AI adds about $0.0002 a day (a batch of 7 lasts a week). A bot's free AI is its owner's, 100 credits a month shared with camel-builder and their other bots (45 credits a
+A batch of 7 daily questions lasts a week. A bot's free AI is its owner's, 100 credits a month shared with camel-builder and their other bots (45 credits a
 day, $0.257143 raw, outside the monthly free tier; `src/shared/free-tier.ts`), across all its servers, plus the
-separate `ctx.decide` allowance. The per-server caps (20 AI rounds, 2,000 checks) keep any one
-server under about $0.12 before other modules' use.
+separate `ctx.decide` allowance. The per-server caps allow 20 AI rounds and 2,000 checks per day.
 The original caps of 10 and 500 were set for decide prices 30 to 70 times too high; at real prices they would have stopped play
 long before cost mattered.
 

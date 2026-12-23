@@ -808,16 +808,16 @@ All read only. Nothing in another module's tables or kv keys. On core's event bu
 ### Cost per day
 
 **Prices.** `ctx.decide`: $0.042 per million input tokens, output free, and each question adds about 100 tokens of
-its own prompt (camelRun's decisions guide). The bot model (DeepSeek V4.1 Flash 1017 through camelRun, the team's
-setting on 2026-10-28; camelRun's price table): $0.15 per million tokens in, $0.60 out, $0.003 read from the cache, at
-list price; OpenRouter charges twice that at weekday peaks. A bot's free AI is its owner's: 100 credits a month shared with camel-builder and their other bots (45 credits a day, $0.257143 raw cost, outside the monthly free tier), from `src/shared/free-tier.ts`; `ctx.decide` has its separate $0.25 raw allowance first.
+its own prompt (camelRun's decisions guide). The estimates below used DeepSeek V4.1 Flash 1017 on
+2026-10-28. For current rates see [OpenRouter pricing](https://openrouter.ai/pricing).
+A bot's free AI is its owner's: 100 credits a month shared with camel-builder and their other bots (45 credits a day, $0.257143 raw cost, outside the monthly free tier), from `src/shared/free-tier.ts`; `ctx.decide` has its separate $0.25 raw allowance first.
 
 What one thing costs (estimates from those prices; confirm in previews' logs):
 - A before-check: about $0.00013 for a typical FAQ (20 notes, about 3,000 tokens with the questions), up to about
   $0.0004 for a big one (24,000 characters of text and 250 titles).
 - An after-check (the notes used, the answer, two questions; about 1,500 tokens): about $0.00006.
 - A written answer: camelRun's runtime prompt (about 2,000 tokens), the instructions (about 600), the turn's notes and
-  question (2,000-4,000), about 300 out. About $0.001 at list price, $0.002 at peak. A follow-up reads the
+  question (2,000-4,000), about 300 out. A follow-up reads the
   conversation mostly from the cache.
 - The note as written: nothing.
 
@@ -1122,10 +1122,9 @@ Second author's pass (2026-10-28). What changed and why:
   note as written instead of a dead end, because the check sometimes stops correct answers.
 - **One agent, no tools.** One definition per bot (camelRun caps them per tenant), one model call per answer, and it
   works in previews. Its voice lines moved to voice-character's agent, which a call always uses.
-- **Costs recomputed** at DeepSeek V4.1 Flash list prices ($0.15 in, $0.60 out) and decide's $0.042: a written
-  answer is about $0.001 (was $0.004), and a 50,000-member server about $0.90 a day (was $1.40). At the top the
-  checks cost more than the writing, so there are now check caps (40 a person, 3,000 a server). The 300 cap stays: it
-  caps writing near $0.35 a server a day.
+- **Cost estimates** used [OpenRouter pricing](https://openrouter.ai/pricing) for DeepSeek V4.1 Flash.
+  At high volume the checks cost more than the writing. Daily checks are capped at 40 per person and 3,000 per server.
+  The daily writing cap stays at 300.
 - **Help channels are quieter.** It stays quiet there when it doesn't know (the setting can change that), says
   nothing off-topic there, steps back for ten minutes when someone else replies, and pauses during core's raid state.
   Asked directly, it always answers.

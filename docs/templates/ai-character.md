@@ -717,10 +717,9 @@ join-ins and the starter's "people are around": say so in NOTES.md; core v2 merg
 ### Cost per day (text only, defaults)
 
 Assumptions, each marked:
-- **A reply: about $0.003** (measured: production's chat bots run $0.0024–0.0030 a turn). With the 30,000-token
-  context cap a reply's input is at most about 30,000 tokens: about $0.0045 when the provider's cache misses, far less
-  when it hits (the current model's list price is $0.15 per million input tokens, $0.003 cached; the model is an
-  operator setting and may change). Compaction summaries add a little.
+- **A reply: about $0.003** (measured: production's chat bots run $0.0024–0.0030 a turn). The model is an operator setting.
+  With the 30,000-token context cap, cache hits can lower input costs. For routed models, see
+  [OpenRouter pricing](https://openrouter.ai/pricing). Compaction summaries add a little.
 - **A decision: about $0.00003** (camelRun's published price, above).
 - **A picture: about $0.015** (camelRun's image price, $0.0132 at medium for 1024×1024, plus the prompt; estimate).
 - **A web search: about $0.01** (camelRun's $0.001–0.007 a search, plus reading pages in the turn; estimate).

@@ -1,3 +1,4 @@
+import { activeModel } from "../app/model-selection.ts";
 import { TierLimitError, tierLimitMessage, type TierGates } from "../app/tier-gates.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
@@ -784,7 +785,7 @@ export class Builder {
       { url: v2RuntimeUrl(this.v2Tenant), apiKey: this.v2Tenant.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
     );
     const managerToolsUrl = new URL(BUILDER_V2_MANAGER_TOOLS_PATH, config.publicUrl).toString();
-    const managerModel = config.v2ManagerModel ?? config.v2Model ?? config.model;
+    const managerModel = activeModel(config.v2ManagerModel ?? config.v2Model ?? config.model ?? "");
     this.workers = new BotWorkers({
       db: config.db,
       publicUrl: config.publicUrl,
@@ -878,7 +879,7 @@ export class Builder {
     const web = config.web !== false;
     const templates = config.templates !== false;
     const useSkills = this.useV2Skills;
-    const model = config.v2Model ?? config.model;
+    const model = activeModel(config.v2Model ?? config.model ?? "");
     const toolsUrl = new URL(BUILDER_V2_TOOLS_PATH, config.publicUrl).toString();
     const creditsSection = config.paidCredits
       ? `\n${useSkills
@@ -2389,7 +2390,7 @@ export class Builder {
    */
   seesImages(): Promise<boolean> {
     return this.vision ??= (async () => {
-      const model = this.config.v2Model ?? this.config.model;
+      const model = activeModel(this.config.v2Model ?? this.config.model ?? "");
       if (!model) return true;
       try {
         const models = await this.v2CatalogModels<{ id?: string; input?: string[] }>(`/models?provider=${encodeURIComponent(model.split("/")[0]!)}`);
@@ -2407,15 +2408,16 @@ export class Builder {
   /** Cache the cheapest vision models. A configured model is the only permitted choice. */
   private describers(): Promise<string[]> {
     return this.visionCandidates ??= (async () => {
-      if (this.config.visionModel) return [this.config.visionModel];
+      if (this.config.visionModel) return [activeModel(this.config.visionModel)];
       try {
         const models = await this.v2CatalogModels<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>("/models?available=true");
         const price = (model: { cost?: { input?: number; output?: number } }) => (model.cost?.input ?? Infinity) + (model.cost?.output ?? 0);
-        const seeing = models.filter(model => typeof model.id === "string" && model.input?.includes("image")).sort((a, b) => price(a) - price(b));
+        const seeing = models.filter(model => typeof model.id === "string" && model.input?.includes("image")
+          && activeModel(model.id) === model.id).sort((a, b) => price(a) - price(b));
         // Bound attempts when the catalog still advertises retired models.
         const candidates = [...new Set(seeing.map(model => model.id!))].slice(0, 3);
         if (candidates.length) return candidates;
-        return this.config.v2Tenant ? [this.config.v2Model ?? "azure/gpt-6.1-terra"] : [];
+        return this.config.v2Tenant ? [activeModel(this.config.v2Model ?? "azure/gpt-6.1-terra")] : [];
       } catch (error) {
         console.error(JSON.stringify({ type: "builder_models_unread", error: (error as Error).message }));
         this.visionCandidates = undefined;

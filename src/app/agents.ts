@@ -1,3 +1,4 @@
+import { activeModel } from "./model-selection.ts";
 import { hasTransferSchema } from "./transfer-schema.ts";
 import { dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -235,7 +236,7 @@ export class BotAgents {
         : options.camelRun.builderV2?.(agentId),
     });
     this.env = environment(options.publicUrl);
-    this.model = options.model ?? "";
+    this.model = activeModel(options.model ?? "");
   }
 
   /** The agent's key in camelRun: the bot's id and a hash of the environment, the agent's name and the bot's key. */
