@@ -157,6 +157,12 @@ export interface RouteCheckResult {
   public_blocked: boolean;
 }
 
+export interface VoiceLeaveOptions {
+  hold?: boolean;
+  /** A tool's own agent may need its result before camelRun can finish ending the session. */
+  background?: DispatcherOptions["background"];
+}
+
 export interface DispatcherOptions {
   tierCapacity?: TierRolloutMode;
   team?: readonly string[];
@@ -249,7 +255,7 @@ export interface DispatcherOptions {
   voice?: {
     join(bot: string, channel: string, options: { speak?: boolean; options?: VoiceJoinOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean }): Promise<{ channel: string; guild: string }>;
     channelOf(bot: string, guild: string, user: string): Promise<string | null>;
-    leave(bot: string, guild: string | null): Promise<{ left: boolean }>;
+    leave(bot: string, guild: string | null, options?: VoiceLeaveOptions): Promise<{ left: boolean }>;
     list(bot: string): Promise<Array<{ guild: string; channel: string; speaks: boolean; since: number }>>;
     stop(bot: string, guild: string | null): Promise<{ stopped: boolean }>;
     recordStart(bot: string, guild: string | null, options: unknown): Promise<{ id: string; guild: string; channel: string; tracks: "mixed" | "speakers"; maxMinutes: number }>;
@@ -1538,7 +1544,8 @@ export class Dispatcher {
       leave: async guild => {
         listens();
         await consent("listen", guild ?? event.guild ?? null);
-        return voice.leave(event.bot, guild ?? event.guild ?? null);
+        const background = event.kind === "tool" ? this.options.background : undefined;
+        return voice.leave(event.bot, guild ?? event.guild ?? null, { background });
       },
       list: async () => {
         listens();

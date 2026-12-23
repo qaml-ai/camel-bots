@@ -828,6 +828,11 @@ describe("GatewayControlDO (Hibernating) + runGatewayWorkflow end-to-end", () =>
     );
     assert.equal(cmdRes.status, 200);
     assert.ok(discordSockets[0]!.sentPayloads().some((p) => p.op === GatewayOp.VOICE_STATE_UPDATE));
+    const env = { GATEWAY_CONTROL: controlNs, INTERNAL_SECRET: "sec-1" };
+    assert.equal(await sendGatewayVoiceState(env, "app", "app", "g1", null, false), true);
+    assert.deepEqual(discordSockets[0]!.sentPayloads().filter(p => p.op === GatewayOp.VOICE_STATE_UPDATE).at(-1), {
+      op: 4, d: { guild_id: "g1", channel_id: null, self_mute: false, self_deaf: false },
+    });
 
     // Query /voice/occupants over live control WS
     const occRes = await harness.doRef.fetch(

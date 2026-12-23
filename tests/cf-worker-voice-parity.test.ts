@@ -6,6 +6,8 @@ import { createWorkerNode, type WorkerEnv } from "../cloudflare-worker/src/worke
 import { EndUserCredits } from "../src/app/credits.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
+import { bundleBot, LocalWorkerdExec } from "../src/runtime/index.ts";
+import { WorkerdBotStore } from "../src/storage/index.ts";
 import { R2ObjectStore, type R2BucketLike } from "../src/storage/r2-object-store.ts";
 import { VoiceStates } from "../src/discord/server-events.ts";
 import type { BotEvent } from "../src/types.ts";
@@ -81,6 +83,8 @@ let sessionSeq = 0;
 
 function makeHarness(opts: {
   guildChannelMap: Record<string, { guild_id: string; type?: number; name?: string }>;
+  onGatewayCommand?: () => Response;
+  onCamelRunEnd?: () => Promise<Response>;
   onVoiceRpc?: (op: string, body: any) => Response | Promise<Response> | undefined;
   onVoiceStart?: (body: any) => Response | Promise<Response> | undefined;
   onGatewayOccupants?: (body: { guild: string; channel: string; applicationId?: string }) => { complete: boolean; occupants?: Array<{ userId: string; channelId?: string; name?: string; bot?: boolean }> } | null;
@@ -114,7 +118,7 @@ function makeHarness(opts: {
             return Response.json({ ok: true, ...snap });
           }
           gatewayCommands.push({ body: parsedBody });
-          return Response.json({ ok: true });
+          return opts.onGatewayCommand?.() ?? Response.json({ ok: true });
         },
       }),
     },
@@ -153,7 +157,7 @@ function makeHarness(opts: {
       if (endMatch) {
         const parsed = JSON.parse(String(init?.body ?? "{}")) as { reason: string };
         camelRunEnds.push({ session: decodeURIComponent(endMatch[1]!), reason: parsed.reason });
-        return Response.json({ ok: true });
+        return opts.onCamelRunEnd?.() ?? Response.json({ ok: true });
       }
       const patchMatch = /^\/v2\/voice\/calls\/([^/]+)$/.exec(pathname);
       if (patchMatch && init?.method === "PATCH") {
@@ -443,6 +447,179 @@ test("P0 #10: recordStart posts consent notice, writes DB, sends op:'recordStart
   assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started.id])).rowCount, 0);
   assert.ok(objects.has(`voice-v2/${started2.id}/u1.ogg`), "Unexpired recording must remain in R2");
   assert.equal((await db.query("select 1 from voice_recordings where id = $1", [started2.id])).rowCount, 1);
+});
+
+test("leave_call disconnects before camelRun can flush transcript notes to the calling agent", async t => {
+  const bot = "leave-tool";
+  const guild = "810000000000000091";
+  const channel = "820000000000000091";
+  const session = "vc_leave_tool";
+  const workerd = new LocalWorkerdExec();
+  const store = new WorkerdBotStore({ db, client: () => workerd.client() });
+  const work: Promise<unknown>[] = [];
+  const steps: unknown[] = [];
+  let release!: () => void;
+  const toolReturned = new Promise<void>(resolve => { release = resolve; });
+  const node = createWorkerNode({
+    DISCORD_APPLICATION_ID: SHARED_APP,
+    GATEWAY_CONTROL: {
+      idFromName: name => ({ toString: () => name }),
+      get: () => ({ async fetch(_input, init) {
+        steps.push(JSON.parse(String(init?.body)));
+        return Response.json({ ok: true });
+      } }),
+    },
+    VOICE_SERVICE: {
+      async fetch(_input, init) {
+        steps.push(JSON.parse(String(init?.body)));
+        return Response.json({ result: { left: true } });
+      },
+    },
+  }, {
+    db, store, pool: workerd, mode: "dispatch",
+    background: (promise, label) => { if (label === "voice_end") work.push(promise); },
+    fetch: async (input, init) => {
+      steps.push([new URL(String(input)).pathname, JSON.parse(String(init?.body))]);
+      // VoiceCallDO.endCall awaits appendPassiveNote. Pi places this write after the tool round.
+      await toolReturned;
+      return Response.json({ id: session, state: "ended" });
+    },
+  });
+  t.after(async () => {
+    release();
+    await Promise.all(work);
+    await node.close();
+    await store.close();
+    workerd.close();
+  });
+  const { script, manifest } = await bundleBot({ "bot.ts": `
+    export const manifest = { listen: true };
+    export const tools = {
+      leave_call: { description: "Leave", input: { type: "object" }, run: (_, ctx) => ctx.voice.leave() },
+    };
+    export default { speech() {} };` }, "bot.ts", { pool: workerd });
+  await seedBot({ id: bot, name: "Leave Tool", guild, manifest: { ...manifest } });
+  await db.query("update bot_versions set script = $2 where bot = $1", [bot, script]);
+  await db.query("insert into voice_calls(app, guild, bot, channel, session, state, v2, node) values ($1,$2,$3,$4,$5,'live',true,'cf-worker')",
+    [SHARED_APP, guild, bot, channel, session]);
+
+  const result = await node.dispatcher!.dispatch({
+    kind: "tool", name: "leave_call", bot, guild, channel: null, user: null, at: Date.now(), args: {},
+    call: { id: "leave", agent: { name: "helper", key: `voice-${guild}` }, turn: null },
+  });
+  assert.ok(result.ran, JSON.stringify(result));
+  assert.ok(result.outcome.ok, result.outcome.error);
+  t.diagnostic(`leave_call returned in ${result.outcome.wallMs}ms while /end was blocked`);
+  assert.ok(result.outcome.wallMs < 5_000, `leave_call took ${result.outcome.wallMs}ms`);
+  assert.deepEqual(result.outcome.result, { left: true });
+  assert.deepEqual(steps, [
+    [`/v2/voice/calls/${session}/end`, { reason: "requested" }],
+    { session, app: SHARED_APP, guild, command: { op: "leave", reason: "requested" } },
+    { op: 4, d: { guild_id: guild, channel_id: null, self_mute: false, self_deaf: false } },
+  ]);
+  assert.equal(work.length, 1);
+  assert.deepEqual(await node.voiceController!.list(bot), []);
+  assert.deepEqual((await db.query("select state from voice_calls where session = $1", [session])).rows, [{ state: "leaving" }]);
+  release();
+  await Promise.all(work);
+  assert.equal((await db.query("select 1 from voice_calls where session = $1", [session])).rowCount, 0);
+});
+
+test("a refused Discord disconnect cannot report success or lose the call needed to retry", async () => {
+  const bot = "leave-retry";
+  const guild = "810000000000000092";
+  let online = false;
+  const { controller, gatewayCommands } = makeHarness({
+    guildChannelMap: {},
+    onGatewayCommand: () => Response.json({ ok: online }, { status: online ? 200 : 503 }),
+  });
+  await db.query("insert into voice_calls(app, guild, bot, channel, session, state, v2) values ($1,$2,$3,'820000000000000092','vc_leave_retry','live',true)",
+    [SHARED_APP, guild, bot]);
+  await assert.rejects(controller.leave(bot, guild), /gateway/i);
+  const webhook = signedWebhook({ type: "voice.session.ended", data: { session: "vc_leave_retry", reason: "requested" } });
+  assert.equal((await controller.handleWebhook(webhook)).status, 503, "a raced end webhook must retry the disconnect too");
+  assert.deepEqual((await db.query("select reason from voice_sessions_ended where session = 'vc_leave_retry'")).rows, [{ reason: "requested" }]);
+  online = true;
+  assert.deepEqual(await controller.leave(bot, guild), { left: true });
+  assert.deepEqual(gatewayCommands.map(c => c.body.d.channel_id), [null, null, null]);
+  assert.deepEqual(await controller.leave(bot, guild), { left: false });
+});
+
+test("an end webhook racing a tool's pending /end cannot disconnect a replacement call", async t => {
+  const bot = "leave-race";
+  const guild = "810000000000000093";
+  const session = "vc_leave_race";
+  const work: Promise<unknown>[] = [];
+  let release!: (response: Response) => void;
+  const ending = new Promise<Response>(resolve => { release = resolve; });
+  t.after(async () => { release(Response.json({})); await Promise.all(work); });
+  const { controller, voiceOps, gatewayCommands } = makeHarness({
+    guildChannelMap: {}, onCamelRunEnd: () => ending,
+  });
+  const insert = (id: string) => db.query(
+    "insert into voice_calls(app, guild, bot, channel, session, state, v2, node) values ($1,$2,$3,'820000000000000093',$4,'live',true,'cf-worker')",
+    [SHARED_APP, guild, bot, id]);
+  await insert(session);
+  assert.deepEqual(await controller.leave(bot, guild, { background: p => work.push(p) }), { left: true });
+  const webhook = signedWebhook({ type: "voice.session.ended", data: { session, reason: "requested" } });
+  assert.equal((await controller.handleWebhook(webhook)).status, 204);
+  await insert("vc_replacement");
+  release(Response.json({ id: session, state: "ended" }));
+  await Promise.all(work);
+  assert.equal(voiceOps.length, 1);
+  assert.equal(gatewayCommands.length, 1);
+  assert.deepEqual((await db.query("select session from voice_calls where bot = $1", [bot])).rows, [{ session: "vc_replacement" }]);
+});
+
+test("an old end webhook that was closing media when the bot rejoined cannot disconnect the new call", async () => {
+  const bot = "leave-overlap";
+  const guild = "810000000000000095";
+  const session = "vc_leave_overlap";
+  const insert = (id: string) => db.query(
+    "insert into voice_calls(app, guild, bot, channel, session, state, v2, node) values ($1,$2,$3,'820000000000000095',$4,'live',true,'cf-worker')",
+    [SHARED_APP, guild, bot, id]);
+  const { controller, gatewayCommands } = makeHarness({
+    guildChannelMap: {},
+    onVoiceRpc: async (op, body) => {
+      if (op === "leave" && body.command.ended) {
+        const work: Promise<unknown>[] = [];
+        await controller.leave(bot, guild, { background: p => work.push(p) });
+        await Promise.all(work);
+        await insert("vc_after_overlap");
+        return Response.json({ result: { left: false } });
+      }
+      return Response.json({ result: { left: true } });
+    },
+  });
+  await insert(session);
+  const webhook = signedWebhook({ type: "voice.session.ended", data: { session, reason: "requested" } });
+  assert.equal((await controller.handleWebhook(webhook)).status, 204);
+  assert.deepEqual((await db.query("select session from voice_calls where bot = $1", [bot])).rows, [{ session: "vc_after_overlap" }]);
+  assert.equal(gatewayCommands.length, 1);
+});
+
+test("a failed background end stays retryable without listing the bot in voice or disconnecting twice", async () => {
+  const bot = "leave-end-retry";
+  const guild = "810000000000000094";
+  const session = "vc_leave_end_retry";
+  const work: Promise<unknown>[] = [];
+  let failed = true;
+  const { controller, gatewayCommands, camelRunEnds } = makeHarness({
+    guildChannelMap: {},
+    onCamelRunEnd: async () => Response.json({}, { status: failed ? 503 : 200 }),
+  });
+  await db.query("insert into voice_calls(app, guild, bot, channel, session, state, v2, node) values ($1,$2,$3,'820000000000000094',$4,'live',true,'cf-worker')",
+    [SHARED_APP, guild, bot, session]);
+  assert.deepEqual(await controller.leave(bot, guild, { background: p => work.push(p) }), { left: true });
+  await Promise.all(work);
+  assert.deepEqual(await controller.list(bot), []);
+  await controller.handleCallback({ type: "lost", session, app: SHARED_APP, guild, payload: { reason: "kicked" } });
+  assert.equal(gatewayCommands.length, 1);
+  failed = false;
+  assert.deepEqual(await controller.leave(bot, guild), { left: false });
+  assert.deepEqual(camelRunEnds, [{ session, reason: "requested" }, { session, reason: "requested" }]);
+  assert.equal(gatewayCommands.length, 1);
+  assert.equal((await db.query("select 1 from voice_calls where session = $1", [session])).rowCount, 0);
 });
 
 test("voice.leave durably queues the recording without waiting for another turn on the same bot", { timeout: 10_000 }, async (t) => {
