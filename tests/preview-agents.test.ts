@@ -3,6 +3,9 @@
 // starts a real turn on an agent of the preview's own (never the live bot's), its answer streams into the test channel's
 // run, its tool calls run on the test data (and show in the channel), and the draft's agent handler finishes the run;
 // the turn's cost comes out of the owner's camel-builder budget. Nothing reaches Discord. A reset deletes the agents.
+import { BuilderV2 } from "../src/app/builder-v2.ts";
+import { Feeds } from "../src/app/feeds.ts";
+import { Outbound } from "../src/app/outbound.ts";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -264,6 +267,32 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
   assert.deepEqual((await call("GET", `/api/bots/${bot.id}/preview/schedules`)).body, []);
 });
 
+test("feed preview uses the dispatcher's Worker fetch transport without advancing live polls", async t => {
+  const bot = (await call("POST", "/api/bots", { name: "news", description: "News" })).body;
+  const session = (await call("POST", "/api/builder/session")).body;
+  const builder = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  await callTool(tools, "open_bot", { bot: "news" }, builder);
+  const feed = "https://news.invalid/rss";
+  await writeDraft(bot.id, { "bot.ts": `
+    export const manifest = { storage: "server", feeds: [{ url: "${feed}" }] };
+    export default { async feed(event, ctx) { ctx.log(event.item.title); } };` });
+  const requests: string[] = [];
+  const reader = new Feeds(db, new Outbound({
+    resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+    fetch: async input => {
+      requests.push(String(input instanceof Request ? input.url : input));
+      return new Response("<rss><channel><item><guid>1</guid><title>Headline</title></item></channel></rss>");
+    },
+  }));
+  t.mock.method(node.dispatcher.feeds, "read", reader.read.bind(reader));
+  const result = await callTool(tools, "preview", { bot: "news", kind: "feed", feed }, builder);
+  assert.equal(result.error, false, result.text);
+  assert.deepEqual(requests, [feed]);
+  assert.match(result.text, /Headline/);
+  assert.equal((await db.query("select fetched_at from feeds where url = $1", [feed])).rows[0].fetched_at, null);
+});
+
 const FILES = `
   import type { Attachment, Bot, Manifest } from "camel-bots";
   export const manifest = { storage: "server",
@@ -341,6 +370,12 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.deepEqual([echo.name, echo.contentType, echo.size], ["echo.txt", "text/plain", 2]);
   assert.equal(await (await fetch(here(echo.url))).text(), "hi");
   assert.match(await tool("preview", { bot: "filer", kind: "message", content: "x", attachments: [{ path: "/etc/passwd" }] }), /attach a file under \/workspace or \/bot/);
+  // A builder's workspace stays separate from the open bot, even at the same relative path.
+  const workspace = (await BuilderV2.getState(camelRun.v2Tenant, builder.agent, camelRun.fetch)).repoId!;
+  camelRun.writeRepoFile(workspace, "notes.txt", "personal");
+  const personal = await tool("preview", { bot: "filer", kind: "command", command: "doc", attachments: [{ path: "/workspace/notes.txt" }] });
+  assert.equal(personal.actions[0].message.content, "upload notes.txt:text/plain:8:true");
+  assert.match(await tool("preview", { bot: "filer", kind: "message", attachments: [{ path: "/workspace/cat.png" }] }), /no such file/);
   const voiced = await tool("preview", { bot: "filer", kind: "message", content: "", attachments: [{ path: "/bot/cat.png", voice: 3 }] });
   assert.equal(voiced.actions[0].message.content, "got cat.png:image/png:3");
   assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /you sent a voice message \(3 s\)/);

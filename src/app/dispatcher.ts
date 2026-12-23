@@ -546,7 +546,8 @@ export class Dispatcher {
     return this.games.status(bot, row?.owner ?? bot, query);
   }
 
-  private readonly feeds: Feeds;
+  /** Feed event previews must use the same transport as ctx.feeds (Web Fetch on Workers). */
+  readonly feeds: Feeds;
   constructor(options: DispatcherOptions) {
     this.options = options;
     this.botTierCache = options.botTierCache ?? new Map();
