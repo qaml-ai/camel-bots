@@ -564,6 +564,20 @@ test("the manager agent's tools: its bot's draft only, in a brief's run, as the 
   const { rows: [run_] } = await db.query("select owner from preview_runs where seq = $1", [previewed.value.run]);
   assert.equal(run_.owner, USERS.bo.id);
   assert.deepEqual((await briefOf(brief)).preview_runs, [previewed.value.run]);
+  const repo = await repoIdOf(mochi);
+  camelRun.writeRepoFile(repo, "support.png", Buffer.from([137, 80, 78, 71]));
+  camelRun.writeRepoFile(repo, "uploads/web/shot.jpg", Buffer.from([255, 216, 255, 217]));
+  const attach = (...paths: string[]) => call("preview", {
+    bot: "mochi", kind: "message", content: "hello", attachments: paths.map(path => ({ path })),
+  }, manager, { run: brief });
+  const files = await attach("/workspace/support.png", "/workspace/uploads/web/shot.jpg", "/bot/support.png");
+  assert.equal(files.error, false, files.value);
+  assert.deepEqual(files.value.request.attachments.map((file: { name: string }) => file.name), ["support.png", "shot.jpg", "support.png"]);
+  for (const root of ["/workspace", "/bot"]) {
+    for (const path of ["dir/../support.png", "../support.png", "dir\\..\\support.png"]) {
+      assert.match((await attach(`${root}/${path}`)).value, /attach a file under/);
+    }
+  }
   // Another of Bo's waits behind it. Its owner removes Bo mid-brief: the run under way is stopped (camelRun's own file
   // tools would go on editing the draft), the waiting one never reaches the manager agent, its next call in Bo's
   // brief is refused, and Bo's camel-builder loses the bot.
