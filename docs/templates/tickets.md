@@ -1056,10 +1056,9 @@ channel, tickets, anything else it's added to):
 
 **Cost per day** (AI on "Also answers first" with a full 12,000-character FAQ; ticket volume assumed). Per ticket:
 the triage decide about $0.0002 with the FAQ in its state (decide is $0.042 per million input tokens, output free;
-$0.00002 with no FAQ); each answer about $0.0007 and the summary about $0.0005. The last two are estimates: `ctx.ai`
-runs on the bots' model, today DeepSeek V4.1 Flash at $0.15 per million input tokens and $0.60 output on its list
-price, up to twice that at its hosts' peak rates, for about 3,500 tokens in and 250 out. So a ticket costs about
-$0.001 to $0.002 at most.
+$0.00002 with no FAQ). The daily estimates below used DeepSeek V4.1 Flash for answers and summaries,
+with about 3,500 tokens in and 250 out per call. See [OpenRouter pricing](https://openrouter.ai/pricing)
+for current rates.
 
 | Server | Tickets a day | AI calls a day | AI cost a day | Discord calls a day |
 |---|---|---|---|---|
@@ -1489,8 +1488,7 @@ notes reached nobody). **Update the panels**.
 - The `where` help no longer claims threads avoid Manage Roles: adding staff to a thread needs `roles: true`, so every
   ticket bot asks for it. (`fetchMember` itself needs no flag since platform 38c766a0.)
 
-**Numbers.** A triage decide with the FAQ in its state is about $0.0002, not $0.00002. The `ctx.ai` figures are marked
-as estimates (DeepSeek V4.1 Flash at list price, up to twice that at peak rates).
+**Numbers.** A triage decide with the FAQ in its state is about $0.0002, not $0.00002. The `ctx.ai` figures are estimates.
 
 **For the founder.**
 1. Should the owner be pinged when no staff member has opted in, even in a big server with a staff channel? I chose

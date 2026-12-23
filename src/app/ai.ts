@@ -1,3 +1,4 @@
+import { activeModel } from "./model-selection.ts";
 import { dailyAllowanceSql } from "./creator-sql.ts";
 import type pg from "pg";
 import { AgentError } from "@camelai/run";
@@ -831,8 +832,8 @@ export class CamelRunAi implements Ai {
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     if (request.model) modelIgnored(bot, "ctx.ai");
-    const model = this.options.model?.trim() || DEFAULT_TEXT_MODEL;
-    const fallbackModel = this.options.fallbackModel?.trim();
+    const model = activeModel(this.options.model?.trim() || DEFAULT_TEXT_MODEL);
+    const fallbackModel = activeModel(this.options.fallbackModel?.trim() ?? "");
     const nativeImages = await this.nativeTextImages(files, remaining);
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));

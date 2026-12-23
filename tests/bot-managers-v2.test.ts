@@ -367,7 +367,7 @@ test("v2 builder definition uses PUT /v2/definitions/:slug and syncs existing ag
   });
   await deploy2.ensureAgent(OWNER);
   assert.equal(defCalls.length, 2);
-  assert.equal(defCalls[1]!.body.model, "openai/gpt-5");
+  assert.equal(defCalls[1]!.body.model, "openai/gpt-6.2-sol");
   assert.equal(agentCalls.length, 3);
   assert.equal(agentCalls[2]!.body.definition, definitionKey(PUBLIC_URL));
   assert.equal(agentCalls[2]!.body.model, undefined);

@@ -2,6 +2,7 @@
 // supplies the vars and cloudflare-worker/scripts/sync-secrets.sh supplies secret names. The eval
 // uses stand-ins and never reads secret values. PROFILE=live (default) fetches origin/main,
 // checkout reads the working tree, and recorded reads the snapshot. CLI: show|check|record.
+import { activeModel } from "../src/app/model-selection.ts";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -497,6 +498,9 @@ export function evalProductOptions(profile: ProductionProfile, overrides: Record
     env[name] = "builder-eval-stand-in";
   }
   Object.assign(env, forced, overrides);
+  for (const key of ["BOT_MODEL", "BOT_MODEL_FALLBACK", "BUILDER_V2_MODEL", "MANAGER_V2_MODEL", "BUILDER_VISION_MODEL"]) {
+    if (env[key]) env[key] = activeModel(env[key]);
+  }
   // Keep CLI reads and imports of the harness's profile API independent of app startup.
   const { productOptionsFromEnv } = require("../src/app/product-env.ts") as typeof import("../src/app/product-env.ts");
   const options = productOptionsFromEnv(env);

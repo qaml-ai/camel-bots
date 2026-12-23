@@ -14,6 +14,7 @@
 // FOLLOWUP_MODEL also apply to the template and Discord Activity tasks.
 if (process.argv.includes("--offline")) { const { main } = await import("./builder-eval-offline.ts"); await main(); process.exit(0); }
 
+import { activeModel } from "../src/app/model-selection.ts";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
@@ -28,7 +29,7 @@ if (new URL(publicUrl).origin === "https://bots.camelai.com") throw new Error("P
 const port = Number(required("PORT"));
 const OUT = required("OUT");
 const names = required("TASKS").split(",").map(name => name.trim());
-const SHARED = env.SHARED === "1", FOLLOWUP_MODEL = env.FOLLOWUP_MODEL;
+const SHARED = env.SHARED === "1", FOLLOWUP_MODEL = env.FOLLOWUP_MODEL && activeModel(env.FOLLOWUP_MODEL);
 const TASK_TIMEOUT_MS = Number(env.TASK_TIMEOUT_MS ?? 20 * 60_000);
 const parallel = Number(env.PARALLEL ?? 3);
 if (!Number.isInteger(parallel) || parallel < 1) throw new Error("PARALLEL must be a positive integer");

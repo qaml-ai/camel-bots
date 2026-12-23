@@ -1,3 +1,4 @@
+import { activeModel } from "../app/model-selection.ts";
 import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
@@ -328,7 +329,7 @@ Ordinary moderation is not a risk: a bot that warns, times out, kicks or bans pe
  * model nobody chose for this. PROFILER_MODEL is the way to pick another on purpose.
  */
 export function wantedModels(configured?: string, botModel?: string): string[] {
-  return [...new Set([...(configured ? [configured] : []), ...(botModel && isLuna(botModel) ? [botModel] : []), ...PREFERRED_MODELS])];
+  return [...new Set([...(configured ? [activeModel(configured)] : []), ...(botModel && isLuna(botModel) ? [botModel] : []), ...PREFERRED_MODELS])];
 }
 
 /** The model camelRun lists for the tenant that the profiler uses: the first of `wantedModels` listed; null when none is. */

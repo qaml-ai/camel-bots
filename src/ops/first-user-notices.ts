@@ -1,3 +1,4 @@
+import { activeModel } from "../app/model-selection.ts";
 import type { Db } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
@@ -154,7 +155,7 @@ export function camelRunIdeas(options: { url: string; apiKey: string; fetch?: ty
         body: JSON.stringify({
           input: ideaInput(bot),
           instructions: IDEA_INSTRUCTIONS,
-          model: options.model || "azure/gpt-6.1-terra",
+          model: activeModel(options.model || "azure/gpt-6.1-terra"),
         }),
         signal: AbortSignal.timeout((seconds + 20) * 1000),
         redirect: "error",
