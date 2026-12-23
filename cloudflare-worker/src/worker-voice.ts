@@ -29,6 +29,7 @@ import { channelPermissions, type RawOverwrite, type RawRole } from "../../src/d
 import { lockPublicBot, publicServers, requirePublicCapability } from "../../src/discord/public-consent.ts";
 import type { BotEvent, BotManifest, HandlerName, Snowflake, VoiceAudioState, VoiceRecording } from "../../src/types.ts";
 import { CamelRun, CamelRunError } from "../../src/app/camelrun.ts";
+import type { VoiceLeaveOptions } from "../../src/app/dispatcher.ts";
 import {
   BUILDER_BUCKET,
   botCreditNow,
@@ -87,15 +88,15 @@ function normalizeEndReason(raw: unknown): string {
 
 /**
  * A `voice_calls` row (`c`) that is permanently dead and must not block joins, auto-join, or listing:
- * 1. Any `joining` row older than 2 minutes (a Worker join finishes within ~30s; `cf-worker` may hold a
- *    `nodes` heartbeat from unrelated requests, so `joining` expiry cannot depend on `nodes`).
+ * 1. A join or leave still pending after 2 minutes. Both normally finish within the Worker request and its
+ *    background work. Unrelated requests may keep the `cf-worker` node alive.
  * 2. Any `live` `cf-worker` row whose `updated_at` is older than 90 minutes (conservative 3× backstop
  *    past the 30-minute `maxMinutes` call limit; active turn/utterance/usage events touch `updated_at`).
  * 3. Any row belonging to a non-`cf-worker` legacy node whose `nodes` lease has expired (e.g. pre-cutover
  *    EC2 `ip-10-78-...` rows left in `joining` or `live` state, whether `v2` is true or false).
  */
 export function staleWorkerVoiceCall(nodeParam: string): string {
-  return `((c.state = 'joining' and c.updated_at < now() - interval '2 minutes')
+  return `((c.state in ('joining', 'leaving') and c.updated_at < now() - interval '2 minutes')
   or (c.state = 'live' and c.node = ${nodeParam} and c.updated_at < now() - interval '90 minutes')
   or (c.node is distinct from ${nodeParam}
     and not exists (select 1 from nodes n where n.node = c.node and n.expires_at > now())))`;
@@ -414,7 +415,7 @@ interface VoiceCallRow {
   guild: Snowflake;
   bot: string;
   channel: Snowflake;
-  state: "joining" | "live";
+  state: "joining" | "live" | "leaving";
   session: string | null;
   speak: boolean;
   options: VoiceJoinOptions & { voice?: string | { provider?: string; id?: string }; rejoined?: boolean };
@@ -450,7 +451,6 @@ export interface WorkerVoiceDeps {
 }
 
 export interface WorkerVoiceController extends WorkerVoiceProxy {
-  leave(bot: string, guild: string | null, options?: { hold?: boolean }): Promise<{ left: boolean }>;
   maybeAutoJoinVoice(
     app: Snowflake,
     data: unknown,
@@ -532,12 +532,15 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
   };
 
   /** The gateway's leave of the channel; a failure is logged as the Node process logs it (`voice_v2_gateway_leave_failed`), never swallowed. */
-  const leaveGatewayChannel = async (call: Pick<VoiceCallRow, "app" | "guild" | "bot">): Promise<void> => {
-    const sent = await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false).catch((error: unknown) => {
+  const leaveGatewayChannel = async (call: Pick<VoiceCallRow, "app" | "guild" | "bot">): Promise<boolean> => {
+    try {
+      const sent = await sendGatewayVoiceState(env, sharedAppId, call.app, call.guild, null, false);
+      if (!sent) console.log(JSON.stringify({ type: "voice_v2_gateway_leave_failed", bot: call.bot, guild: call.guild }));
+      return sent;
+    } catch (error) {
       console.error(JSON.stringify({ type: "voice_v2_gateway_leave_failed", bot: call.bot, guild: call.guild, error: (error as Error).message?.slice(0, 300) ?? String(error) }));
-      return true;
-    });
-    if (!sent) console.log(JSON.stringify({ type: "voice_v2_gateway_leave_failed", bot: call.bot, guild: call.guild }));
+      return false;
+    }
   };
 
   const voicePost = async <T = unknown>(
@@ -922,17 +925,22 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
     return swept;
   };
 
-  const leave = async (bot: string, guild: string | null, { hold = true }: { hold?: boolean } = {}): Promise<{ left: boolean }> => {
-    const call = await findCall(bot, guild, true);
-    if (!call) return { left: false };
-    if (hold) await recordAutoJoinHold(call.bot, call.guild, "left");
-    // Tell camelRun `requested` BEFORE closing the media worker's WebRTC/WS peer, otherwise OpenAI/ElevenLabs
-    // observes the abrupt peer close first and records the session as `reason = 'error'`.
-    const isPending = Boolean(call.session?.startsWith("pending_"));
-    const camelRunEnded = !call.session || isPending || (await endCamelRunCall(call, call.session, "requested"));
+  /** Only the gateway sends OP 4. Close media first so our own null-channel update isn't treated as a kick. */
+  const disconnect = async (call: VoiceCallRow, reason: string, camelRunEnded = false): Promise<boolean> => {
+    // A retry or an end webhook can arrive while we wait for camelRun to finish a requested leave.
+    if (call.state === "leaving") return true;
     const leaveRes = call.session
-      ? await voiceRpc<{ left?: boolean; recording?: WireRecorded }>(call, { op: "leave", reason: "requested" }).catch(() => null)
+      ? await voiceRpc<{ left?: boolean; recording?: WireRecorded }>(call, {
+          op: "leave", reason, ...(camelRunEnded ? { ended: true } : {}),
+        }).catch(() => null)
       : null;
+    // Media RPCs are session-scoped, but Discord disconnects the entire app in this guild. A concurrent
+    // leave may have finished and even been replaced while we waited for media to close.
+    const current = await db.query(
+      "select 1 from voice_calls where app = $1 and guild = $2 and session is not distinct from $3 and state <> 'leaving'",
+      [call.app, call.guild, call.session],
+    );
+    const disconnected = !current.rowCount || await leaveGatewayChannel(call);
     if (call.recording) {
       if (leaveRes?.recording) {
         await saveRecording(call, call.recording, leaveRes.recording, true, true).catch(async (error: unknown) => {
@@ -951,16 +959,36 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
         await markRecordingFailed(call.recording, call.session);
       }
     }
-    await leaveGatewayChannel(call);
-    if (!camelRunEnded) {
-      // The row stays, as the Node process keeps its call: the next leave ends camelRun's session.
-      throw new HostError("The voice call could not be ended with camelRun; try leaving again");
+    return disconnected;
+  };
+
+  const leave = async (bot: string, guild: string | null, { hold = true, background }: VoiceLeaveOptions = {}): Promise<{ left: boolean }> => {
+    const call = await findCall(bot, guild, true);
+    if (!call) return { left: false };
+    if (hold) await recordAutoJoinHold(call.bot, call.guild, "left");
+    // Start /end with reason=requested before closing the peer. VoiceCallDO flushes transcript notes to
+    // the agent, which can only accept them after its tool returns. Never wait for that write in the tool.
+    const ending = call.session && !call.session.startsWith("pending_")
+      ? endCamelRunCall(call, call.session, "requested")
+      : null;
+    const endFailed = ending && !background && !(await ending);
+    if (!await disconnect(call, "requested")) {
+      if (background && ending) background(ending, "voice_end");
+      throw new HostError("Discord's gateway could not disconnect the bot. Try leaving again.");
     }
-    await db.query(
+    const forget = () => db.query(
       "delete from voice_calls where app = $1 and guild = $2 and (session = $3 or ($3::text is null and session is null))",
       [call.app, call.guild, call.session],
     );
-    return { left: true };
+    if (background && ending) {
+      // Keep a retryable session without authorizing tools or listing a disconnected call as live.
+      await db.query("update voice_calls set state = 'leaving', updated_at = now() where session = $1", [call.session]);
+      background(ending.then(async ended => { if (ended) await forget(); }), "voice_end");
+    } else {
+      if (endFailed) throw new HostError("The voice call could not be ended with camelRun; try leaving again");
+      await forget();
+    }
+    return { left: call.state !== "leaving" };
   };
 
   const join: WorkerVoiceController["join"] = async (bot, channel, joinOpts = {}) => {
@@ -1158,8 +1186,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       });
 
       for (const stale of swept) {
-        if ((stale.state === "joining" || stale.node === nodeName) && stale.session && !stale.session.startsWith("pending_")) {
-          await endCamelRunCall({ bot: stale.bot, guild: stale.guild }, stale.session, "error");
+        if ((stale.state !== "live" || stale.node === nodeName) && stale.session && !stale.session.startsWith("pending_")) {
+          await endCamelRunCall({ bot: stale.bot, guild: stale.guild }, stale.session, stale.state === "leaving" ? "requested" : "error");
         }
       }
 
@@ -1795,6 +1823,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
       );
 
       if (type === "lost") {
+        // A delayed media callback cannot turn a requested leave into a kick or disconnect twice.
+        if (call?.session === session && call.state === "leaving") return { ok: true };
         const rawReason = typeof payload.reason === "string" ? payload.reason : "error";
         const reason = normalizeEndReason(rawReason);
         const isPendingSession = session.startsWith("pending_");
@@ -2010,31 +2040,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
             return new Response("failed to load voice call", { status: 500 });
           }
           const endReason = String(data?.reason ?? "error");
-          if (call) {
-            const leaveRes = await voiceRpc<{ left?: boolean; recording?: WireRecorded }>(call, {
-              op: "leave",
-              reason: endReason,
-              ended: true,
-            }).catch(() => null);
-            if (call.recording) {
-              if (leaveRes?.recording) {
-                await saveRecording(call, call.recording, leaveRes.recording, true, true).catch(async (error: unknown) => {
-                  console.error(
-                    JSON.stringify({
-                      type: "voice_v2_recording_failed",
-                      bot: call.bot,
-                      guild: call.guild,
-                      session,
-                      error: error instanceof Error ? error.message.slice(0, 300) : String(error),
-                    }),
-                  );
-                  await markRecordingFailed(call.recording!, session);
-                });
-              } else {
-                await markRecordingFailed(call.recording, session);
-              }
-            }
-            await leaveGatewayChannel(call);
+          const disconnected = !call || await disconnect(call, endReason, true);
+          if (call && disconnected) {
             try {
               await db.query("delete from voice_calls where app = $1 and guild = $2 and session = $3", [
                 call.app,
@@ -2082,6 +2089,8 @@ export function createWorkerVoice(deps: WorkerVoiceDeps): WorkerVoiceController 
               audioSeconds: number(data?.audioSeconds),
             });
           }
+          // Keep the row for a redelivery. Settlement above is idempotent across webhook attempts.
+          if (!disconnected) return new Response("Discord gateway unavailable", { status: 503 });
         } else if (event?.type === "voice.agent.replied" || event?.type === "voice.utterance") {
           const { rows: [call] } = await db
             .query<VoiceCallRow>(
