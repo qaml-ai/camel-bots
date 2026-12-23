@@ -98,7 +98,7 @@ export interface AgentsOptions {
   runs?: PreviewRuns;
   /** Each person's camel-builder budget per UTC day, which previews' turns come out of (a turn's default is a share). */
   previewDailyUsd?: number;
-  /** The model of every bot's agents (BOT_MODEL), whatever their manifests name; camelRun's default without it. */
+  /** The model of every bot's agents (BOT_MODEL), whatever their manifests name. Defaults to azure/gpt-6.1-terra. */
   model?: string;
   /** The shared v2 tenant: when set, all bot/preview/voice agents run directly on CamelRun v2. */
   v2Tenant?: BuilderV2Tenant;
@@ -210,7 +210,7 @@ export class BotAgents {
   readonly camelRun: CamelRun;
   private readonly v2Tenant: BuilderV2Tenant;
   private readonly env: string;
-  /** The bots' model as bot_agent_definitions records it: "" for camelRun's default. */
+  /** The bots' model as bot_agent_definitions records it: "" for an unset BOT_MODEL. */
   private readonly model: string;
 
   /** A preview's refusal: the person building's own words, read only once a turn is refused (no backAt). */

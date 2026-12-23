@@ -124,7 +124,7 @@ export interface AiOptions {
   db: pg.Pool;
   /** Each bot's camelRun spend per UTC day, but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
-  /** The model every run uses (BOT_MODEL), whatever the bot asks for; camelRun's default without it. */
+  /** The model every run uses (BOT_MODEL), whatever the bot asks for. Defaults to azure/gpt-6.1-terra. */
   model?: string;
   /**
    * The model a run is tried on once more when `model` fails it for credit, rate or the provider's 5xx
@@ -195,7 +195,7 @@ export class AiCallStats {
 
 /** JSON mode: any object. */
 const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
-const NATIVE_TEXT_MODEL = "azure/gpt-6.1-terra";
+const DEFAULT_TEXT_MODEL = "azure/gpt-6.1-terra";
 type NativeTextRun = {
   text: string;
   output?: unknown;
@@ -757,8 +757,8 @@ export class CamelRunAi implements Ai {
     instructions: string | undefined,
     json: boolean,
     timeoutMs: number,
+    model: string,
     images?: Array<{ mediaType: string; data: string }>,
-    model?: string,
   ): Promise<NativeTextRun> {
     // Use redirect: "manual" + explicit 3xx check (Cloudflare Workers' Request/fetch rejects redirect: "error").
     const request = new Request(this.v2Base + "/runs/text", {
@@ -767,11 +767,10 @@ export class CamelRunAi implements Ai {
         authorization: `Bearer ${apiKey}`, "content-type": "application/json", "idempotency-key": crypto.randomUUID(),
       },
       body: JSON.stringify({
-        input, timeoutMs,
+        input, timeoutMs, model,
         ...(instructions ? { instructions } : {}),
         ...(json ? { outputSchema: ANY_OBJECT } : {}),
         ...(images?.length ? { images } : {}),
-        ...(model ? { model } : {}),
       }),
     });
     const response = await (this.options.fetch ?? fetch)(request);
@@ -832,25 +831,25 @@ export class CamelRunAi implements Ai {
     const input = heard.length ? withTranscripts(asked, heard) : asked;
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     if (request.model) modelIgnored(bot, "ctx.ai");
-    const { model, fallbackModel } = this.options;
+    const model = this.options.model?.trim() || DEFAULT_TEXT_MODEL;
+    const fallbackModel = this.options.fallbackModel?.trim();
     const nativeImages = await this.nativeTextImages(files, remaining);
     if (remaining() < 1_000) throw new HostError(AI_TOO_SLOW);
     const timeoutS = Math.max(1, Math.floor(Math.min(this.options.timeoutMs ?? 25_000, remaining()) / 1000));
     let spent = 0;
     /** One run on `attemptModel`, its cost recorded; camelRun's refusal is returned, not thrown. */
-    const attempt = async (attemptModel: string | undefined): Promise<{ run: AiRun } | { refused: Error & { status?: number } }> => {
+    const attempt = async (attemptModel: string): Promise<{ run: AiRun } | { refused: Error & { status?: number } }> => {
       let run: AiRun;
       try {
         await wallet.admit();
-        const nativeModel = attemptModel && attemptModel !== NATIVE_TEXT_MODEL ? attemptModel : undefined;
         run = await this.nativeTextRun(
           this.v2ApiKey, input, request.system, request.json === true,
           Math.min(60_000, Math.max(1, Math.floor(Math.min(timeoutS * 1000, remaining())))),
-          nativeImages, nativeModel,
+          attemptModel, nativeImages,
         );
       } catch (error) {
         const refused = error as Error & { status?: number };
-        console.error(JSON.stringify({ type: "ai_failed", bot, model: attemptModel ?? null, status: refused.status, error: refused.message }));
+        console.error(JSON.stringify({ type: "ai_failed", bot, model: attemptModel, status: refused.status, error: refused.message }));
         return { refused };
       }
       const cost = Number(run.usage?.costUsd ?? 0) + Number(run.usage && "subagentCostUsd" in run.usage ? run.usage.subagentCostUsd ?? 0 : 0);
