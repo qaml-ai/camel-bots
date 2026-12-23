@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A test/demo only. Uses a real local camelRun, fake model, isolated schema, and no production credentials.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${CAMELRUN_CHECKOUT:?Set CAMELRUN_CHECKOUT to a clean qaml-ai/run checkout with node_modules}"
+export SHARED_AGENTS_PROTOTYPE=1
+exec node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/shared-agents.test.ts
