@@ -21,7 +21,6 @@ import type { BuildsLike } from "../runtime/build.ts";
 import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
 import { liveTransfer, type TransferSummary } from "./bot-transfers.ts";
 import { AgentRefusedError, type PreviewTurn } from "../app/agents.ts";
-import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
 import { PREVIEW_EVERYONE, PREVIEW_ROLES, messageContentOn, previewMentionsBot, type PreviewAction } from "../app/preview.ts";
 import { Webhooks, webhookEvent, webhookName } from "../app/webhooks.ts";
@@ -2431,7 +2430,7 @@ export class Bots {
       event = () => fake;
     } else if (input.kind === "feed") {
       if (!input.feed) throw badRequest("feed: provide a public HTTPS feed URL to preview its latest item");
-      const items = await new Feeds(this.deps.db).read(bot, input.feed, true).catch(error => {
+      const items = await this.deps.dispatcher.feeds.read(bot, input.feed, true).catch(error => {
         if (error instanceof HostError) throw badRequest(`Feed preview: ${error.message}`);
         throw error;
       });

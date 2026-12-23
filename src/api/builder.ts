@@ -1835,10 +1835,12 @@ export class Builder {
   /**
    * One of the agent's files, at the path it sees it (`/workspace/cat.png`, `/bot/…`), with its type: at most `maxBytes`.
    */
-  private async agentFile(agent: string, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
-    if (!agentFilePath(path)) throw new Error(`${path}: attach a file under /workspace or /bot`);
+  private async agentFile({ agent, brief }: Pick<Actor, "agent" | "brief">, path: string, maxBytes: number): Promise<{ data: Uint8Array; contentType: string }> {
+    if (!agentFilePath(path) || path.includes("\\")) throw new Error(`${path}: attach a file under /workspace or /bot`);
     const tooLarge = () => Object.assign(new Error(`${path} is over ${sizeText(maxBytes)}, the most a file can be`), { tooLarge: true });
-    if (path.startsWith(`${WORKSPACE}/`)) {
+    // A manager's /workspace is its bot repo. A builder's workspace is private to the builder.
+    const workspace = path.startsWith(`${WORKSPACE}/`);
+    if (workspace && !brief) {
       const v2 = await this.v2ForAgent(agent);
       if (!v2) throw new Error(`${path}: no such file`);
       try {
@@ -1851,7 +1853,7 @@ export class Builder {
         throw new Error(`camelRun refused to read ${path} (${status ?? (error as Error).message})`);
       }
     }
-    if (path.startsWith("/bot/")) {
+    if (workspace || path.startsWith("/bot/")) {
       const { rows: [open] } = await this.config.db.query<{ repo_id: string | null }>(`
         select b.repo_id from builder_agents a join app_bots b on b.bot = a.open_bot
         where (a.agent = $1 or a.v2_agent = $1) and b.repo_id is not null
@@ -1861,7 +1863,7 @@ export class Builder {
         limit 1`, [agent]);
       if (open?.repo_id) {
         try {
-          const read = await this.drafts.repoClient.readFile(open.repo_id, path.slice("/bot/".length), { limit: maxBytes + 1 });
+          const read = await this.drafts.repoClient.readFile(open.repo_id, path.slice(workspace ? WORKSPACE.length + 1 : "/bot/".length), { limit: maxBytes + 1 });
           if (read.size > maxBytes) throw tooLarge();
           const data = read.base64 !== null ? new Uint8Array(Buffer.from(read.base64, "base64")) : new Uint8Array(Buffer.from(read.content ?? "", "utf8"));
           if (data.byteLength > maxBytes) throw tooLarge();
@@ -1886,7 +1888,7 @@ export class Builder {
     if (path === undefined) return undefined;
     if (path === "none") return null;
     let read: Uint8Array;
-    try { read = (await this.agentFile(agent, path, maxBytes)).data; }
+    try { read = (await this.agentFile({ agent }, path, maxBytes)).data; }
     catch (error) {
       if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
       const limit = `${Math.floor(maxBytes / 1024)} KB`;
@@ -4404,12 +4406,12 @@ export class Builder {
         timeoutMs: 120_000,
         execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
           const { actor, bot: found } = await this.openBot(context.identity, ref);
-          const { owner, agent } = actor;
+          const { owner } = actor;
           await this.requireOwnTestServer(owner, found.id);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
           for (const file of (attachments ?? []).slice(0, 10)) {
-            const { data, contentType } = await this.agentFile(agent, file.path, PREVIEW_FILE_LIMITS.bytes);
+            const { data, contentType } = await this.agentFile(actor, file.path, PREVIEW_FILE_LIMITS.bytes);
             ids.push((await bots.uploadPreviewFile(owner, found.id, { name: file.path.split("/").pop()!, contentType, data, ...(file.voice ? { voiceSeconds: file.voice } : {}) })).id);
           }
           const draft = await this.drafts.read(found.id);
@@ -4822,7 +4824,7 @@ export class Builder {
             throw new Error("Pass a file under /workspace: the person's attachment or a drawing.");
           }
           let data: Uint8Array;
-          try { data = (await this.agentFile(caller.agent, args.path, IMAGE_ASSET_LIMITS.uploadBytes)).data; }
+          try { data = (await this.agentFile(caller, args.path, IMAGE_ASSET_LIMITS.uploadBytes)).data; }
           catch (error) {
             if (!(error as { tooLarge?: boolean }).tooLarge) throw error;
             limitHit("image_asset_bytes", found.id, caller.owner, IMAGE_ASSET_LIMITS.uploadBytes);
