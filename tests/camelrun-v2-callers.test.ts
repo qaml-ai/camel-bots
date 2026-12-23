@@ -331,6 +331,62 @@ test("BotProfiler reads wrapped { models } from GET /v2/models?available=true an
   assert.ok(Math.abs(Number(insight.cost_usd) - 0.0025) < 1e-9);
 });
 
+test("describePicture falls back from retired vision models, remembers success and respects an override", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await migrate(db);
+  const owner = "600000000000000002";
+  await db.query("insert into users (id, name) values ($1, 'BuilderUser')", [owner]);
+  const calls: string[] = [];
+  const debits: number[] = [];
+  let secondUnavailable = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    const req = new Request(input, init);
+    if (req.url === `${BUILDER_V2_RUNTIME}/models?available=true`) {
+      calls.push("catalog");
+      return Response.json({ models: [
+        { id: "working", input: ["image"], cost: { input: 3 } },
+        { id: "text", input: ["text"], cost: { input: 0 } },
+        { id: "second", input: ["image"], cost: { input: 2 } },
+        { id: "retired", input: ["image"], cost: { input: 1 } },
+      ] });
+    }
+    assert.equal(req.url, `${BUILDER_V2_RUNTIME}/runs/text`);
+    const { model } = await req.json() as { model: string };
+    calls.push(model);
+    if (model === "retired") return Response.json({ error: { message: "OpenAI API error (404): The model has been deprecated" } }, { status: 502 });
+    if (model === "second" && secondUnavailable) return Response.json({ error: { code: "model_not_found" }, usage: { costUsd: 0.001 } });
+    return Response.json({ text: "A camel.", usage: { costUsd: 0.003 } });
+  };
+  const makeBuilder = (visionModel?: string) => new Builder({
+    db, bots: {} as never, auth: {} as never, drafts: {} as never,
+    publicUrl: "https://bots.example",
+    camelRun: { url: "https://legacy.invalid", apiKey: "legacy-key", fetch: fetcher },
+    v2Tenant: V2_TENANT,
+    visionModel,
+    credits: {
+      refusal: async () => null,
+      debit: async (_owner: string, _bucket: string, cost: number) => { debits.push(cost); },
+    } as unknown as EndUserCredits,
+  });
+  const picture = { name: "camel.png", contentType: "image/png", data: new Uint8Array([137, 80, 78, 71]) };
+  const builder = makeBuilder();
+  assert.equal(await builder.describePicture(owner, picture), "A camel.");
+  assert.equal(await builder.describePicture(owner, picture), "A camel.");
+  assert.deepEqual(calls, ["catalog", "retired", "second", "second"]);
+  calls.length = 0;
+  secondUnavailable = true;
+  assert.equal(await makeBuilder().describePicture(owner, picture), "A camel.");
+  assert.deepEqual(calls, ["catalog", "retired", "second", "working"]);
+  calls.length = 0;
+  assert.equal(await makeBuilder("custom").describePicture(owner, picture), "A camel.");
+  assert.equal(await makeBuilder("retired").describePicture(owner, picture), null);
+  assert.deepEqual(calls, ["custom", "retired"]);
+  assert.deepEqual(debits, [0.003, 0.003, 0.001, 0.003, 0.003]);
+  const spend = await db.query("select usd from builder_preview_spend where owner = $1", [owner]);
+  assert.equal(Number(spend.rows[0].usd), 0.013);
+});
+
 test("Builder describePicture, v2 catalog unwrapping, v2ForAgent (v2_agent match), and wordsOf use CamelRun v2 without hitting v1", async () => {
   const { pool } = await testDatabase();
   const db = pool();

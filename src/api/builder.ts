@@ -753,7 +753,7 @@ export class Builder {
   }
   readonly drafts: Drafts;
   private vision?: Promise<boolean>;
-  private looker?: Promise<string | null>;
+  private visionCandidates?: Promise<string[]>;
   private v2Tools?: (request: Request) => Promise<Response>;
   private v2ManagerTools?: (request: Request) => Promise<Response>;
   private readonly repeatedFailures = new RepeatedFailures();
@@ -2404,22 +2404,22 @@ export class Builder {
     })();
   }
 
-  /**
-   * The model that says what pictures show (describePicture): BuilderConfig.visionModel, else the cheapest in camelRun's
-   * catalog that sees pictures and has a key; null when there is none. Asked once per process.
-   */
-  private describer(): Promise<string | null> {
-    return this.looker ??= (async () => {
-      if (this.config.visionModel) return this.config.visionModel;
+  /** Cache the cheapest vision models. A configured model is the only permitted choice. */
+  private describers(): Promise<string[]> {
+    return this.visionCandidates ??= (async () => {
+      if (this.config.visionModel) return [this.config.visionModel];
       try {
         const models = await this.v2CatalogModels<{ id?: string; input?: string[]; cost?: { input?: number; output?: number } }>("/models?available=true");
         const price = (model: { cost?: { input?: number; output?: number } }) => (model.cost?.input ?? Infinity) + (model.cost?.output ?? 0);
         const seeing = models.filter(model => typeof model.id === "string" && model.input?.includes("image")).sort((a, b) => price(a) - price(b));
-        return seeing[0]?.id ?? (this.config.v2Tenant ? (this.config.v2Model ?? "azure/gpt-6.1-terra") : null);
+        // Bound attempts when the catalog still advertises retired models.
+        const candidates = [...new Set(seeing.map(model => model.id!))].slice(0, 3);
+        if (candidates.length) return candidates;
+        return this.config.v2Tenant ? [this.config.v2Model ?? "azure/gpt-6.1-terra"] : [];
       } catch (error) {
         console.error(JSON.stringify({ type: "builder_models_unread", error: (error as Error).message }));
-        this.looker = undefined;
-        return null;
+        this.visionCandidates = undefined;
+        return [];
       }
     })();
   }
@@ -2442,16 +2442,15 @@ export class Builder {
   }
 
   /**
-   * What a picture shows, in a few sentences, for a camel-builder whose model can't see it (seesImages): one run of the
-   * describer's model, its cost out of the person's camel-builder budget (recorded on builder_preview_spend, as
-   * drawings are). Null when it can't be said (no such model, the day's budget used, the run failed, a picture over
-   * 5 MB, a banned account): the person is then told to describe it.
+   * What a picture shows, in a few sentences, for a camel-builder whose model can't see it (seesImages).
+   * Record each run's reported spend against the person's camel-builder budget, as for drawings.
+   * Return null if the picture can't be described so the person can describe it instead.
    */
   async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number })): Promise<string | null> {
     if (("data" in picture ? picture.data.byteLength : picture.size ?? 0) > PICTURE_LIMITS.bytes) return null;
     if (await accountBanned(this.config.db, owner)) return null;
-    const model = await this.describer();
-    if (!model) return null;
+    const models = await this.describers();
+    if (!models.length) return null;
     const { db } = this.config;
     const refused = await this.config.credits.refusal(owner, BUILDER_BUCKET);
     if (refused) return null;
@@ -2466,53 +2465,62 @@ export class Builder {
         bytes = new Uint8Array(await fetched.arrayBuffer());
         if (bytes.byteLength > PICTURE_LIMITS.bytes) return null;
       }
-      const response = await doFetch(`${v2RuntimeUrl(this.v2Tenant)}/runs/text`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${this.v2Tenant.apiKey}`,
-          "content-type": "application/json",
-          "idempotency-key": crypto.randomUUID(),
-        },
-        body: JSON.stringify({
-          input: DESCRIBE_PROMPT,
-          model: model || this.config.v2Model || "azure/gpt-6.1-terra",
-          timeoutMs: Math.min(60_000, PICTURE_LIMITS.seconds * 1000),
-          images: [{
-            mediaType: sniffImageMime(bytes, picture.contentType),
-            data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
-          }],
-        }),
-        signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
-        redirect: "error",
-      });
-      const body = await response.json().catch(() => null) as {
-        text?: string | null;
-        usage?: { costUsd?: number } | null;
-        error?: { code?: string; message?: string } | string | null;
-      } | null;
-      if (!response.ok || !body) {
-        const errObj = body?.error && typeof body.error === "object" ? body.error : null;
-        throw new Error(typeof errObj?.message === "string" ? errObj.message : typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
-      }
-      const run = {
-        text: body.text ?? "",
-        usage: body.usage ?? null,
-        error: body.error && typeof body.error === "object" ? body.error : typeof body.error === "string" ? { code: "run_error", message: body.error } : null,
+      const image = {
+        mediaType: sniffImageMime(bytes, picture.contentType),
+        data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64"),
       };
-      const cost = Number(run.usage?.costUsd ?? 0);
-      if (cost > 0) {
-        await db.query(`
-          insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
-          on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
-        await this.config.credits.debit(owner, BUILDER_BUCKET, cost, undefined, { call: "describe_picture" }).catch(error => {
-          console.error(JSON.stringify({ type: "local_credit_describe_debit_failed", owner, cost, error: clipError(error, 200) }));
+      for (const model of models) {
+        const response = await doFetch(`${v2RuntimeUrl(this.v2Tenant)}/runs/text`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${this.v2Tenant.apiKey}`,
+            "content-type": "application/json",
+            "idempotency-key": crypto.randomUUID(),
+          },
+          body: JSON.stringify({
+            input: DESCRIBE_PROMPT,
+            model,
+            timeoutMs: Math.min(60_000, PICTURE_LIMITS.seconds * 1000),
+            images: [image],
+          }),
+          signal: AbortSignal.timeout((PICTURE_LIMITS.seconds + 10) * 1000),
+          redirect: "error",
         });
+        const body = await response.json().catch(() => null) as {
+          text?: string | null;
+          usage?: { costUsd?: number } | null;
+          error?: { code?: string; message?: string } | string | null;
+        } | null;
+        const cost = Number(body?.usage?.costUsd ?? 0);
+        if (cost > 0) {
+          await db.query(`
+            insert into builder_preview_spend (owner, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
+            on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [owner, cost]);
+          await this.config.credits.debit(owner, BUILDER_BUCKET, cost, undefined, { call: "describe_picture" }).catch(error => {
+            console.error(JSON.stringify({ type: "local_credit_describe_debit_failed", owner, cost, error: clipError(error, 200) }));
+          });
+        }
+        if (!response.ok || !body || body.error) {
+          const error = body?.error;
+          const code = typeof error === "object" ? error?.code : undefined;
+          const message = typeof error === "string" ? error : error?.message;
+          const unavailable = response.status === 404 || /\b404\b|deprecated|retired|not[ _-]?found|unavailable/i.test(`${code ?? ""} ${message ?? ""}`);
+          if (unavailable && model !== models.at(-1)) {
+            if (cost > 0 && await this.config.credits.refusal(owner, BUILDER_BUCKET)) return null;
+            continue;
+          }
+          if (!response.ok || !body) throw new Error(message || code || `HTTP ${response.status}`);
+          console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: code ?? "run_error" }));
+          return null;
+        }
+        const text = body.text?.trim();
+        if (!text) throw new Error("empty");
+        if (model !== models[0]) {
+          this.visionCandidates = Promise.resolve([model, ...models.filter(id => id !== model)]);
+        }
+        return clip(text, PICTURE_LIMITS.characters);
       }
-      if (run.error || !run.text?.trim()) {
-        console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: run.error?.code ?? "empty" }));
-        return null;
-      }
-      return clip(run.text.trim(), PICTURE_LIMITS.characters);
+      return null;
     } catch (error) {
       console.error(JSON.stringify({ type: "builder_picture_undescribed", owner, error: clipError(error, 200) }));
       return null;
