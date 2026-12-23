@@ -286,7 +286,8 @@ test("a timed-out rewards round finishes its grant and releases its lease before
 test("weekly reward DM includes timely-paid rewards earned > 2 days before the digest and never marks them notified early", async () => {
   const maker = await person({ live: true });
   await db.query("insert into credit_rewards_cursor(singleton, event_id) values (true, 0)");
-  let now = new Date("2026-11-20T12:00:00Z");
+  // The credit ledger checks grant expiry against wall time, so start the simulated week now.
+  let now = new Date();
   const weeklyDms: Array<{ user: string; text: string; kind?: string }> = [];
   const clockRewards = new Rewards({
     db, credits, team: [], ...DEFAULT_REWARDS, now: () => now,
