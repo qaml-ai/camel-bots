@@ -43,12 +43,13 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
     fetch: fetcher };
   const ai = new CamelRunAi(options);
 
-  // Live default-model text call: minimal payload (no model or images fields), metered to bot_ai_spend.
+  // Live Terra call includes the configured model and meters to bot_ai_spend.
   assert.deepEqual(await ai.run("bot", { messages: [
     { role: "user", content: "one" }, { role: "assistant", content: "two" },
   ], system: "Be brief", json: true }), { text: '{"ok":true}', json: { ok: true } });
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], { method: "POST", path: "/v2/runs/text", authorization: "Bearer native-key", body: {
+    model: "azure/gpt-6.1-terra",
     input: "User: one\n\nAssistant: two", instructions: "Be brief",
     outputSchema: { type: "object", additionalProperties: true }, timeoutMs: 25000,
   } });
@@ -68,7 +69,7 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
 
   await assert.rejects(ai.run("bot", { prompt: "refused in v2 with fallback" }), /AI request failed/);
   assert.deepEqual(calls.slice(2).map(call => ({ path: call.path, model: call.body?.model })), [
-    { path: "/v2/runs/text", model: undefined },
+    { path: "/v2/runs/text", model: "azure/gpt-6.1-terra" },
     { path: "/v2/runs/text", model: "azure/gpt-6-luna" },
   ]);
   assert.equal(new Set(keys).size, 4);
@@ -80,7 +81,7 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
   await ai.run({ bot: "bot", preview: { owner: "preview" }, spent: usd => previewHeard.push(usd) }, { prompt: "preview" });
   assert.deepEqual(calls.at(-1), {
     method: "POST", path: "/v2/runs/text", authorization: "Bearer native-key",
-    body: { input: "preview", timeoutMs: 25000 },
+    body: { model: "azure/gpt-6.1-terra", input: "preview", timeoutMs: 25000 },
   });
   assert.deepEqual(previewHeard, [0.25]);
   assert.equal(await previewSpent(db, "preview"), 0.25);
@@ -91,7 +92,7 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
   await ai.run({ bot: "bot", heal: { left: () => 0.5 }, spent: usd => healHeard.push(usd) }, { prompt: "heal" });
   assert.deepEqual(calls.at(-1), {
     method: "POST", path: "/v2/runs/text", authorization: "Bearer native-key",
-    body: { input: "heal", timeoutMs: 25000 },
+    body: { model: "azure/gpt-6.1-terra", input: "heal", timeoutMs: 25000 },
   });
   assert.deepEqual(healHeard, [0.25]);
   await assert.rejects(ai.run({ bot: "bot", heal: { left: () => 0 } }, { prompt: "heal empty" }), { message: HEAL_BUDGET_USED });
@@ -111,7 +112,7 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
     method: "POST", path: "/v2/runs/text", authorization: "Bearer native-key",
     body: {
       input: "photo",
-      timeoutMs: 25000,
+      model: "azure/gpt-6.1-terra", timeoutMs: 25000,
       images: [
         { mediaType: "image/png", data: Buffer.from([1, 2, 3]).toString("base64") },
         { mediaType: "image/png", data: Buffer.from([137, 80, 78, 71]).toString("base64") },
@@ -127,7 +128,7 @@ test("ctx.ai routes live, preview, heal, image, audio, and other-model calls to 
     method: "POST", path: "/v2/runs/text", authorization: "Bearer native-key",
     body: {
       input: "[Audio voice.ogg (0:12, en), transcript:\nHello from voice\n]\n\nSummarize",
-      timeoutMs: 25000,
+      model: "azure/gpt-6.1-terra", timeoutMs: 25000,
     },
   });
 
@@ -156,7 +157,7 @@ test("ctx.ai retries on fallback model via v2 /v2/runs/text when primary fails w
   ];
   const ai = new CamelRunAi({
     db, url: "https://legacy.invalid", apiKey: "legacy-key", dailyUsd: 1,
-    nativeTextApiKey: "native-key", model: "azure/gpt-6.1-terra", fallbackModel: "azure/gpt-6-luna",
+    nativeTextApiKey: "native-key", model: "azure/gpt-6-luna", fallbackModel: "azure/gpt-6.1-terra",
     fetch: async (input, init) => {
       const request = new Request(input, init);
       const body = await request.json() as Record<string, unknown>;
@@ -178,10 +179,10 @@ test("ctx.ai retries on fallback model via v2 /v2/runs/text when primary fails w
   }
 
   assert.deepEqual(calls.map(c => ({ path: c.path, model: c.body.model })), [
-    { path: "/v2/runs/text", model: undefined },
     { path: "/v2/runs/text", model: "azure/gpt-6-luna" },
-    { path: "/v2/runs/text", model: undefined },
+    { path: "/v2/runs/text", model: "azure/gpt-6.1-terra" },
     { path: "/v2/runs/text", model: "azure/gpt-6-luna" },
+    { path: "/v2/runs/text", model: "azure/gpt-6.1-terra" },
   ]);
   assert.equal(new Set(calls.map(c => c.key)).size, 4);
   assert.ok(Math.abs(Number((await db.query("select usd from bot_ai_spend where bot = 'bot'")).rows[0].usd) - 0.22) < 1e-9);

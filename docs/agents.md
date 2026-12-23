@@ -35,8 +35,8 @@ Why the manifest and not `ctx.agent(key, options)` options (the target's sketch)
   call (camelRun counts a changed upsert as an agent create), configurations that differ between handlers for the
   same key, and nothing a release could re-apply.
 - Release checks it: names, instruction length (32,000), known built-ins, tools that exist, and limits in range.
-- The model is ours, not the bot's: every bot's agents (and `ctx.ai`) run on `BOT_MODEL` (camelRun's default without
-  it). A manifest's `model` is accepted, for bots that still have one, and ignored; camel-builder isn't told which
+- Every bot's agents and `ctx.ai` use `BOT_MODEL`, defaulting to `azure/gpt-6.1-terra` when unset.
+  A manifest's `model` is accepted for compatibility and ignored. We don't tell camel-builder which
   model it is. Each definition records the model it was made with (`bot_agent_definitions.model`): after `BOT_MODEL`
   changes, a bot's definitions are made again at its next send and applied to its live agents (`followModel`), so
   changing the model is a deploy, with no release of each bot. camelRun refusing the model fails a release, its

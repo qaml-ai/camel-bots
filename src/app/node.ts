@@ -190,7 +190,7 @@ export interface NodeConfig {
     skills?: boolean;
     /**
      * The model every bot's AI uses (BOT_MODEL): ctx.ai and its agents, live and in previews. A bot can't choose one (its
-     * `model` is ignored), and camel-builder isn't told which it is. camelRun's default without it.
+     * `model` is ignored), and camel-builder isn't told which it is. Defaults to azure/gpt-6.1-terra.
      */
     botModel?: string;
     /** The model ctx.ai tries once more on when botModel fails a run for credit, rate or a 5xx (BOT_MODEL_FALLBACK); agents have none. */
