@@ -1,13 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
 import { ApiError, type CreatorMe } from "@/api/types";
 import { CREATOR_WORDS as copy } from "@/lib/creators-copy";
 import { AddVideo, ApplyAnswer, CreatorsView, withAccount, type AddBox } from "./creators";
 
 vi.stubGlobal("window", { location: { host: "bots.test" } });
+
+// The November deadline has passed, but the live creator still has until December 20.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T12:00:00Z") });
+});
+afterEach(() => { vi.useRealTimers(); });
 
 const base: CreatorMe = {
   enabled: true, status: "offer", activeDays: 4, needDays: 3, live: true, code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null,
