@@ -44,10 +44,14 @@ export const safetyRateCeiling = (ownApp: boolean): number => (ownApp ? SAFETY_R
 
 /**
  * A bot's moderation rate as it is used: what it has set, held to its app's ceiling now, and never below `floor` (the
- * default, or the node's limiter).
+ * default, or the node's limiter). A node limiter set above the app ceiling is kept: the effective rate can be the
+ * floor when the floor is higher than the ceiling.
  */
-export const moderationRate = (set: number, ownApp: boolean, floor = SAFETY_DEFAULTS.moderationPerMinute): number =>
-  Math.max(floor, Math.min(safetyRateCeiling(ownApp), set));
+export const moderationRate = (set: number, ownApp: boolean, floor = SAFETY_DEFAULTS.moderationPerMinute): number => {
+  const ceiling = safetyRateCeiling(ownApp);
+  const allowed = Math.min(ceiling, set);
+  return Math.max(floor, allowed);
+};
 
 /** What each limit counts, for the settings page and the ops tools. */
 export const SAFETY_LABELS: Record<SafetyKind | "moderationPerMinute", string> = {
