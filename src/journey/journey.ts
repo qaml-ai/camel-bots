@@ -158,6 +158,9 @@ export class BotJourney {
       latest_touch = case when latest_touch is null or ($2::jsonb->>'captured_at')::timestamptz >= (latest_touch->>'captured_at')::timestamptz then $2::jsonb else latest_touch end,
       latest_ad_touch = case when $3 and (latest_ad_touch is null or ($2::jsonb->>'captured_at')::timestamptz >= (latest_ad_touch->>'captured_at')::timestamptz) then $2::jsonb else latest_ad_touch end where visitor_id = $1`,
       [visitor, touch, !!(touch.campaign.gclid || touch.campaign.gbraid || touch.campaign.wbraid)]);
+    // A session can predate journey rollout, or its OAuth-time capture can fail.
+    // Link its future actions without fabricating a new signup or acquisition.
+    if (user) await this.signedIn(user, visitor, false);
     if (user) await this.config.db.query(`update bot_journey_accounts set active_visitor_id = $2,
       conversion_touch = case when $4 then $3::jsonb else conversion_touch end,
       conversion_ad_touch = case when $5 then $3::jsonb else conversion_ad_touch end, ga_client_id = $6, ga_session_id = $7 where user_id = $1`,
