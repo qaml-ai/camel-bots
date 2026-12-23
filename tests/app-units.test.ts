@@ -475,6 +475,7 @@ test("ai: stateless runs (/v2/runs/text), JSON mode, local end-user credits and 
     assert.deepEqual(await ai.run("b", { prompt: "how are you?", json: true, system: "Be brief" }), { text: "{\"mood\":\"good\"}", json: { mood: "good" } });
     assert.equal(runs[0].path, "/v2/runs/text");
     assert.deepEqual(runs[0].body, {
+      model: "azure/gpt-6.1-terra",
       input: "how are you?", instructions: "Be brief", timeoutMs: 25_000,
       outputSchema: { type: "object", additionalProperties: true },
     });
@@ -487,9 +488,9 @@ test("ai: stateless runs (/v2/runs/text), JSON mode, local end-user credits and 
     // Each cost recorded for the dashboard (bot_ai_spend).
     assert.ok(Math.abs(Number((await db.query("select usd from bot_ai_spend where bot = 'b'")).rows[0].usd) - 1.05) < 1e-9);
     await ai.run("c", { prompt: "hi" });
-    // The model is the bots' (BOT_MODEL), whatever a bot asks for: camelRun's default without one.
+    // The model is the bots' (BOT_MODEL), whatever a bot asks for: Terra without one.
     await ai.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
-    assert.equal(runs.at(-1)!.body.model, undefined);
+    assert.equal(runs.at(-1)!.body.model, "azure/gpt-6.1-terra");
     const locked = new CamelRunAi({ db, url: `http://127.0.0.1:${server.port}`, apiKey: "k", dailyUsd: 1, model: "bots/the-model" });
     await locked.run("m", { prompt: "hi", model: "anthropic/claude-opus-5" });
     assert.equal(runs.at(-1)!.body.model, "bots/the-model");
@@ -901,6 +902,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     const pngB64 = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString("base64");
     assert.deepEqual(calls[0], { path: "/v2/runs/text", body: {
       input: "Describe it",
+      model: "azure/gpt-6.1-terra",
       timeoutMs: 25_000,
       images: [
         { mediaType: "image/png", data: pngB64 },
@@ -915,6 +917,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     await ai.run("b", { audio: [{ url: "https://cdn.discordapp.com/attachments/1/4/voice-message.ogg", name: "voice-message.ogg" }], images: [png] });
     assert.deepEqual(calls[2].body, {
       input: "[Audio voice-message.ogg (0:05, en), transcript:\nWhat is this?\n]",
+      model: "azure/gpt-6.1-terra",
       timeoutMs: 25_000,
       images: [{ mediaType: "image/png", data: pngB64 }],
     });
