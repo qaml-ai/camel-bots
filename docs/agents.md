@@ -127,6 +127,11 @@ interface AgentEvent extends EventBase {   // guild, channel and user: where the
 cap), `failed` (the model or the runtime failed), `stopped` (`agent.stop()`). A bot with no `agent` handler is fine:
 streamed turns need none.
 
+When the provider filters an answer, the event still has phase `"error"` and code `"failed"`.
+Both `text` and `error.message` carry the same member-facing reply. A stream shows it once.
+If the input or context supplied with the turn suggests self-harm, the stream waits for the
+final answer before showing its text, and a filtered answer includes crisis resources.
+
 Only how turns end comes to handlers, not their deltas or tool calls: each event is a fresh v8-exec process, and a
 process per delta would cost more than the turn. Showing progress is the stream's job. **Later**, opt-in
 `events: ["tool"]` on `send` for best-effort tool-call phases (one per call, not durable).

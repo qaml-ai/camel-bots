@@ -1,3 +1,4 @@
+import { turnCrisisRisk } from "./agent-refusal.ts";
 import { activeModel } from "./model-selection.ts";
 import { hasTransferSchema } from "./transfer-schema.ts";
 import { dailyAllowanceSql } from "./creator-sql.ts";
@@ -472,7 +473,7 @@ export class BotAgents {
   private async start(turn: {
     bot: string; name: string; key: string; agentId: string; origin: { guild: Snowflake | null; channel: Snowflake | null; user: { id: string; name: string } | null };
     data: Record<string, string>; target?: StreamTarget; interaction?: { token: string; applicationId: Snowflake }; budget: number; text: string;
-    files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
+    event: BotEvent; files: ReturnType<typeof aiFiles>; preview?: PreviewTurn; onRefused?: (status: number | undefined) => Promise<void>;
     /** The bucket that pays for the turn and the refusal its payer sees when out of credit. */
     credit: { bucket: string; refusal(): HostError | Promise<HostError>; since?: number };
     /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts). */
@@ -482,6 +483,7 @@ export class BotAgents {
   }): Promise<string> {
     const { db } = this.options;
     const { bot, name, key, agentId, origin, target, interaction, files, preview } = turn;
+    const crisis = turnCrisisRisk(turn.text, turn.event);
     const id = `t${randomBytes(12).toString("hex")}`;
     const spend = Math.max(0.000001, Math.round(turn.budget * 1e6) / 1e6);
     const limit = preview ? TURN_LIMITS.previewPerBot : TURN_LIMITS.perBot;
@@ -491,11 +493,11 @@ export class BotAgents {
       const { rows } = await sql.query("select count(*)::int as n from bot_agent_turns where bot = $1 and state = 'running' and (preview is null) = $2", [bot, !preview]);
       if (rows[0].n >= limit) return true;
       await sql.query(`
-        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain)
-        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19)`,
+        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain, crisis)
+        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19, $20)`,
         [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
           target ? JSON.stringify({ target, messages: [], ...(turn.working ? { working: turn.working } : {}) }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
-          preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null]);
+          preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null, crisis]);
       return false;
     });
     if (busy) {
@@ -644,7 +646,7 @@ export class BotAgents {
     const agentId = await this.agentFor(bot, name, key, manifest);
     const text = await this.heard(bot, request.text, options.audio ?? []);
     const turn = await this.start({
-      bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
+      bot, name, key, agentId, origin, event, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
       credit: { bucket: botBucket(bot), refusal, since }, chain: sendDepth(event), working: toolWorking(manifest, config),
       onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
     });
@@ -739,7 +741,7 @@ export class BotAgents {
     const run = await runs.start({ bot, owner: preview.owner, actor: preview.actor, code: preview.code, request: { kind: "agent", agent: name, key } });
     try {
       const turn = await this.start({
-        bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
+        bot, name, key, agentId, origin, event, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
         preview: { ...preview, run },
         credit: { bucket: BUILDER_BUCKET, refusal: () => this.previewRefusal(preview.owner) }, working: toolWorking(manifest, config),
         onRefused: async status => { if (status === 404) await this.options.db.query("delete from preview_agents where agent_id = $1", [agentId]); },
