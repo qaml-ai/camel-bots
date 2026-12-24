@@ -19,7 +19,7 @@ test("risk in the triggering message or conversation included in the prompt", ()
 test("a rewritten prompt still checks the source, and unsafe deltas wait for the outcome", () => {
   const base = { bot: "bot", guild: "1", channel: "2", user: { id: "3", name: "User" }, at: 0 };
   assert.ok(turnCrisisRisk("answer the member", { ...base, kind: "message", message: { content: "might hurt myself", mentionsBot: true, id: "4" } }));
-  assert.ok(turnCrisisRisk("answer", { ...base, kind: "interaction", customId: "form", fields: { text: "I want to die" } }));
+  assert.ok(turnCrisisRisk("answer", { ...base, kind: "interaction", interaction: { id: "5", token: "" }, customId: "form", fields: { text: "I want to die" } }));
   const refusal = "I’m sorry, but I cannot assist with that request.";
   for (let i = 1; i <= refusal.length; i++) assert.equal(pendingText(refusal.slice(0, i), false), "");
   assert.equal(pendingText("some other text", true), "");
