@@ -5,6 +5,8 @@
  * ends is recorded with its cost in one transaction, then delivered to the bot's `agent` handler on its owner, as an
  * event whose delivery id the owner records in the bot's own database: at least once from here, once into the bot.
  */
+import { CRISIS_REPLY, FILTERED_REPLY, pendingText } from "./agent-refusal.ts";
+import { providerRefusal } from "./refusal.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { AgentEvent, Snowflake } from "../types.ts";
@@ -56,7 +58,10 @@ export interface TurnsOptions {
 /** How a turn ended, as its row keeps it and its agent event says it. */
 export type TurnEnd = Pick<AgentEvent, "phase" | "text" | "stopped" | "stoppedBy" | "error">;
 
+type TurnOutcome = TurnEnd & { fallback?: "crisis" | "neutral" };
+
 interface TurnRow {
+  crisis: boolean | null;
   id: string; bot: string; name: string; key: string; agent_id: string; state: string;
   guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
   stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
@@ -85,16 +90,21 @@ function replyOf(row: TurnRow): { replyLine?: string } {
 }
 
 /** How an ended request reads to the bot: its phase, text, and the stop or error. */
-export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number, used = dailyLimit(dailyUsd)): TurnEnd & { costUsd: number } {
+export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number, used = dailyLimit(dailyUsd), crisis = false): TurnOutcome & { costUsd: number } {
   const result = record.outcome?.result;
   const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0) + Number(result?.usage?.imageCostUsd ?? 0);
   const text = result?.reply ?? "";
   const failed = (code: "budget" | "service" | "failed" | "stopped", message: string, limit?: "day" | "turn") => ({ phase: "error" as const, text, error: { code, message, ...(code === "budget" && limit ? { limit } : {}) }, costUsd });
+  const filtered = () => {
+    const reply = crisis ? CRISIS_REPLY : FILTERED_REPLY;
+    return { ...failed("failed", reply), text: reply, fallback: crisis ? "crisis" as const : "neutral" as const };
+  };
   if (record.outcome?.error) {
     // Refused as camelRun came to start it (queued behind another turn): the day's budget, or the monthly cap.
     const refused = refusedAtStart(record.outcome.error);
     if (refused === "budget") return failed("budget", used, dayRefused(record.outcome.error) ? "day" : undefined);
     if (refused === "service") return failed("service", SERVICE_LIMIT);
+    if (providerRefusal(record.outcome.error)) return filtered();
     return failed("failed", "The agent could not run this turn");
   }
   const code = result?.code ?? undefined;
@@ -114,13 +124,18 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   }
   if (refused === "service") return failed("service", SERVICE_LIMIT);
   if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");
+  const error = result?.error ?? record.error;
+  if (providerRefusal(error, stopped) || error === "content_filter" || code === "refusal" || code === "content_filter" || stopped === "content_filter") {
+    return filtered();
+  }
   if (result?.error) return failed("failed", "The model failed to answer");
   return { phase: "done", text, costUsd };
 }
 
 /** What a stream shows under the answer, or instead of one, for how the turn ended. */
-function streamNote(end: TurnEnd, images = false): { text: string; note: string } {
+function streamNote(end: TurnOutcome, images = false): { text: string; note: string } {
   if (end.phase === "error") {
+    if (end.fallback) return { text: end.text, note: "" };
     const message = end.error?.code === "failed" ? "Something went wrong answering this; try again." : end.error?.code === "stopped" ? "Stopped." : end.error!.message;
     return end.text ? { text: end.text, note: message } : { text: message, note: "" };
   }
@@ -427,6 +442,7 @@ export class Turns {
     const stream = await this.stream(row);
     stream?.start();
     const folded = new TurnText(row.stream?.working);
+    const visible = () => pendingText(folded.text, row.crisis === true);
     let cursor: string | null = null;
     let record: RequestRecord | undefined;
     let checked = 0;
@@ -435,7 +451,7 @@ export class Turns {
       while (!signal.aborted) {
         if (Date.now() > overdue) {
           console.error(JSON.stringify({ type: "agent_turn_gone", bot: row.bot, turn: row.id, reason: "overdue" }));
-          await this.ended(row, { phase: "error", text: folded.text, error: { code: "failed", message: "The agent took too long to answer" } }, 0, stream, { reason: "overdue" });
+          await this.ended(row, { phase: "error", text: visible(), error: { code: "failed", message: "The agent took too long to answer" } }, 0, stream, { reason: "overdue" });
           return;
         }
         if (!stream) {
@@ -455,7 +471,7 @@ export class Turns {
             else if (data.type === "event" && data.requestId === row.id) folded.take(data.event);
             else if (data.type === "response" && data.id === row.id) responded = true;
           }
-          stream.show(folded.text, folded.status);
+          stream.show(visible(), folded.status);
         } catch (error) {
           if (!signal.aborted && error instanceof CamelRunError && error.status === 502) {
             // Stream closed early (e.g., agent deleted mid-turn): probe request state so 404 surfaces as agent_gone.
@@ -480,7 +496,7 @@ export class Turns {
       if (!signal.aborted && error instanceof CamelRunError && error.status === 404) {
         const reason = /unknown agent/i.test(error.message) ? "agent_gone" : "request_gone";
         console.error(JSON.stringify({ type: "agent_turn_gone", bot: row.bot, turn: row.id, reason }));
-        await this.ended(row, { phase: "error", text: folded.text, error: { code: "failed", message: "The agent answering this was deleted" } }, 0, stream, { reason });
+        await this.ended(row, { phase: "error", text: visible(), error: { code: "failed", message: "The agent answering this was deleted" } }, 0, stream, { reason });
         return;
       }
       stream?.close();
@@ -494,7 +510,7 @@ export class Turns {
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
     const { db, dailyUsd, credits } = this.options;
     const { preview } = row;
-    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd);
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, undefined, row.crisis === true);
     if (preview && end.error?.code === "budget" && end.error.limit !== "turn") {
       const monthly = credits?.isMonthlyCovered?.(preview.owner) === true;
       end.error.message = previewAiUsed(await aiBack(db, preview.owner, monthly));
@@ -508,24 +524,25 @@ export class Turns {
     // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
     // never told: logged, so operators can read why without camelRun's API.
     const result = record.outcome?.result;
-    const why = end.phase === "error" ? (record.outcome?.error ?? result?.error ?? null) : null;
+    const why = end.phase === "error" && !end.fallback ? (record.outcome?.error ?? result?.error ?? null) : null;
     await this.ended(row, end, costUsd, stream, why ? { camelRunError: String(why).slice(0, 300), camelRunCode: result?.code ?? null } : {});
   }
 
   /** `end`, once how the turn ended is known (`logged`: more for its log line, such as why it ended other than by its record). */
-  private async ended(row: TurnRow, end: TurnEnd, costUsd: number, stream: TurnStream | undefined, logged: Record<string, unknown> = {}) {
+  private async ended(row: TurnRow, outcome: TurnOutcome, costUsd: number, stream: TurnStream | undefined, logged: Record<string, unknown> = {}) {
     const { db, node } = this.options;
     if (stream) {
-      const shown = streamNote(end, stream.hasImages);
+      const shown = streamNote(outcome, stream.hasImages);
       await stream.finish(shown.text, shown.note);
       // In a DM, the bot's button goes on its answer's last message now, once (src/discord/dm-chat.ts).
       const last = stream.messages.at(-1);
       const from = !stream.dmFailed && last && this.options.dmChat ? await this.dmSender(row) : null;
       if (from?.user && last) await this.options.dmChat!.place({ ...from, user: from.user }, last);
     }
+    const { fallback, ...end } = outcome;
     const ended = await transaction(db, async sql => {
       const { rows } = await sql.query(`
-        update bot_agent_turns set state = 'ended', outcome = $3, cost_usd = $4, ended_at = now(), interaction_token = null
+        update bot_agent_turns set state = 'ended', crisis = null, outcome = $3, cost_usd = $4, ended_at = now(), interaction_token = null
         where id = $1 and state = 'running' and lease_node = $2 returning *`, [row.id, node, JSON.stringify(end), costUsd]);
       if (!rows[0]) return null;
       // A preview's is its owner's, from their camel-builder budget.
@@ -551,7 +568,7 @@ export class Turns {
       type: "agent_turn_ended", bot: row.bot, turn: row.id, phase: end.phase, stopped: end.stopped ?? null, error: end.error?.code ?? null, cost: costUsd,
       // Which budget stopped it: the turn's own (its maxUsd or the default) or the day's, so hits of either can be counted.
       limit: end.stoppedBy ?? end.error?.limit ?? null,
-      ...logged,
+      fallback, ...logged,
     }));
     if (end.error?.code === "budget" || end.stopped === "budget") limitHit(row.preview ? "builder_budget" : "ai_budget", row.bot, null);
     await this.deliver(ended);

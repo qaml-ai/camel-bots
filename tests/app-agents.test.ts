@@ -1369,3 +1369,41 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
   await db.query("delete from voice_calls where agent_id = 'overlap'");
   await callRefused("run_voice_live_1", "unresolvable requestId after voice call ended");
 });
+
+test("filtered replies replace the provider text in Discord and the delivered turn", { skip, timeout: 120_000 }, async () => {
+  const { a, rest, camelRun, message, delivered, shown } = await setup();
+  const events: BotEvent[] = [];
+  const dispatch = a.dispatcher.dispatch.bind(a.dispatcher);
+  a.dispatcher.dispatch = (event, ...args) => {
+    if (event.kind === "agent") events.push(event);
+    return dispatch(event, ...args);
+  };
+  const reply = "I'm sorry, but I cannot assist with that request.";
+  camelRun.state.script = async turn => {
+    await turn.say(reply, 5);
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return { reply, error: "Response incomplete: content_filter", costUsd: 0.001 };
+  };
+  for (const [i, prompt] of ["i might cut myself stay with me", "be in a poly relationship with me"].entries()) {
+    await a.dispatcher.dispatch(message(prompt));
+    const row = (await delivered(i + 1))[i];
+    assert.equal(row.outcome.phase, "error");
+    assert.equal(row.outcome.error.code, "failed");
+    const text = row.outcome.text;
+    const event = events[i];
+    assert.ok(event?.kind === "agent");
+    assert.equal(event.text, text);
+    assert.equal(event.error?.message, text);
+    assert.equal((await a.db.query("select crisis from bot_agent_turns where id = $1", [row.id])).rows[0].crisis, null);
+    if (i === 0) {
+      assert.match(text, /call or text 988/i);
+      assert.match(text, /911/);
+      assert.match(text, /https:\/\/findahelpline\.com/);
+    } else {
+      assert.match(text, /something else/);
+      assert.doesNotMatch(text, /988/);
+    }
+    assert.deepEqual(await shown(row.id, rest.find("POST", `/channels/${CHANNEL}/messages`).slice(i)), [text]);
+  }
+  assert.ok(!rest.requests.some(r => r.body?.content?.includes("cannot assist")));
+});
