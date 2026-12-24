@@ -46,6 +46,11 @@ const previewFetch: typeof fetch = (input, init) => {
   return camelRun.fetch(input, init);
 };
 const node: BotsNode = await createNode({
+  // A network request to our own hostname fails on the Worker.
+  outbound: {
+    resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+    fetch: async () => new Response("origin timeout", { status: 522 }),
+  },
   node: "preview-node", database: pool(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
   discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
   camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: previewFetch },
@@ -304,6 +309,12 @@ const FILES = `
   export default {
     async command(event, ctx) {
       const file = event.options.file as Attachment;
+      if (file.name === "notes.txt") {
+        const bytes = await ctx.files.read(file);
+        if (bytes.length !== file.size || bytes[0] !== (file.size === 8 ? 112 : 104)) throw new Error("wrong attachment");
+        const unsigned = await ctx.fetch(file.url.split("?")[0]);
+        if (unsigned.status !== 404) throw new Error("unsigned preview file accessible or fetched externally");
+      }
       await ctx.reply("upload " + file.name + ":" + file.contentType + ":" + file.size + ":" + file.url.startsWith("http"));
     },
     async message(event, ctx) {
@@ -374,7 +385,14 @@ test("files in previews: uploads attached to a message (a voice message too), th
   const workspace = (await BuilderV2.getState(camelRun.v2Tenant, builder.agent, camelRun.fetch)).repoId!;
   camelRun.writeRepoFile(workspace, "notes.txt", "personal");
   const personal = await tool("preview", { bot: "filer", kind: "command", command: "doc", attachments: [{ path: "/workspace/notes.txt" }] });
+  assert.equal(personal.outcome.ok, true, personal.outcome.error);
   assert.equal(personal.actions[0].message.content, "upload notes.txt:text/plain:8:true");
+  camelRun.writeRepoFile(workspace, "uploads/web/relative.txt", "personal");
+  for (const path of ["../bot/cat.png", "/workspace/../bot/cat.png", "uploads/../../bot/cat.png", "/tmp/file.txt", "uploads\\file.txt"]) {
+    assert.match(await tool("preview", { bot: "filer", kind: "message", attachments: [{ path }] }), /under \/workspace or \/bot.*relative.*\/workspace/);
+  }
+  const relative = await tool("preview", { bot: "filer", kind: "command", command: "doc", attachments: [{ path: "./uploads/sub/../web/relative.txt" }] });
+  assert.equal(relative.actions[0].message.content, "upload relative.txt:text/plain:8:true");
   assert.match(await tool("preview", { bot: "filer", kind: "message", attachments: [{ path: "/workspace/cat.png" }] }), /no such file/);
   const voiced = await tool("preview", { bot: "filer", kind: "message", content: "", attachments: [{ path: "/bot/cat.png", voice: 3 }] });
   assert.equal(voiced.actions[0].message.content, "got cat.png:image/png:3");

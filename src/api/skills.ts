@@ -6,6 +6,8 @@ import { GUIDES, TOPICS, guideDoc, sectionsOf, withoutTemplates, type GuideTopic
 /** Namespace prefix for all camel-bots skills stored in CamelRun v2 (`GET /v2/skills?prefix=camel-bots/`). */
 export const CAMEL_BOTS_SKILL_PREFIX = "camel-bots/";
 
+export const SKILL_READ_HINT = "Use `read_skill` with `name` for camel-bots skills and `read` with `path` for files.";
+
 /** A single CamelRun v2 skill package generated from docs/ and src/runtime/bot-sdk.d.ts. */
 export interface SkillPackage {
   readonly slug: string;

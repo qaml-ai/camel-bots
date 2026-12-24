@@ -170,6 +170,9 @@ test("preview picks copied channels and roles by name, mention or id, with the p
   assert.deepEqual(previewPicks("userSelect", ["you", "alex", "sam"], pickerOwner, madeCopy).values, [pickerOwner.id, "200000000000000101", "200000000000000102"]);
   assert.throws(() => previewPicks("channelSelect", ["general"], pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Welcome, Hangouts, Music, try, lounge, games or Made room\)/);
   assert.throws(() => previewPicks("roleSelect", ["Moderator"], pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Helper or Made\)/);
+  for (const input of [{ role: "Member" }, { where: "general" }]) {
+    assert.throws(() => previewMentions(options, input, pickerOwner, madeCopy), /read_test_server.*id/);
+  }
   assert.throws(() => previewPicks("roleSelect", ["@everyone"], pickerOwner, madeCopy), /isn't one of Cozy Corner's/);
   assert.deepEqual(previewPicks("channelSelect", ["general"], pickerOwner).values, ["100000000000000002"]);
   assert.deepEqual(previewPicks("roleSelect", ["Moderator"], pickerOwner).values, ["100000000000000011"]);

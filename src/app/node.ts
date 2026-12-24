@@ -787,7 +787,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
   // Bots' ctx.fetch, and camel-builder's save_file (counted apart, per person).
   const fetchHosts = new FetchHosts();
-  const outbound = new Outbound({ ...config.outbound, fetchHosts });
+  const outbound = new Outbound({ ...config.outbound, fetchHosts, localGet: url => previewFiles?.localGet(url) });
   // Roblox for bots (ctx.roblox), with the web API, whose link page makes the links they read.
   const roblox = config.web
     ? {

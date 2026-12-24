@@ -573,6 +573,9 @@ test("the manager agent's tools: its bot's draft only, in a brief's run, as the 
   const files = await attach("/workspace/support.png", "/workspace/uploads/web/shot.jpg", "/bot/support.png");
   assert.equal(files.error, false, files.value);
   assert.deepEqual(files.value.request.attachments.map((file: { name: string }) => file.name), ["support.png", "shot.jpg", "support.png"]);
+  const relative = await attach("uploads/web/shot.jpg");
+  assert.equal(relative.error, false, relative.value);
+  assert.equal(relative.value.request.attachments[0].name, "shot.jpg");
   for (const root of ["/workspace", "/bot"]) {
     for (const path of ["dir/../support.png", "../support.png", "dir\\..\\support.png"]) {
       assert.match((await attach(`${root}/${path}`)).value, /attach a file under/);

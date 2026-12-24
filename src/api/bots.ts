@@ -557,14 +557,15 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
       : list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
     const roleNames = names(roles.map(r => r.name));
     // An option for a kind of channel the test server has none of (category, forum…): say what it has, not "()".
+    const lookup = made.copy && kind !== "user" ? ". Call read_test_server and retry with a listed id." : "";
     if (made.copy && kind === "channel" && !channels.length) {
-      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
+      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), which the preview passes on as it is${lookup}`);
     }
     if (kind === "channel" && !channels.length) {
       throw badRequest(`${at}: the test server has no ${channelTypes!.join(" or ")} channel (only text channels try and general, and voice channels lounge and games): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
     }
     const known = { user: "you, alex or sam", role: roleNames, mentionable: made.copy ? names(["you", "alex", "sam", ...roles.map(role => role.name)]) : `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
-    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of ${made.copy && kind !== "user" ? `${made.copy.server.name}'s` : "the test server's"} (${known}): give one of those, or a Discord id`);
+    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of ${made.copy && kind !== "user" ? `${made.copy.server.name}'s` : "the test server's"} (${known}): give one of those, or a Discord id${lookup}`);
   }
   return person?.id ?? role?.id ?? channel?.id ?? id;
 }

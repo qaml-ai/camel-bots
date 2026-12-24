@@ -2715,6 +2715,7 @@ export function createWorkerNode(env: WorkerEnv, options: WorkerNodeOptions = {}
     flushes.push({ name: "fetch_hosts", flush: () => fetchHosts.flush(db) });
     const outbound = new Outbound({
       fetchHosts,
+      localGet: url => previewFiles?.localGet(url),
       ...(options.fetch || rawGlobalFetch ? { fetch: options.fetch ?? rawGlobalFetch } : {}),
     });
 
