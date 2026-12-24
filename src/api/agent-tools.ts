@@ -56,113 +56,45 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
   };
   const asTool = (tool: BotToolSpec): McpTool => ({ name: tool.name, description: tool.description, inputSchema: tool.input });
 
-  // Bounded cache of native CamelRun v2 runId -> bot_agent_turns.id (idempotencyKey) so repeated tool calls
-  // within the same run resolve their exact turn origin without re-querying CamelRun v2.
-  const runToTurn = new Map<string, string>();
-  const rememberRunTurn = (cacheKey: string, turnId: string) => {
-    runToTurn.delete(cacheKey);
-    runToTurn.set(cacheKey, turnId);
-    if (runToTurn.size > 1024) {
-      const oldest = runToTurn.keys().next().value;
-      if (oldest !== undefined) runToTurn.delete(oldest);
-    }
-  };
-
-  /**
-   * Resolve the running `bot_agent_turns` row owning this tool call.
-   * When the signed identity token carries `requestId` (JWT `req` claim), bind strictly to that run
-   * (directly by `bot_agent_turns.id`, or by resolving a CamelRun v2 `run_*` ID to its `idempotencyKey`)
-   * so overlapping turns on the same agent never misattribute turn N+1's tool calls to turn N's origin.
-   *
-   * `allowVoiceFallback` is true only when the call is NOT bound to a known `bot_agent_turns` row and did
-   * not suffer an indeterminate v2 run lookup failure — allowing live `voice_calls` (which carry a signed
-   * `requestId` from CamelRun v2 but have no `bot_agent_turns` row) to be authorized via `voice_calls`.
-   */
-  const resolveRunningTurn = async <T extends pg.QueryResultRow>(
+  // Cache only the immutable run key. Recheck turn/call state on every tool invocation.
+  const runKeys = new Map<string, string>();
+  const resolveToolOrigin = async <T extends pg.QueryResultRow>(
     columns: string,
     agentId: string,
     requestId: string | undefined,
-  ): Promise<{ turn: T | undefined; allowVoiceFallback: boolean }> => {
+  ): Promise<{ turn?: T; voiceSession?: string; legacyVoice?: boolean }> => {
     if (!requestId) {
       const turn = (await db.query<T>(
         `select ${columns} from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1`,
         [agentId],
       )).rows[0];
-      return { turn, allowVoiceFallback: true };
+      return { turn, legacyVoice: !turn };
     }
-    const cacheKey = `${agentId}:${requestId}`;
-    const cachedTurnId = runToTurn.get(cacheKey);
-    const candidateId = cachedTurnId ?? requestId;
-    const direct = (await db.query<T & { _turn_state: string }>(
+
+    const findTurn = async (id: string) => (await db.query<T & { _turn_state: string }>(
       `select state as _turn_state, ${columns} from bot_agent_turns where agent_id = $1 and id = $2 limit 1`,
-      [agentId, candidateId],
+      [agentId, id],
     )).rows[0];
-    if (direct) {
-      if (direct._turn_state === "running") return { turn: direct, allowVoiceFallback: false };
-      // Known non-running turn: never fall back to voice or another turn.
-      return { turn: undefined, allowVoiceFallback: false };
-    }
-    if (cachedTurnId !== undefined) {
-      return { turn: undefined, allowVoiceFallback: false };
-    }
+    const cacheKey = `${agentId}:${requestId}`;
+    let key = runKeys.get(cacheKey);
+    if (!key) {
+      const direct = await findTurn(requestId);
+      if (direct) return direct._turn_state === "running" ? { turn: direct } : {};
 
-    const hasRunning = ((await db.query(
-      `select 1 from bot_agent_turns where agent_id = $1 and state = 'running' limit 1`,
-      [agentId],
-    )).rowCount ?? 0) > 0;
-    if (!hasRunning) {
-      // A late tool call from a completed text turn (e.g. a DM turn) must never fall back to a live voice call on the
-      // same agent: if both a live voice call and any prior text turn exist for this agent, resolve requestId via v2.
-      if (config.v2Tenant) {
-        const hasAnyTurn = ((await db.query(
-          `select 1 from bot_agent_turns where agent_id = $1 limit 1`,
-          [agentId],
-        )).rowCount ?? 0) > 0;
-        if (hasAnyTurn) {
-          const hasLiveVoice = ((await db.query(
-            `select 1 from voice_calls where agent_id = $1 and state = 'live' limit 1`,
-            [agentId],
-          )).rowCount ?? 0) > 0;
-          if (hasLiveVoice) {
-            const fetcher = config.fetch ?? fetch;
-            try {
-              const res = await fetcher(
-                `${v2RuntimeUrl(config.v2Tenant)}/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}`,
-                {
-                  method: "GET",
-                  headers: { authorization: `Bearer ${config.v2Tenant.apiKey}` },
-                  signal: AbortSignal.timeout(5_000),
-                },
-              );
-              if (res.ok) {
-                const run = await res.json() as { idempotencyKey?: unknown };
-                if (typeof run?.idempotencyKey === "string" && run.idempotencyKey) {
-                  const matchedAny = ((await db.query(
-                    `select 1 from bot_agent_turns where agent_id = $1 and id = $2 limit 1`,
-                    [agentId, run.idempotencyKey],
-                  )).rowCount ?? 0) > 0;
-                  if (matchedAny) {
-                    rememberRunTurn(cacheKey, run.idempotencyKey);
-                    return { turn: undefined, allowVoiceFallback: false };
-                  }
-                }
-              } else if (res.status !== 404) {
-                return { turn: undefined, allowVoiceFallback: false };
-              }
-            } catch {
-              return { turn: undefined, allowVoiceFallback: false };
-            }
-          }
-        }
+      // Older calls lack a native run ID. Never grant an unresolved request a concurrent text turn's
+      // authority, or let it inherit a modern voice session.
+      const legacy = async () => {
+        const running = await db.query("select 1 from bot_agent_turns where agent_id = $1 and state = 'running' limit 1", [agentId]);
+        return { legacyVoice: !running.rowCount };
+      };
+      if (!config.v2Tenant) return legacy();
+      if (!requestId.startsWith("run_")) {
+        const history = await db.query("select 1 from bot_agent_turns where agent_id = $1 limit 1", [agentId]);
+        if (!history.rowCount) return { legacyVoice: true };
       }
-      // No running bot_agent_turns row exists for this agent; live voice_calls may authorize this requestId.
-      return { turn: undefined, allowVoiceFallback: true };
-    }
 
-    if (config.v2Tenant) {
-      const fetcher = config.fetch ?? fetch;
       try {
-        const res = await fetcher(
+        const res = await (config.fetch ?? fetch)(
           `${v2RuntimeUrl(config.v2Tenant)}/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(requestId)}`,
           {
             method: "GET",
@@ -170,22 +102,25 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
             signal: AbortSignal.timeout(5_000),
           },
         );
-        if (res.ok) {
-          const run = await res.json() as { idempotencyKey?: unknown };
-          if (typeof run?.idempotencyKey === "string" && run.idempotencyKey) {
-            rememberRunTurn(cacheKey, run.idempotencyKey);
-            const matched = (await db.query<T>(
-              `select ${columns} from bot_agent_turns where agent_id = $1 and id = $2 and state = 'running' limit 1`,
-              [agentId, run.idempotencyKey],
-            )).rows[0];
-            return { turn: matched, allowVoiceFallback: false };
-          }
-        }
+        if (res.status === 404) return legacy();
+        if (!res.ok) return {};
+        const run = await res.json() as { id?: unknown; agentId?: unknown; idempotencyKey?: unknown };
+        if (run?.id !== requestId || typeof run.idempotencyKey !== "string" || !run.idempotencyKey) return {};
+        if ((run.agentId !== undefined || run.idempotencyKey.startsWith("voice-ask:")) && run.agentId !== agentId) return {};
+        key = run.idempotencyKey;
+        runKeys.set(cacheKey, key);
+        if (runKeys.size > 1024) runKeys.delete(runKeys.keys().next().value!);
       } catch {
-        // Lookup failed while a text turn is running: fail closed (never fall back to another running turn or voice).
+        return {};
       }
     }
-    return { turn: undefined, allowVoiceFallback: false };
+
+    // VoiceCallDO starts ask_agent runs with voice-ask:<call id>:<ask number>. They have no
+    // bot_agent_turns row, even when the same agent is also handling a text turn.
+    const voice = /^voice-ask:(vc_[a-zA-Z0-9_-]+):\d+$/.exec(key);
+    if (voice) return { voiceSession: voice[1] };
+    const turn = await findTurn(key);
+    return turn?._turn_state === "running" ? { turn } : {};
   };
 
   /**
@@ -202,7 +137,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
     const tools = await previewTools(bot, identity.agent);
     if (!rows[0] || identity.subject !== rows[0].owner || !tools || !config.previewTool) return failure("This agent is not one of this bot's");
     if (!tools.some(tool => tool.name === name)) return failure(`This agent has no tool ${name}`);
-    const { turn } = await resolveRunningTurn<{ id: string; preview: PreviewTurn | null }>("id, preview", identity.agent, identity.requestId);
+    const { turn } = await resolveToolOrigin<{ id: string; preview: PreviewTurn | null }>("id, preview", identity.agent, identity.requestId);
     if (identity.requestId && !turn) {
       return failure("Could not verify this tool call's run; please retry.");
     }
@@ -244,21 +179,34 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       const version = await versions.releasedManifest(bot);
       const declared = version?.manifest.agents?.[agent];
       if (!version?.manifest.tools?.some(tool => tool.name === name) || (declared?.tools && !declared.tools.includes(name))) return failure(`This agent has no tool ${name}`);
-      const { turn: origin, allowVoiceFallback } = await resolveRunningTurn<{ id: string; guild: string | null; channel: string | null; user_id: string | null; user_name: string | null }>(
+      const { turn: origin, voiceSession, legacyVoice } = await resolveToolOrigin<{ id: string; guild: string | null; channel: string | null; user_id: string | null; user_name: string | null }>(
         "id, guild, channel, user_id, user_name",
         identity.agent,
         identity.requestId,
       );
-      // A running turn, including a DM or bot-wide turn, owns its origin. Only a voice call's recorded agent
-      // may inherit that call's guild when there is no turn; bot-chosen keys carry no authority.
-      const voice = !origin && allowVoiceFallback
-        ? (await db.query("select guild from voice_calls where bot = $1 and agent_id = $2 and state = 'live'", [bot, identity.agent])).rows[0]
-        : undefined;
+      let voice: { guild: string } | undefined;
+      if (voiceSession) {
+        const call = (await db.query<{ guild: string; state: string }>(
+          "select guild, state from voice_calls where bot = $1 and agent_id = $2 and session = $3",
+          [bot, identity.agent, voiceSession],
+        )).rows[0];
+        // #971 keeps a disconnected call in 'leaving' until background cleanup succeeds.
+        // A retry after cleanup must not dispatch against a replacement call either.
+        if (name === "leave_call" && (!call || call.state === "leaving")) {
+          return { content: [{ type: "text", text: "already left" }] };
+        }
+        if (call?.state === "live") voice = call;
+      } else if (legacyVoice) {
+        voice = (await db.query(
+          "select guild from voice_calls where bot = $1 and agent_id = $2 and state = 'live' and ($3 or not v2)",
+          [bot, identity.agent, !identity.requestId],
+        )).rows[0];
+      }
       // Calls started before voice_calls kept their agent: a `voice-<guild>` key still names the server, but only one
       // of the owner's own, and only while that legacy call is still live.
-      const keyed = !origin && allowVoiceFallback && !voice ? /^voice-(\d{17,20})$/.exec(key)?.[1] : undefined;
+      const keyed = legacyVoice && !voice ? /^voice-(\d{17,20})$/.exec(key)?.[1] : undefined;
       const ownServer = keyed ? (await db.query(`select 1 from discord_bindings g where g.bot = $1 and g.guild = $2
-        and exists (select 1 from voice_calls v where v.bot = g.bot and v.guild = g.guild and v.state = 'live' and v.agent_id is null)
+        and exists (select 1 from voice_calls v where v.bot = g.bot and v.guild = g.guild and v.state = 'live' and v.agent_id is null and not v.v2)
         and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)`, [bot, keyed])).rowCount : 0;
       if (identity.requestId && !origin && !voice && !ownServer) {
         return failure("Could not verify this tool call's run; please retry.");
