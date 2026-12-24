@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { previewAsked, previewCommand, previewComponents, previewDefaults, previewMentions, previewPicks, type PreviewInput } from "../src/api/bots.ts";
+import { previewAsked, previewCommand, previewComponents, previewDefaults, previewForm, previewMentions, previewPicks, type PreviewInput } from "../src/api/bots.ts";
 import type { PreviewAction } from "../src/app/preview.ts";
 
 test("preview kinds follow an unambiguous command, component or message, without inventing input", () => {
@@ -168,9 +168,14 @@ test("preview picks copied channels and roles by name, mention or id, with the p
     ["100000000000000001", "100000000000000003", "100000000000000004", "700000000000000001", "600000000000000003"]);
   assert.deepEqual(previewPicks("roleSelect", ["Helper", "Made"], pickerOwner, madeCopy).values, ["600000000000000011", "700000000000000011"]);
   assert.deepEqual(previewPicks("userSelect", ["you", "alex", "sam"], pickerOwner, madeCopy).values, [pickerOwner.id, "200000000000000101", "200000000000000102"]);
-  assert.throws(() => previewPicks("channelSelect", ["general"], pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Welcome, Hangouts, Music, try, lounge, games or Made room\)/);
-  assert.throws(() => previewPicks("roleSelect", ["Moderator"], pickerOwner, madeCopy), /isn't one of Cozy Corner's \(Helper or Made\)/);
-  for (const input of [{ role: "Member" }, { where: "general" }]) {
+  const channel = previewPicks("channelSelect", ["general"], pickerOwner, madeCopy);
+  const role = previewPicks("roleSelect", ["Moderator"], pickerOwner, madeCopy);
+  assert.equal(channel.resolved?.channels?.[channel.values[0]!]?.name, "general");
+  assert.equal(role.resolved?.roles?.[role.values[0]!]?.name, "Moderator");
+  assert.deepEqual(previewMentions(options, { where: "#General", role: "moderator" }, pickerOwner, madeCopy).options,
+    { where: channel.values[0], role: role.values[0] });
+  assert.deepEqual(previewPicks("roleSelect", ["900000000000000001"], pickerOwner, madeCopy), { values: ["900000000000000001"] });
+  for (const input of [{ role: "@here" }, { where: "<#123>" }]) {
     assert.throws(() => previewMentions(options, input, pickerOwner, madeCopy), /read_test_server.*id/);
   }
   assert.throws(() => previewPicks("roleSelect", ["@everyone"], pickerOwner, madeCopy), /isn't one of Cozy Corner's/);
@@ -185,7 +190,14 @@ test("copied channel picks filter real types and cap the names in a refusal", ()
   const voice = { ...category, options: [{ ...category.options[0]!, channelTypes: ["voice" as const] }] };
   assert.equal(previewMentions(voice, { where: "Made room" }, pickerOwner, madeCopy).options.where, "700000000000000001");
   const forum = { ...category, options: [{ ...category.options[0]!, channelTypes: ["forum" as const] }] };
-  assert.throws(() => previewMentions(forum, { where: "none" }, pickerOwner, madeCopy), /Cozy Corner has no forum channel \(only Welcome, Hangouts, Music, try, lounge, games or Made room\)/);
+  const forumId = previewMentions(forum, { where: "none" }, pickerOwner, madeCopy).options.where;
+  assert.match(String(forumId), /^\d{17,20}$/);
+  assert.deepEqual(previewPicks("channelSelect", ["none"], pickerOwner, madeCopy, ["forum"]).values, [forumId]);
+  const form = previewForm({ title: "Pick", fields: [{ id: "where", label: "Where", type: "channelSelect", channelTypes: ["forum"] }] },
+    { selected: { where: ["none"] } }, [], pickerOwner, madeCopy);
+  assert.deepEqual(form.selected, { where: [forumId] });
+  assert.notEqual(previewMentions(voice, { where: "none" }, pickerOwner, madeCopy).options.where, forumId);
+  assert.throws(() => previewMentions(forum, { where: "Welcome" }, pickerOwner, madeCopy), /Cozy Corner has no forum channel \(only Welcome, Hangouts, Music, try, lounge, games or Made room\)/);
   const many = { ...madeCopy, copy: { ...copied, roles: Array.from({ length: 28 }, (_, i) => ({ ...copied.roles[0]!, id: String(600000000000000100n + BigInt(i)), name: `Role${i}` })) } };
-  assert.throws(() => previewPicks("roleSelect", ["missing"], pickerOwner, many), /Role24 and 4 more\)/);
+  assert.throws(() => previewPicks("roleSelect", ["@everyone"], pickerOwner, many), /Role24 and 4 more\)/);
 });
