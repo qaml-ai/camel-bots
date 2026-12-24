@@ -1255,6 +1255,15 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
   let v2RunLookups = 0;
   const customFetch: typeof fetch = async (input, init) => {
     const url = String(input);
+    if (url.endsWith("/agents/overlap/runs/run_rejoined")) {
+      return Response.json({ id: "run_rejoined", agentId: "overlap", idempotencyKey: "voice-ask:vc_replacement:1" });
+    }
+    if (url.endsWith("/agents/overlap/runs/run_wrong_agent")) {
+      return Response.json({ id: "run_wrong_agent", agentId: "other", idempotencyKey: "voice-ask:vc_original:1" });
+    }
+    if (url.endsWith("/agents/overlap/runs/run_voice")) {
+      return Response.json({ id: "run_voice", agentId: "overlap", idempotencyKey: "voice-ask:vc_original:1" });
+    }
     if (url.endsWith("/agents/overlap/runs/run_v2_second")) {
       v2RunLookups++;
       return Response.json({ id: "run_v2_second", idempotencyKey: "turn_second" });
@@ -1272,7 +1281,7 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
   };
   const handler = agentToolsHandler({
     db,
-    versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+    versions: { releasedManifest: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }, { name: "leave_call", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
     v2Tenant: { tenantId: "test", apiKey: "v2-key", url: `${runtime.url}/v2` },
     publicUrl: PUBLIC_URL,
     fetch: customFetch,
@@ -1286,7 +1295,7 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
     [BOT],
   );
 
-  const invoke = async (req?: string) => {
+  const invoke = async (req?: string, name = "lookup") => {
     const token = await runtime.rt.token(
       { subject: `bot:${BOT}`, agent: "overlap", context: { bot: BOT, agent: "helper", key: "shared" }, tenant: "test" },
       toolsAudience("test", BOT, PUBLIC_URL),
@@ -1295,7 +1304,7 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
     const response = await handler(new Request(`${PUBLIC_URL}/agents/mcp/${BOT}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: {} } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }),
     }), BOT);
     assert.equal(response.status, 200);
     return (await response.json()) as { result: { isError?: boolean; content: Array<{ type: string; text: string }> } };
@@ -1368,6 +1377,48 @@ test("tool call origin binds to its own run (requestId / v2 runId) instead of th
   // 8) Non-voice call (voice call ended) with an unresolvable requestId and 0 running turns STILL fails closed.
   await db.query("delete from voice_calls where agent_id = 'overlap'");
   await callRefused("run_voice_live_1", "unresolvable requestId after voice call ended");
+
+  // 9) A native voice run owns only its exact session, even during a text turn in another guild.
+  await db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, budget_usd)
+    values ('turn_other', $1, 'helper', 'shared', 'overlap', 'running', '100000000000000009', 1)`, [BOT]);
+  const startCall = (session: string) => db.query(
+    `insert into voice_calls (app, guild, bot, channel, state, node, agent_id, session, v2)
+     values ($1, $2, $3, $4, 'live', 'node', 'overlap', $5, true)`, [APP, GUILD, BOT, CHANNEL, session]);
+  await startCall("vc_original");
+  await callRefused("run_wrong_agent", "voice run returned for another agent");
+  await db.query("update voice_calls set state = 'joining' where session = 'vc_original'");
+  await callRefused("run_voice", "voice call still connecting");
+  await db.query("update voice_calls set state = 'live' where session = 'vc_original'");
+  const spoken = await call("run_voice");
+  assert.equal(spoken.guild, GUILD);
+  assert.equal(spoken.channel, null);
+  assert.equal(spoken.user, null);
+  assert.equal(spoken.call.turn, null);
+  assert.equal((await call("turn_other")).guild, "100000000000000009");
+
+  // 10) A retry during #971 background cleanup or after a rejoin must never dispatch again.
+  await invoke("run_voice", "leave_call");
+  assert.equal(events.at(-1)!.name, "leave_call");
+  const beforeRetry = events.length;
+  const alreadyLeft = async () => {
+    const { result } = await invoke("run_voice", "leave_call");
+    assert.equal(result.isError, undefined);
+    assert.match(result.content[0]!.text, /already left/i);
+    assert.equal(events.length, beforeRetry);
+  };
+  await db.query("update voice_calls set state = 'leaving' where session = 'vc_original'");
+  await alreadyLeft();
+  await callRefused("run_voice", "other tools while leaving");
+  await db.query("delete from voice_calls where session = 'vc_original'");
+  await alreadyLeft();
+  await startCall("vc_replacement");
+  await alreadyLeft();
+  await callRefused("run_voice", "old session with replacement call");
+  await db.query("delete from bot_agent_turns where agent_id = 'overlap'");
+  await alreadyLeft();
+  await callRefused("run_voice", "old session without text turns");
+  await callRefused("run_v2_unknown", "unknown run with a v2 call");
+  assert.equal((await call("run_rejoined")).guild, GUILD);
 });
 
 test("filtered replies replace the provider text in Discord and the delivered turn", { skip, timeout: 120_000 }, async () => {
