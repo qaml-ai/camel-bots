@@ -26,6 +26,10 @@ test("a signed link works for anyone for an hour; after it, and without one, onl
   const store = files();
   const file = await store.put("dice", 1, png);
   assert.match(file.url, /^https:\/\/bots\.test\/preview-files\/pf_[0-9a-f]{32}\?ex=\d+&hm=[\w-]{43}$/);
+  assert.equal(store.localGet(new URL(file.url.replace(PUBLIC, PUBLIC + ".evil"))), undefined);
+  assert.equal(store.localGet(new URL("/other", PUBLIC)), undefined);
+  assert.equal((await store.localGet(new URL(file.url + "x")))?.status, 404);
+  assert.equal((await store.localGet(new URL(store.url(file.id, 0))))?.status, 403);
   // By the link alone it downloads (its type kept, for the bot and camelRun), and no other site may embed it.
   const signed = await serve(store, file.url, null);
   assert.deepEqual([signed.status, signed.headers.get("content-type"), signed.headers.get("content-disposition"), signed.headers.get("cross-origin-resource-policy"), [...new Uint8Array(await signed.arrayBuffer())]],

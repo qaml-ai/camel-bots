@@ -9,7 +9,7 @@ import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { diffFiles, healDiffReason } from "../ops/heal-verdict.ts";
 import { retrying, transaction, type Db, type Sql } from "../db.ts";
-import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, ChannelInfo, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
+import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotModal, ChannelInfo, ChannelKind, CommandEvent, EventOutcome, HandlerName, ModalField, ModalOption, Resolved, Snowflake, ToolEvent } from "../types.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
@@ -535,11 +535,28 @@ function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: st
   ].filter(Boolean).join(" ");
 }
 
+type StandIn = { id: string; name: string; type: "role" | ChannelKind };
+
+/** Only this event sees the extra targets. Keep the shared copy and the bot's own made objects untouched. */
+function withStandIns(copy: ServerCopy, targets: Iterable<StandIn>): ServerCopy {
+  const channels = [...copy.channels], roles = [...copy.roles];
+  for (const { id, name, type } of targets) {
+    if (type === "role") {
+      roles.push({ id, name, color: 0, position: Math.max(0, (copy.botRole?.position ?? 0) - 1),
+        permissions: [], managed: false, hoist: false, mentionable: false });
+    } else {
+      channels.push({ id, name, type, guild: copy.guild, topic: null, category: null, slowmode: 0,
+        nsfw: false, position: channels.length, overwrites: [] });
+    }
+  }
+  return { ...copy, channels, roles: roles.sort((a, b) => b.position - a.position) };
+}
+
 /**
  * Who or what a preview's value names in the test server: an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name (you,
  * alex, sam; its roles; try, general). Its id, recorded in `resolved`; an id it doesn't know is passed on unresolved.
  */
-function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>, made: Made = NOTHING_MADE, channelTypes?: readonly string[]): Snowflake {
+function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>, made: Made = NOTHING_MADE, channelTypes?: readonly ChannelKind[]): Snowflake {
   const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
   const text = String(raw).trim();
   const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
@@ -547,24 +564,40 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   const person = kind === "user" || kind === "mentionable" ? people.find(p => p.id === id || p.keys.includes(key)) : undefined;
   const { roles, channels: allChannels } = previewTargets(made);
   const role = kind === "role" || kind === "mentionable" ? roles.find(r => r.id === id || r.name.toLowerCase() === key) : undefined;
-  const channels = allChannels.filter(c => !channelTypes?.length || channelTypes.includes(c.kind));
+  const channels = allChannels.filter(c => !channelTypes?.length || channelTypes.some(type => type === c.kind));
   const channel = kind === "channel" ? channels.find(c => c.id === id || c.name.toLowerCase() === key) : undefined;
   if (person) resolved.users[person.id] = { id: person.id, name: person.name, avatar: discordAvatar(person) };
   else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
   else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
   else if (!/^\d{15,21}$/.test(id)) {
+    // Never invent a user, reinterpret an ID or bypass a channel type restriction on a known name.
+    if (made.copy && (kind === "role" || kind === "channel") && typeof raw === "string" &&
+        id && id === id.trim() && !/^\d+$|[<>\r\n]|^[@#]/.test(id) && key !== "everyone" && key !== "here" &&
+        (kind !== "channel" || !allChannels.some(c => c.name.toLowerCase() === key))) {
+      const type: StandIn["type"] = kind === "role" ? "role" : channelTypes?.[0] ?? "text";
+      // Stable across runs and spelling variants, distinct across guilds and target types.
+      const hash = createHash("sha256").update(JSON.stringify([made.copy.guild, type, key])).digest();
+      const synthetic = String(8_000_000_000_000_000_000n + hash.readBigUInt64BE() % 1_000_000_000_000_000_000n);
+      if (![...roles, ...allChannels].some(target => target.id === synthetic) && synthetic !== made.copy.guild) {
+        const target = made.standIns?.get(synthetic) ?? { id: synthetic, name: id, type };
+        made.standIns?.set(synthetic, target);
+        resolved[kind === "role" ? "roles" : "channels"][synthetic] = { id: synthetic, name: target.name };
+        return synthetic;
+      }
+    }
     const names = (list: string[]) => made.copy && list.length > 25 ? `${list.slice(0, 25).join(", ")} and ${list.length - 25} more`
       : list.length > 1 ? `${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}` : list.join("");
     const roleNames = names(roles.map(r => r.name));
     // An option for a kind of channel the test server has none of (category, forum…): say what it has, not "()".
+    const lookup = made.copy && kind !== "user" ? ". Call read_test_server and retry with a listed id." : "";
     if (made.copy && kind === "channel" && !channels.length) {
-      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
+      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), which the preview passes on as it is${lookup}`);
     }
     if (kind === "channel" && !channels.length) {
       throw badRequest(`${at}: the test server has no ${channelTypes!.join(" or ")} channel (only text channels try and general, and voice channels lounge and games): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
     }
     const known = { user: "you, alex or sam", role: roleNames, mentionable: made.copy ? names(["you", "alex", "sam", ...roles.map(role => role.name)]) : `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
-    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of ${made.copy && kind !== "user" ? `${made.copy.server.name}'s` : "the test server's"} (${known}): give one of those, or a Discord id`);
+    throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of ${made.copy && kind !== "user" ? `${made.copy.server.name}'s` : "the test server's"} (${known}): give one of those, or a Discord id${lookup}`);
   }
   return person?.id ?? role?.id ?? channel?.id ?? id;
 }
@@ -610,7 +643,7 @@ function previewPrivate(copy: ServerCopy | undefined): Set<Snowflake> {
 const picked = () => ({ users: {}, roles: {}, channels: {} }) as Required<Resolved>;
 
 /** The roles and channels the bot made in earlier previews of its test data (#225): picked by name too. */
-type Made = { roles: ReadonlyArray<{ id: Snowflake; name: string }>; channels: ReadonlyArray<{ id: Snowflake; name: string; type?: ChannelInfo["type"] }>; copy?: ServerCopy };
+type Made = { standIns?: Map<string, StandIn>; roles: ReadonlyArray<{ id: Snowflake; name: string }>; channels: ReadonlyArray<{ id: Snowflake; name: string; type?: ChannelInfo["type"] }>; copy?: ServerCopy };
 const NOTHING_MADE: Made = { roles: [], channels: [] };
 /** `resolved` without its empty maps, or nothing. */
 function found(resolved: Required<Resolved>): { resolved?: Resolved } {
@@ -632,11 +665,11 @@ export function previewMentions(
 }
 
 /** A member, role, mentionable or channel select's values, chosen in a preview: ids, and `resolved`. */
-export function previewPicks(type: string, values: string[], owner: { id: string; name: string }, made: Made = NOTHING_MADE): { values: string[]; resolved?: Resolved } {
+export function previewPicks(type: string, values: string[], owner: { id: string; name: string }, made: Made = NOTHING_MADE, channelTypes?: ChannelKind[]): { values: string[]; resolved?: Resolved } {
   const kind = PICK_KINDS[type];
   if (!kind) return { values };
   const resolved = picked();
-  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, resolved, made)), ...found(resolved) };
+  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, resolved, made, channelTypes)), ...found(resolved) };
 }
 
 /**
@@ -726,7 +759,7 @@ export function previewForm(
       }
       default: {
         // A select, a member, role, mentionable or channel select, or a checkbox group.
-        const f = field as { id: string; label: string; type: string; options?: ModalOption[]; min?: number; max?: number };
+        const f = field as { id: string; label: string; type: string; channelTypes?: ChannelKind[]; options?: ModalOption[]; min?: number; max?: number };
         const values = given.selected?.[f.id] ?? [];
         if (!values.length && required) { missing.push(field); break; }
         const most = f.options ? (f.type === "checkboxes" ? f.max ?? f.options.length : f.max ?? 1) : f.max ?? 1;
@@ -735,7 +768,7 @@ export function previewForm(
           const bad = values.find(value => !f.options!.some(option => option.value === value));
           if (bad !== undefined) throw badRequest(`${f.label}: "${bad}" isn't one of its choices (${f.options.map(option => option.value).join(", ")})`);
           out.selected[f.id] = values;
-        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, resolved, made));
+        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, resolved, made, f.channelTypes));
       }
     }
   }
@@ -2320,6 +2353,7 @@ export class Bots {
     await assertBotNotBanned(this.deps.db, bot);
     const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
+    const standIns = new Map<string, StandIn>();
     const guild = copy?.guild ?? PREVIEW_GUILD;
     const actor = options.actor ?? "person";
     const { draft } = options;
@@ -2387,7 +2421,7 @@ export class Bots {
       };
     } else if (input.kind === "command") {
       if (!input.command) throw badRequest("command: the command's name, as its manifest names it (no /). A button or select is kind interaction, with its customId");
-      const made = await this.made(bot, previewGeneration, copy ?? undefined);
+      const made = { ...await this.made(bot, previewGeneration, copy ?? undefined), standIns };
       const { command, options: values = {} } = input;
       // Its files fill its attachment options, in order, as Discord's file pickers would.
       const files = (await this.attachments(bot, previewGeneration, input.attachments)).map(file => ({ id: file.id, name: file.name, url: file.url, contentType: file.contentType, size: file.size }));
@@ -2609,7 +2643,7 @@ export class Bots {
       const { customId, values, fields, selected, checked, modal } = input;
       // The message the component is on, when it is one the preview showed (else one that reads like one).
       const messageId = input.messageId && /^\d{17,20}$/.test(input.messageId) ? input.messageId : id();
-      const made = await this.made(bot, previewGeneration, copy ?? undefined);
+      const made = { ...await this.made(bot, previewGeneration, copy ?? undefined), standIns };
       if (fields || selected || checked || modal) {
         // A form, submitted: a command's (customId its name; no message, private when the command is), or one a
         // button opened (`modal` its name; customId the button's), as the live edge makes its event.
@@ -2641,7 +2675,7 @@ export class Bots {
           throw badRequest(`${customId} opens form ${JSON.stringify(component.modal)}: a click runs no code, as live. Submit the form: kind interaction, modal "${component.modal}", customId "${customId}", messageId "${messageId}", with its values (fields, selected, checked)${component.type === "button" ? "" : " and values (what was chosen)"}`);
         }
         const picker = values?.length ? component?.type : undefined;
-        const picks = values && picker ? previewPicks(picker, values, base.user, made) : undefined;
+        const picks = values && picker ? previewPicks(picker, values, base.user, made, component?.channelTypes) : undefined;
         const dmOpened = component?.type === "button" && component.dm === true;
         request = { kind: "interaction", customId, ...(values ? { values } : {}), messageId, ...where };
         event = bundled => {
@@ -2682,11 +2716,17 @@ export class Bots {
       }
       const pageSet = base.guild ? await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, base.guild) : { commands: [], forms: {} };
       pageCommandNames = new Set(mergeServerCommands(bundled.manifest, pageSet.commands).commands.map(command => command.name));
+      const payload = event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) });
+      const server = copied?.copy && standIns.size ? { ...copied, copy: withStandIns(copied.copy, standIns.values()) } : copied;
       const result = await this.deps.dispatcher.preview({
-        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event: event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) }),
-        ...(copied ? { copied } : {}),
+        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event: payload,
+        ...(server ? { copied: server } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
+      if (standIns.size) {
+        const used = [...standIns.values()].map(t => `${t.type} ${JSON.stringify(t.name)} (${t.id})`);
+        result.outcome.logs.unshift({ level: "info", at: Date.now(), message: `camel: This preview used stand-ins for ${used.join(", ")}. Use read_test_server for real IDs.` });
+      }
       if (decision) result.outcome.logs.unshift({ level: "info", message: `camel: ${decision}`, at: Date.now() });
       const run = await runs.finish(bot, seq, result.outcome, result.actions, result.costUsd);
       return restricted.length ? { ...run, requires: restricted } : run;
@@ -2947,16 +2987,16 @@ export class Bots {
 
   /** A message's attachments: files of the bot's test data (10 at most, as on Discord). */
 /** The component with this custom id on a message the preview showed (its latest version), as written: its type, a button's `dm`, and the form it opens (`modal`). */
-  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string } | undefined> {
+  private async component(bot: string, messageId: string, customId: string): Promise<{ type: string; dm?: boolean; modal?: string; channelTypes?: ChannelKind[] } | undefined> {
     const { rows } = await this.deps.db.query<{ actions: PreviewAction[] }>(
       "select actions from preview_runs where bot = $1 and (actions @> $2::jsonb or actions @> $3::jsonb) order by seq desc limit 1",
       [bot, JSON.stringify([{ id: messageId }]), JSON.stringify([{ messageId }])]);
     const message = rows[0]?.actions.flatMap(action => ("message" in action && (("id" in action && action.id === messageId) || ("messageId" in action && action.messageId === messageId)) ? [action.message] : [])).at(-1);
-    type Written = { type?: string; customId?: string; dm?: boolean; modal?: string; components?: unknown[]; accessory?: unknown };
-    const walk = (components: unknown[]): { type: string; dm?: boolean; modal?: string } | undefined => {
+    type Written = { type?: string; customId?: string; dm?: boolean; modal?: string; channelTypes?: ChannelKind[]; components?: unknown[]; accessory?: unknown };
+    const walk = (components: unknown[]): { type: string; dm?: boolean; modal?: string; channelTypes?: ChannelKind[] } | undefined => {
       for (const component of components as Written[]) {
         if (component?.customId === customId && component.type) {
-          return { type: component.type, ...(component.dm ? { dm: true } : {}), ...(typeof component.modal === "string" ? { modal: component.modal } : {}) };
+          return { type: component.type, channelTypes: component.channelTypes, ...(component.dm ? { dm: true } : {}), ...(typeof component.modal === "string" ? { modal: component.modal } : {}) };
         }
         const inner = walk([...(component?.components ?? []), ...(component?.accessory ? [component.accessory] : [])]);
         if (inner) return inner;

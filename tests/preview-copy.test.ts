@@ -6,6 +6,7 @@ import { Drafts } from "../src/api/drafts.ts";
 import { ApiError } from "../src/api/http.ts";
 import { createNode } from "../src/app/index.ts";
 import type { PreviewRequest, PreviewResult } from "../src/app/dispatcher.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { TestServerCounts, type TestServerCounter, type TestServerKind } from "../src/app/test-server-counts.ts";
 import type { CopySource, ServerCopies, ServerCopy } from "../src/app/server-copy.ts";
 import { Versions } from "../src/app/versions.ts";
@@ -114,9 +115,35 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
   assert.deepEqual(command.resolved, {
     channels: { [WELCOME]: { id: WELCOME, name: "welcome" } }, roles: { [MEMBERS]: { id: MEMBERS, name: "Members" } },
   });
+  const simulated = await bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "general", role: "Member" } });
+  assert.equal(simulated.outcome?.ok, true);
+  const picked = requests.at(-1)!;
+  if (picked.event.kind !== "command") assert.fail("expected a command");
+  const channel = String(picked.event.options.channel), roleId = String(picked.event.options.role);
+  assert.match(channel, /^\d{17,20}$/);
+  assert.match(roleId, /^\d{17,20}$/);
+  assert.notEqual(channel, roleId);
+  assert.deepEqual(picked.event.resolved, {
+    channels: { [channel]: { id: channel, name: "general" } }, roles: { [roleId]: { id: roleId, name: "Member" } },
+  });
+  assert.equal(picked.copied?.copy?.channels.find(c => c.id === channel)?.type, "text");
+  assert.deepEqual(picked.copied?.copy?.roles.find(r => r.id === roleId)?.permissions, []);
+  assert.ok(picked.copied?.copy);
+  const host = new RecordingDiscordHost(picked.event, { copy: picked.copied.copy, manifest: { channels: true, roles: true } });
+  assert.equal((await host.getChannel(channel)).name, "general");
+  assert.ok((await host.listRoles(GUILD)).some(r => r.id === roleId && r.name === "Member"));
+  const notice = simulated.outcome!.logs.map(log => log.message).join(" ");
+  assert.match(notice, /stand-in/i);
+  for (const part of ["general", "Member", channel, roleId, "read_test_server"]) assert.ok(notice.includes(part), notice);
+  await bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "#GENERAL", role: "@member" } });
+  const repeated = requests.at(-1)!.event;
+  assert.ok(repeated.kind === "command");
+  assert.deepEqual(repeated.options, { channel, role: roleId });
+  assert.ok(!copy.channels.some(c => c.id === channel) && !copy.roles.some(r => r.id === roleId));
+
   const beforeRefusals = requests.length;
-  await assert.rejects(bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "general" } }), error =>
-    error instanceof ApiError && error.message === `channel: "general" isn't one of Cozy Corner's (welcome, roles, Music, try, lounge or games): give one of those, or a Discord id`);
+  await assert.rejects(bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "123" } }), error =>
+    error instanceof ApiError && error.message === `channel: "123" isn't one of Cozy Corner's (welcome, roles, Music, try, lounge or games): give one of those, or a Discord id. Call read_test_server and retry with a listed id.`);
 
   const refused = await bots.preview(OWNER, BOT, { kind: "command", command: "kick", as: "alex" });
   assert.equal(refused.outcome?.reason, "refused");

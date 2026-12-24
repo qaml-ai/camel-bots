@@ -7,7 +7,7 @@ import { CamelRunError, DATA_POLICY, type RequestRecord } from "../app/camelrun.
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
 import { guideDoc, leanManagerV2Core, withoutTemplates } from "./guides.ts";
-import { CODE_SKILL_SLUGS } from "./skills.ts";
+import { CODE_SKILL_SLUGS, SKILL_READ_HINT } from "./skills.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 import { botAccess } from "./sharing.ts";
 
@@ -43,7 +43,7 @@ export function managerDefinitionKey(publicUrl: string): string {
 }
 
 const MANAGER_V2_SKILLS_NOTE =
-  "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills`.";
+  "For exact SDK types (`references/sdk.d.ts`) and Discord, Pages, SQL, Voice, AI, and integration guides, use your attached `<skills>` via `read_skill` and `search_skills`. " + SKILL_READ_HINT;
 
 const MANAGER_V2_PREAMBLE = [
   "Your bot's source repository (CamelFS) is mounted directly in your workspace.",

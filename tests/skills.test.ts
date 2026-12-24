@@ -402,6 +402,9 @@ test("bot-manager and camel-builder v2 attach skills on PUT /v2/agents/:key and 
   // Instructions are lean (~4-5 KB), mention <skills> (`read_skill` / `search_skills`) and `read_file` offset/limit, and strip legacy read_guide/read_sdk_reference boilerplate.
   assert.ok(Buffer.byteLength(builderDef.instructions) <= 5_000, `builder v2 instructions too large: ${Buffer.byteLength(builderDef.instructions)}`);
   assert.ok(Buffer.byteLength(managerDef.instructions) <= 5_000, `manager v2 instructions too large: ${Buffer.byteLength(managerDef.instructions)}`);
+  for (const prompt of [builderDef.instructions, managerDef.instructions]) {
+    assert.match(prompt, /read_skill.*name.*read.*path/);
+  }
   assert.match(builderDef.instructions, /read_skill/);
   assert.match(builderDef.instructions, /search_skills/);
   assert.match(builderDef.instructions, /offset.*limit/);

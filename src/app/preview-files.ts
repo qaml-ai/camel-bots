@@ -79,6 +79,12 @@ export class PreviewFiles {
     return url.toString();
   }
 
+  /** Serve our own GETs without a Worker subrequest. Bots have no browser session, so require a signed link. */
+  localGet(url: URL) {
+    if (url.origin !== new URL(this.publicUrl).origin || !url.pathname.startsWith("/preview-files/")) return undefined;
+    return this.serve(url.pathname.slice("/preview-files/".length), url.searchParams, async () => null);
+  }
+
   /** One of our links (an old or expired one too) signed again from now; any other URL as it is. */
   fresh(url: string, now = Date.now()) {
     let ours = false;

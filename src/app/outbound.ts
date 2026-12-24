@@ -16,6 +16,8 @@ import { unionWindows } from "../shared/time-windows.ts";
  * big as a message may attach, held by the host, never in the sandbox), and each bot a rate of requests and of bytes.
  */
 export interface OutboundPolicy {
+  /** Handle a local GET in process, or return undefined to use the network. */
+  localGet?: (url: URL) => Promise<Response> | undefined;
   /** Node-local ctx.fetch rollup; never stores request or response payloads. */
   fetchHosts?: FetchHosts;
   /** http:// as well (tests and development only). */
@@ -124,6 +126,7 @@ export class Outbound {
   private readonly maxRequestBytes: number;
   private readonly perMinute: number;
   private readonly perMinuteBytes: number;
+  private readonly localGet?: OutboundPolicy["localGet"];
   private readonly fetchImpl?: typeof globalThis.fetch;
   private readonly recent = new Map<string, number[]>();
   /** Each bot's responses in the last minute: when, and how many bytes. */
@@ -140,6 +143,7 @@ export class Outbound {
     this.maxRequestBytes = policy.maxRequestBytes ?? 1024 * 1024;
     this.perMinute = policy.perMinute ?? 60;
     this.perMinuteBytes = policy.perMinuteBytes ?? 200 * 1024 * 1024;
+    this.localGet = policy.localGet;
     this.fetchImpl = policy.fetch;
   }
 
@@ -239,6 +243,9 @@ export class Outbound {
     const body = init.body === undefined ? undefined : Buffer.from(init.body);
     if (body && body.byteLength > this.maxRequestBytes) throw new Refused(`A request body is at most ${this.maxRequestBytes} bytes`);
     const allowance = this.take(bot);
+    // Keep the same byte limits and accounting for signed preview files as for network responses.
+    const local = method === "GET" ? this.localGet?.(url) : undefined;
+    if (local) return this.requestViaFetch(bot, url, method, {}, undefined, maxBytes, init.maxTextBytes, allowance, null, local);
     const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
     // Discord's API answers from this node's address too: its refusals count against Discord's limit on it, so they
     // count in the guard (src/discord/invalid-requests.ts) as the bot's, and wait for it. The route names no path (a
@@ -323,6 +330,7 @@ export class Outbound {
     maxTextBytes: number | undefined,
     allowance: number,
     discord: string | null,
+    local?: Promise<Response>,
   ): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
     let size = 0;
     const controller = new AbortController();
@@ -330,7 +338,7 @@ export class Outbound {
     try {
       let response: Response;
       try {
-        response = await this.fetchImpl!(url.toString(), {
+        response = local ? await local : await this.fetchImpl!(url.toString(), {
           method,
           headers,
           ...(body !== undefined && method !== "GET" && method !== "HEAD" ? { body: new Uint8Array(body) } : {}),
