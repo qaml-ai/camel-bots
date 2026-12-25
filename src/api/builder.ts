@@ -4,6 +4,7 @@ import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
 import { isDeepStrictEqual } from "node:util";
+import type { Static } from "typebox";
 import { Check } from "typebox/value";
 import { posix } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -713,13 +714,10 @@ const previewNames = ["kind", "command", "customId", "schedule", "emoji", "conte
 
 // MCP checks declared fields and passes extra keys through. Validate the merged call against the
 // same flat schema before using any nested bot reference, attachment path or event field.
-function unwrapPreview(args: Record<string, unknown>) {
+function unwrapPreview(args: Static<typeof flatPreview> & Record<string, unknown>) {
   const wrappers = previewWrappers.filter(key => Object.hasOwn(args, key));
   const [key] = wrappers;
-  if (!key) {
-    if (!Check(flatPreview, args)) throw badRequest("Tool is missing or arguments failed validation");
-    return args;
-  }
+  if (!key) return args;
   const label = wrappers.map(field => `"${field}"`).join(" and ");
   const invalid = (reason: string) => badRequest(
     `preview takes one flat event. Put fields at the top level, e.g. { command: "hello" } or { kind: "command", command: "hello" }. ${label} ${reason}`,
@@ -4478,17 +4476,7 @@ export class Builder {
       }),
       preview: tool({
         description: "Pass one event flat at the top level, e.g. { command: \"hello\" } or { kind: \"command\", command: \"hello\" }. Do not wrap it in event, events or scenario. A message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Call read_test_server first for role and channel options or selects. Unknown role and channel names on a copied server get temporary stand-ins listed in the preview logs. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (in /workspace/previews/<bot>/ for view_image, replaced by the next preview).",
-        input: schema.Object({
-          ...flatPreview.properties,
-          bot: schema.Optional(botReference),
-          event: schema.Optional(schema.Unknown()),
-          events: schema.Optional(schema.Unknown()),
-          scenario: schema.Optional(schema.Unknown()),
-        }, {
-          // Flat calls still require bot. Only a wrapper can supply it instead.
-          if: { required: ["bot"] },
-          else: { anyOf: previewWrappers.map(field => ({ required: [field] })) },
-        }),
+        input: flatPreview,
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
         execute: async (args, context) => {

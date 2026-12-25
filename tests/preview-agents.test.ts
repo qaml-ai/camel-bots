@@ -832,6 +832,12 @@ test("builder preview runs one wrapped event and explains ambiguous calls", asyn
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tools = `${publicUrl}/builder/mcp/v2`;
   await callTool(tools, "open_bot", { bot }, builder);
+  const listed = await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, builder);
+  const listing = await (await via(new URL(tools).pathname)(listed)).json();
+  const { inputSchema } = listing.result.tools.find((entry: { name: string }) => entry.name === "preview");
+  assert.deepEqual(inputSchema.required, ["bot"]);
+  for (const key of ["event", "events", "scenario"]) assert.equal(Object.hasOwn(inputSchema.properties, key), false);
+
   await writeDraft(id, { "/bot.ts": Buffer.from(`
     import type { Bot, Manifest } from "camel-bots";
     export const manifest = { storage: "server", commands: [{ name: "hello", description: "Hello" }, { name: "bye", description: "Bye" }] } satisfies Manifest;
@@ -842,7 +848,7 @@ test("builder preview runs one wrapped event and explains ambiguous calls", asyn
   const alias = { type: "command", name: "hello" };
   for (const args of [
     command, { command: "hello" }, { event: command }, { events: [alias] }, { events: [{ command: "hello" }] },
-    { scenario: alias }, { event: { name: "hello" } }, { bot: undefined, event: { bot, ...command } },
+    { scenario: alias }, { event: { name: "hello" } },
   ]) {
     const result = await preview(args);
     assert.equal(result.error, false, result.text);
@@ -854,6 +860,7 @@ test("builder preview runs one wrapped event and explains ambiguous calls", asyn
     assert.equal(JSON.parse(result.text).actions[0].message.content, "hello by Alex");
   }
   await assert.rejects(preview({ bot: undefined, ...command }), /arguments failed validation/);
+  await assert.rejects(callTool(tools, "preview", { event: { bot, ...command } }, builder), /Tool is missing or arguments failed validation/);
   await assert.rejects(preview({ command: 42 }), /arguments failed validation/);
   assert.match((await preview({})).text, /kind: which event to run\. No field names one/);
   for (const args of [
