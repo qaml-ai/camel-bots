@@ -14,6 +14,7 @@ test("the provider's refusals are known by their words or stop reason", () => {
     "Provider stopped with: PROHIBITED_CONTENT",
     "Provider finish_reason: content_filter",
     "Response incomplete: content_filter",
+    "Provider content_filter (response resp_x, status failed, 1 output items, source=prompt, blocked=true)",
     "incomplete: content_filter",
     "Output blocked by content filtering policy",
     "400 {\"stop_reason\":\"refusal\"}",

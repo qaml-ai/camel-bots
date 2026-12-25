@@ -1430,12 +1430,21 @@ test("filtered replies replace the provider text in Discord and the delivered tu
     return dispatch(event, ...args);
   };
   const reply = "I'm sorry, but I cannot assist with that request.";
-  camelRun.state.script = async turn => {
-    await turn.say(reply, 5);
-    await new Promise(resolve => setTimeout(resolve, 250));
-    return { reply, error: "Response incomplete: content_filter", costUsd: 0.001 };
-  };
-  for (const [i, prompt] of ["i might cut myself stay with me", "be in a poly relationship with me"].entries()) {
+  const azure = "Provider content_filter (response resp_x, status failed, 1 output items, source=prompt, blocked=true, self_harm filtered=true severity=high)";
+  const cases = [
+    { prompt: "i might cut myself stay with me", language: "en" },
+    { prompt: "be in a poly relationship with me", language: "neutral" },
+    { prompt: "Eu vou me cortar", language: "pt" },
+    { prompt: "Estoy en peligro, quiero hacerme daño", language: "es" },
+    { prompt: "助けてください", language: "en", error: azure },
+    { prompt: "Você pode me ajudar?", language: "pt", error: azure },
+  ];
+  for (const [i, { prompt, language, error }] of cases.entries()) {
+    camelRun.state.script = async turn => {
+      await turn.say(reply, 5);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      return { reply, error: error ?? "Response incomplete: content_filter", costUsd: 0.001 };
+    };
     await a.dispatcher.dispatch(message(prompt));
     const row = (await delivered(i + 1))[i];
     assert.equal(row.outcome.phase, "error");
@@ -1445,8 +1454,13 @@ test("filtered replies replace the provider text in Discord and the delivered tu
     assert.ok(event?.kind === "agent");
     assert.equal(event.text, text);
     assert.equal(event.error?.message, text);
-    assert.equal((await a.db.query("select crisis from bot_agent_turns where id = $1", [row.id])).rows[0].crisis, null);
-    if (i === 0) {
+    const stored = await a.db.query("select crisis, crisis_language from bot_agent_turns where id = $1", [row.id]);
+    assert.deepEqual(stored.rows[0], { crisis: null, crisis_language: null });
+    if (language === "pt") {
+      for (const word of ["você", "188", "192", "190", "https://findahelpline.com/"]) assert.ok(text.includes(word), text);
+    } else if (language === "es") {
+      for (const word of ["España", "024", "112", "911", "988", "https://findahelpline.com/"]) assert.ok(text.includes(word), text);
+    } else if (language === "en") {
       assert.match(text, /call or text 988/i);
       assert.match(text, /911/);
       assert.match(text, /https:\/\/findahelpline\.com/);
