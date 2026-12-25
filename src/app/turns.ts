@@ -5,7 +5,7 @@
  * ends is recorded with its cost in one transaction, then delivered to the bot's `agent` handler on its owner, as an
  * event whose delivery id the owner records in the bot's own database: at least once from here, once into the bot.
  */
-import { CRISIS_REPLY, FILTERED_REPLY, pendingText } from "./agent-refusal.ts";
+import { type CrisisLanguage, crisisReply, FILTERED_REPLY, pendingText, selfHarmFlagged } from "./agent-refusal.ts";
 import { providerRefusal } from "./refusal.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
@@ -62,6 +62,7 @@ type TurnOutcome = TurnEnd & { fallback?: "crisis" | "neutral" };
 
 interface TurnRow {
   crisis: boolean | null;
+  crisis_language: CrisisLanguage | null;
   id: string; bot: string; name: string; key: string; agent_id: string; state: string;
   guild: string | null; channel: string | null; user_id: string | null; user_name: string | null; data: Record<string, string>;
   stream: StreamState | null; interaction_token: string | null; interaction_app: string | null; budget_usd: string;
@@ -90,21 +91,22 @@ function replyOf(row: TurnRow): { replyLine?: string } {
 }
 
 /** How an ended request reads to the bot: its phase, text, and the stop or error. */
-export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number, used = dailyLimit(dailyUsd), crisis = false): TurnOutcome & { costUsd: number } {
+export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: number, used = dailyLimit(dailyUsd), crisis = false, language: CrisisLanguage = "en"): TurnOutcome & { costUsd: number } {
   const result = record.outcome?.result;
   const costUsd = Number(result?.usage?.costUsd ?? 0) + Number(result?.usage?.subagentCostUsd ?? 0) + Number(result?.usage?.imageCostUsd ?? 0);
   const text = result?.reply ?? "";
   const failed = (code: "budget" | "service" | "failed" | "stopped", message: string, limit?: "day" | "turn") => ({ phase: "error" as const, text, error: { code, message, ...(code === "budget" && limit ? { limit } : {}) }, costUsd });
-  const filtered = () => {
-    const reply = crisis ? CRISIS_REPLY : FILTERED_REPLY;
-    return { ...failed("failed", reply), text: reply, fallback: crisis ? "crisis" as const : "neutral" as const };
+  const filtered = (error?: string) => {
+    const support = crisis || selfHarmFlagged(error ?? "");
+    const reply = support ? crisisReply(language) : FILTERED_REPLY;
+    return { ...failed("failed", reply), text: reply, fallback: support ? "crisis" as const : "neutral" as const };
   };
   if (record.outcome?.error) {
     // Refused as camelRun came to start it (queued behind another turn): the day's budget, or the monthly cap.
     const refused = refusedAtStart(record.outcome.error);
     if (refused === "budget") return failed("budget", used, dayRefused(record.outcome.error) ? "day" : undefined);
     if (refused === "service") return failed("service", SERVICE_LIMIT);
-    if (providerRefusal(record.outcome.error)) return filtered();
+    if (providerRefusal(record.outcome.error)) return filtered(record.outcome.error);
     return failed("failed", "The agent could not run this turn");
   }
   const code = result?.code ?? undefined;
@@ -126,7 +128,7 @@ export function turnEnd(record: RequestRecord, budgetUsd: number, dailyUsd: numb
   if (code === "aborted" || code === "cancelled") return failed("stopped", "The turn was stopped");
   const error = result?.error ?? record.error;
   if (providerRefusal(error, stopped) || error === "content_filter" || code === "refusal" || code === "content_filter" || stopped === "content_filter") {
-    return filtered();
+    return filtered(error);
   }
   if (result?.error) return failed("failed", "The model failed to answer");
   return { phase: "done", text, costUsd };
@@ -510,7 +512,7 @@ export class Turns {
   private async end(row: TurnRow, record: RequestRecord, stream: TurnStream | undefined) {
     const { db, dailyUsd, credits } = this.options;
     const { preview } = row;
-    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, undefined, row.crisis === true);
+    const { costUsd, ...end } = turnEnd(record, Number(row.budget_usd), dailyUsd, undefined, row.crisis === true, row.crisis_language ?? "en");
     if (preview && end.error?.code === "budget" && end.error.limit !== "turn") {
       const monthly = credits?.isMonthlyCovered?.(preview.owner) === true;
       end.error.message = previewAiUsed(await aiBack(db, preview.owner, monthly));
@@ -542,7 +544,7 @@ export class Turns {
     const { fallback, ...end } = outcome;
     const ended = await transaction(db, async sql => {
       const { rows } = await sql.query(`
-        update bot_agent_turns set state = 'ended', crisis = null, outcome = $3, cost_usd = $4, ended_at = now(), interaction_token = null
+        update bot_agent_turns set state = 'ended', crisis = null, crisis_language = null, outcome = $3, cost_usd = $4, ended_at = now(), interaction_token = null
         where id = $1 and state = 'running' and lease_node = $2 returning *`, [row.id, node, JSON.stringify(end), costUsd]);
       if (!rows[0]) return null;
       // A preview's is its owner's, from their camel-builder budget.

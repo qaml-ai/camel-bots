@@ -1,4 +1,4 @@
-import { turnCrisisRisk } from "./agent-refusal.ts";
+import { turnCrisisRisk, turnLanguage } from "./agent-refusal.ts";
 import { activeModel } from "./model-selection.ts";
 import { hasTransferSchema } from "./transfer-schema.ts";
 import { dailyAllowanceSql } from "./creator-sql.ts";
@@ -493,11 +493,11 @@ export class BotAgents {
       const { rows } = await sql.query("select count(*)::int as n from bot_agent_turns where bot = $1 and state = 'running' and (preview is null) = $2", [bot, !preview]);
       if (rows[0].n >= limit) return true;
       await sql.query(`
-        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain, crisis)
-        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19, $20)`,
+        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain, crisis, crisis_language)
+        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19, $20, $21)`,
         [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
           target ? JSON.stringify({ target, messages: [], ...(turn.working ? { working: turn.working } : {}) }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
-          preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null, crisis]);
+          preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null, crisis, turnLanguage(turn.text, turn.event)]);
       return false;
     });
     if (busy) {

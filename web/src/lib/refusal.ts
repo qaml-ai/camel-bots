@@ -16,6 +16,7 @@ const REFUSAL = [
   /\bincomplete: content_filter\b/i,
   // Azure OpenAI's content filter (camelRun's azure/ models): Azure's words ("... triggering Azure OpenAI's content
   // management policy"), or its codes, as an HTTP 400's body or a stream's error event carries them.
+  /\bProvider content_filter\b/i,
   /content management policy/i,
   /\bResponsibleAIPolicyViolation\b/i,
   /(?:"code"\s*:\s*"|\bError Code )content_filter\b/i,
