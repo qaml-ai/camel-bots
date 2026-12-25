@@ -32,7 +32,6 @@ export interface SdkChange {
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-11-30", what: "Picture cards: `renderSvg` `<image href>` takes `asset:NAME`, `pic_` ids and `event.user.avatar`; `<textbox>` fits names (`read_sdk_reference`)" },
-  { date: "2026-11-24", what: "Other people's servers and DMs share half of a bot's and an owner's feed watches and Twitch follows (`read_guide` feeds, twitch)." },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;
