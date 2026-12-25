@@ -825,6 +825,53 @@ test("Chat in DMs in previews: a click on a dm: true button the preview showed i
   assert.match(unmarked.outcome.error, /dm needs `messages: true`/);
 });
 
+test("builder preview runs one wrapped event and explains ambiguous calls", async () => {
+  const bot = "greeter";
+  const { id } = (await call("POST", "/api/bots", { name: bot, description: "Greetings" })).body as { id: string };
+  const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
+  const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
+  const tools = `${publicUrl}/builder/mcp/v2`;
+  await callTool(tools, "open_bot", { bot }, builder);
+  await writeDraft(id, { "/bot.ts": Buffer.from(`
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { storage: "server", commands: [{ name: "hello", description: "Hello" }, { name: "bye", description: "Bye" }] } satisfies Manifest;
+    export default { async command(event, ctx) { await ctx.reply(event.name + " by " + event.user.name); } } satisfies Bot;
+  `) });
+  const preview = (args: Record<string, unknown>) => callTool(tools, "preview", { bot, ...args }, builder);
+  const command = { kind: "command", command: "hello" };
+  const alias = { type: "command", name: "hello" };
+  for (const args of [
+    command, { command: "hello" }, { event: command }, { events: [alias] }, { events: [{ command: "hello" }] },
+    { scenario: alias }, { event: { name: "hello" } }, { bot: undefined, event: { bot, ...command } },
+  ]) {
+    const result = await preview(args);
+    assert.equal(result.error, false, result.text);
+    assert.equal(JSON.parse(result.text).actions[0].message.content, "hello by Ana");
+  }
+  for (const args of [{ event: command, as: "alex" }, { event: { ...command, as: "alex" } }, { event: { ...command, as: "alex" }, as: "alex" }]) {
+    const result = await preview(args);
+    assert.equal(result.error, false, result.text);
+    assert.equal(JSON.parse(result.text).actions[0].message.content, "hello by Alex");
+  }
+  await assert.rejects(preview({ bot: undefined, ...command }), /arguments failed validation/);
+  await assert.rejects(preview({ command: 42 }), /arguments failed validation/);
+  assert.match((await preview({})).text, /kind: which event to run\. No field names one/);
+  for (const args of [
+    { events: [command, command] }, { events: [] }, { events: command }, { events: [null] },
+    { scenario: "hello" }, { event: [] }, { event: { ...command, bot: "other" } },
+    { event: { type: "invalid", command: "hello" } }, { content: "hi", event: command }, { tool: "lookup", event: command },
+    { event: command, scenario: alias }, { event: { ...command, type: "message" } },
+    { event: { ...command, name: "bye" } }, { event: { name: "hello", customId: "button" } },
+    { event: { ...command, as: "alex" }, as: "sam" }, { event: { ...command, as: "invalid" } },
+  ]) {
+    const result = await preview(args);
+    assert.equal(result.error, true, result.text);
+    assert.match(result.text, /\{ command: "hello" \}/);
+    assert.ok(result.text.includes("events" in args ? '"events"' : "event" in args ? '"event"' : '"scenario"'), result.text);
+    if (Array.isArray(args.events) && args.events.length > 1) assert.match(result.text, /one event per call/);
+  }
+});
+
 const DATA = `
   import type { Bot, Manifest } from "camel-bots";
   export const manifest = { commands: [{ name: "add", description: "Add" }] } satisfies Manifest;

@@ -3,6 +3,8 @@ import { TierLimitError, tierLimitMessage, type TierGates } from "../app/tier-ga
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { REFERRAL_CREDITS } from "../shared/referral-copy.ts";
 import { FREE_CREDIT_DAYS, REWARDS } from "../shared/rewards.ts";
+import { isDeepStrictEqual } from "node:util";
+import { Check } from "typebox/value";
 import { posix } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
@@ -46,7 +48,7 @@ import type { PagePlan, TemplateUpdates, UpdateFile } from "../templates/update.
 import { DASHBOARD_NEXT, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { liveForms } from "../templates/fit.ts";
 import { DraftWriteError, Drafts, draftOfRepo, type Draft } from "./drafts.ts";
-import { ApiError, notFound } from "./http.ts";
+import { ApiError, badRequest, notFound } from "./http.ts";
 import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { TemplateStarts } from "./template-starts.ts";
@@ -669,6 +671,92 @@ const DRAW_SIZES = { picture: "1024x1024", banner: "1536x1024" } as const;
 /** Where the agent's own files are drawn into: its workspace, at /workspace. */
 const WORKSPACE = "/workspace";
 const PREVIEW_PATH = "attach a file under /workspace or /bot. Give a relative path like uploads/web/file.png for a file in /workspace. Copy /tmp files into /workspace first.";
+
+const botReference = schema.String({ description: "Which bot: its name (with or without @) or its id" });
+const flatPreview = schema.Object({
+  bot: botReference,
+  kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
+    schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence"), schema.Literal("twitch"), schema.Literal("erlc"), schema.Literal("feed")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." })),
+  emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
+  action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move"), schema.Literal("online"), schema.Literal("offline")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who); presence: join (default: came online, or changed status) or leave (went offline); twitch: online (default: went live) or offline; erlc: join (default) or leave the ER:LC server" })),
+  auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
+  webhook: schema.Optional(schema.String({ description: "webhook: the hook name for a fake inbound POST; content is its raw text" })),
+  headers: schema.Optional(schema.Record(schema.String(), schema.String())),
+  feed: schema.Optional(schema.String({ description: "feed: public HTTPS feed URL; fires its latest item as a fake event" })),
+  schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's. An alarm due soon goes off by itself and is then gone: copy the name from preview_transcript's schedules, never guess it" })),
+  content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it); presence: their new custom status (as: who; empty: came online with none); twitch: the channel's login (default: the manifest's first); erlc: a command they ran in the ER:LC server (\":h hi\")" })),
+  command: schema.Optional(schema.String({ description: "command: the command's name; a grouped one's group and name (\"giveaway create\")" })),
+  options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles and channels by ID from read_test_server or created in preview. On a copied server, unknown names simulate roles without permissions or channels of the requested type (default text) for this run only. Unknown IDs pass through unresolved" })),
+  customId: schema.Optional(schema.String({ description: "interaction: required, copy the button/select customId from previous preview actions; a command form uses the command name" })),
+  values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values (a member, role or channel select's: you, alex, sam, a role's or channel's name, or an id); a form a select opened (modal): what was chosen" })),
+  messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id); messageEdited, messageDeleted: the message edited or deleted" })),
+  fields: schema.Optional(schema.Record(schema.String(), schema.String(), { description: "interaction: a form, submitted: a command's (customId its name) or a button's (modal its name, customId and messageId the button's); text inputs and radio choices by field id" })),
+  selected: schema.Optional(schema.Record(schema.String(), schema.Array(schema.String()), { description: "interaction: a form's selects and checkbox groups by field id (member, role, channel selects: names or ids, as values)" })),
+  checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
+  modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
+  replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
+  as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam"), schema.Literal("pip")], { description: "Omit for the owner (default). alex/sam: ordinary members; pip: another BOT, message ONLY, never a command, interaction or member event. Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner). pip tries a bot with hearBots; outcome reason not_delivered when live routing wouldn't deliver it (no hearBots, depth, the loop breaker)" })),
+  depth: schema.Optional(schema.Number({ description: "A message as pip: how far down a chain of bots answering bots it is (1 by default; 3 or more is never delivered)" })),
+  userInstall: schema.Optional(schema.Boolean({ description: "command, interaction: as from someone's own install (\"Add to my apps\") where the app isn't: event.context \"user\", only answering works (an own-app bot's userInstall commands)" })),
+  channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
+  tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
+  args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
+  waitForAgent: schema.Optional(schema.Boolean({ description: "When it starts agent turns (agent.send): wait up to 60 s for their answers and return them as agentAnswers (true, the default), or return at once (false)" })),
+  attachments: schema.Optional(schema.Array(schema.Object({
+    path: schema.String({ description: PREVIEW_PATH }),
+    voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
+  }), { description: "message: files to attach (10 at most, 20 MB each), as the person would in Discord; command: the files for its attachment options, in order; interaction: a form's file fields', in order" })),
+});
+
+const previewWrappers = ["event", "events", "scenario"] as const;
+const previewNames = ["kind", "command", "customId", "schedule", "emoji", "content", "tool", "webhook", "feed", "messageId", "auditAction"];
+
+// MCP checks declared fields and passes extra keys through. Validate the merged call against the
+// same flat schema before using any nested bot reference, attachment path or event field.
+function unwrapPreview(args: Record<string, unknown>) {
+  const wrappers = previewWrappers.filter(key => Object.hasOwn(args, key));
+  const [key] = wrappers;
+  if (!key) {
+    if (!Check(flatPreview, args)) throw badRequest("Tool is missing or arguments failed validation");
+    return args;
+  }
+  const label = wrappers.map(field => `"${field}"`).join(" and ");
+  const invalid = (reason: string) => badRequest(
+    `preview takes one flat event. Put fields at the top level, e.g. { command: "hello" } or { kind: "command", command: "hello" }. ${label} ${reason}`,
+  );
+  if (wrappers.length > 1) throw invalid("cannot be combined.");
+  const named = previewNames.find(field => Object.hasOwn(args, field));
+  if (named) throw invalid(`cannot be combined with top-level "${named}".`);
+
+  let value = args[key];
+  if (key === "events") {
+    if (!Array.isArray(value)) throw invalid("must be an array with one event.");
+    if (value.length !== 1) throw invalid(`holds ${value.length} events. Preview runs one event per call.`);
+    value = value[0];
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid("must contain an event object.");
+  const { type, name, ...inner } = value as Record<string, unknown>;
+  if (type !== undefined) {
+    if (inner.kind !== undefined && inner.kind !== type) throw invalid("has conflicting type and kind.");
+    inner.kind = type;
+  }
+  if (name !== undefined) {
+    if (inner.command !== undefined && inner.command !== name) throw invalid("has conflicting name and command.");
+    const otherName = previewNames.some(field => field !== "command" && Object.hasOwn(inner, field));
+    if (inner.kind !== "command" && otherName) {
+      throw invalid("has an ambiguous name. Use command for a command name.");
+    }
+    inner.command = name;
+  }
+  const { [key]: wrapper, ...outer } = args;
+  for (const [field, item] of Object.entries(inner)) {
+    if (!Object.hasOwn(flatPreview.properties, field)) throw invalid(`contains an unknown field "${field}".`);
+    if (Object.hasOwn(outer, field) && !isDeepStrictEqual(outer[field], item)) throw invalid(`conflicts with top-level "${field}".`);
+  }
+  const flat = { ...inner, ...outer };
+  if (!Check(flatPreview, flat)) throw invalid("contains invalid preview fields.");
+  return flat;
+}
 
 function previewPath(input: string) {
   // Normalize before prefixing so an escape still starts with .. and fails the existing root check.
@@ -4110,7 +4198,7 @@ export class Builder {
       if (!this.config.imageAssets) throw new Error("Saved images aren't available here.");
       return this.config.imageAssets;
     };
-    const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
+    const bot = botReference;
     const pageApproval = "The card is the person's approval. Never ask in words. Don't call again after a decline.";
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
     const madeWithPriceChanged = (price: number) => new Error(`Taking the line off now costs ${price} credits. Nothing was charged or changed. Call set_made_with again with credits: ${price} so the person gets a new approval card.`);
@@ -4389,44 +4477,22 @@ export class Builder {
         },
       }),
       preview: tool({
-        description: "Run one event: message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Call read_test_server first for role and channel options or selects. Unknown role and channel names on a copied server get temporary stand-ins listed in the preview logs. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (in /workspace/previews/<bot>/ for view_image, replaced by the next preview).",
+        description: "Pass one event flat at the top level, e.g. { command: \"hello\" } or { kind: \"command\", command: \"hello\" }. Do not wrap it in event, events or scenario. A message needs nonblank content or attachments; command needs command (manifest name, no /), with options if needed; interaction needs customId copied from the previous actions, and messageId for a button/select. Forms submit values, never open: customId the command name, fields for text, selected for selects, checked for checkboxes; a button form also needs modal and the button customId/messageId. Omit as for the owner; alex/sam are unprivileged members; pip is another bot and ONLY sends messages. Examples: {kind:\"message\",content:\"hello\"}, {kind:\"command\",command:\"settings\"}, {kind:\"interaction\",customId:\"apply\",fields:{why:\"test\"}}. Call read_test_server first for role and channel options or selects. Unknown role and channel names on a copied server get temporary stand-ins listed in the preview logs. Run against the open bot's draft (/bot), in its test channel: the person sees it there, marked as yours, beside what they tried themselves (preview_transcript reads both). Its scratch database persists between previews. Returns the outcome (errors, logs; a tool's result) and the Discord actions the bot took (recorded, not sent; buttons with their own customIds and message ids). kind tool calls one of the bot's tools as an agent would; kind schedule fires a schedule or alarm now, by hand (say so: it shows what the handler does, not that it goes off by itself at its time; previews run on the real clock, which nothing advances) (ctx.schedule in a preview sets the test data's own, which never fire the live bot; an alarm due within 15 minutes of being set goes off by itself). agent.send starts a real turn on an agent of the preview's own: its answer streams into the test channel as a run of its own (actions show it as type agent), and the preview waits up to 60 s for it (agentAnswers; the rest with preview_transcript). Its AI (ctx.ai, images, transcription) is real and comes out of the person's camel-builder budget, as yours does (costUsd). A message gets mentionsBot as Discord would set it: true when it starts with the bot's name or prefix (\"mochi, roll\") or @camelBot (or @camel; @ the app's name under its own app). PNG and JPEG files it sends come back as `pictures` (in /workspace/previews/<bot>/ for view_image, replaced by the next preview).",
         input: schema.Object({
-          bot,
-          kind: schema.Optional(schema.Union([schema.Literal("message"), schema.Literal("command"), schema.Literal("interaction"), schema.Literal("tool"), schema.Literal("webhook"), schema.Literal("schedule"), schema.Literal("reaction"), schema.Literal("member"),
-            schema.Literal("messageEdited"), schema.Literal("messageDeleted"), schema.Literal("voice"), schema.Literal("boost"), schema.Literal("audit"), schema.Literal("speech"), schema.Literal("authorized"), schema.Literal("presence"), schema.Literal("twitch"), schema.Literal("erlc"), schema.Literal("feed")], { description: "The event to run; send only its fields. message: content or attachments; command: command and options; interaction: customId and form values or messageId. Omit fields, selected and checked when clicking a button, rather than submitting a form." })),
-          emoji: schema.Optional(schema.String({ description: "reaction: the emoji (\"✅\", or <:name:id>); messageId: the message reacted to (an action's id)" })),
-          action: schema.Optional(schema.Union([schema.Literal("add"), schema.Literal("remove"), schema.Literal("join"), schema.Literal("leave"), schema.Literal("move"), schema.Literal("online"), schema.Literal("offline")], { description: "reaction: add (default) or remove; member: join (default) or leave; voice: join (default), leave or move (as: who); presence: join (default: came online, or changed status) or leave (went offline); twitch: online (default: went live) or offline; erlc: join (default) or leave the ER:LC server" })),
-          auditAction: schema.Optional(schema.String({ description: "audit: what the entry did (channelDelete, roleDelete, ban, kick, webhookCreate…; as: who did it)" })),
-          webhook: schema.Optional(schema.String({ description: "webhook: the hook name for a fake inbound POST; content is its raw text" })),
-          headers: schema.Optional(schema.Record(schema.String(), schema.String())),
-          feed: schema.Optional(schema.String({ description: "feed: public HTTPS feed URL; fires its latest item as a fake event" })),
-          schedule: schema.Optional(schema.String({ description: "schedule: which schedule or alarm to fire now: one the bot set in the preview (preview_transcript lists them), or its manifest's. An alarm due soon goes off by itself and is then gone: copy the name from preview_transcript's schedules, never guess it" })),
-          content: schema.Optional(schema.String({ description: "message: required nonblank text unless attaching a file (to test ignoring a message, send ordinary text like hello, not an empty message); messageEdited: the message's new text; speech: what someone said in voice channel Lounge (as: who), as the bot would get it transcribed (a test channel hears no real voice); authorized: the authorize link's data (as: who allowed it); presence: their new custom status (as: who; empty: came online with none); twitch: the channel's login (default: the manifest's first); erlc: a command they ran in the ER:LC server (\":h hi\")" })),
-          command: schema.Optional(schema.String({ description: "command: the command's name; a grouped one's group and name (\"giveaway create\")" })),
-          options: schema.Optional(schema.Record(schema.String(), schema.Union([schema.String(), schema.Number(), schema.Boolean()]), { description: "command: its options; people: you, alex, sam; roles and channels by ID from read_test_server or created in preview. On a copied server, unknown names simulate roles without permissions or channels of the requested type (default text) for this run only. Unknown IDs pass through unresolved" })),
-          customId: schema.Optional(schema.String({ description: "interaction: required, copy the button/select customId from previous preview actions; a command form uses the command name" })),
-          values: schema.Optional(schema.Array(schema.String(), { description: "interaction: a select's values (a member, role or channel select's: you, alex, sam, a role's or channel's name, or an id); a form a select opened (modal): what was chosen" })),
-          messageId: schema.Optional(schema.String({ description: "interaction: the id of the message the component is on (an action's id); messageEdited, messageDeleted: the message edited or deleted" })),
-          fields: schema.Optional(schema.Record(schema.String(), schema.String(), { description: "interaction: a form, submitted: a command's (customId its name) or a button's (modal its name, customId and messageId the button's); text inputs and radio choices by field id" })),
-          selected: schema.Optional(schema.Record(schema.String(), schema.Array(schema.String()), { description: "interaction: a form's selects and checkbox groups by field id (member, role, channel selects: names or ids, as values)" })),
-          checked: schema.Optional(schema.Record(schema.String(), schema.Boolean(), { description: "interaction: a form's checkboxes by field id" })),
-          modal: schema.Optional(schema.String({ description: "interaction: the manifest modal (by name) a button opened, to submit it" })),
-          replyTo: schema.Optional(schema.String({ description: "message: the id of the bot's message it replies to (a reply addresses the bot)" })),
-          as: schema.Optional(schema.Union([schema.Literal("alex"), schema.Literal("sam"), schema.Literal("pip")], { description: "Omit for the owner (default). alex/sam: ordinary members; pip: another BOT, message ONLY, never a command, interaction or member event. Say it as someone else in the server (Alex or Sam), not the person. They have no permissions, and only the roles the bot gave them: a command with `requires` is refused them before the bot's code runs, as on Discord (outcome reason refused: expected, not a bug). Use it only to check that refusal, or what members see; run a gated command's handler as yourself (no as: the server's owner). pip tries a bot with hearBots; outcome reason not_delivered when live routing wouldn't deliver it (no hearBots, depth, the loop breaker)" })),
-          depth: schema.Optional(schema.Number({ description: "A message as pip: how far down a chain of bots answering bots it is (1 by default; 3 or more is never delivered)" })),
-          userInstall: schema.Optional(schema.Boolean({ description: "command, interaction: as from someone's own install (\"Add to my apps\") where the app isn't: event.context \"user\", only answering works (an own-app bot's userInstall commands)" })),
-          channel: schema.Optional(schema.Union([schema.Literal("try"), schema.Literal("general")], { description: "In the test channel's other channel (#general), not its own (try)" })),
-          tool: schema.Optional(schema.String({ description: "tool: the tool's name" })),
-          args: schema.Optional(schema.Record(schema.String(), schema.Unknown(), { description: "tool: its arguments" })),
-          waitForAgent: schema.Optional(schema.Boolean({ description: "When it starts agent turns (agent.send): wait up to 60 s for their answers and return them as agentAnswers (true, the default), or return at once (false)" })),
-          attachments: schema.Optional(schema.Array(schema.Object({
-            path: schema.String({ description: PREVIEW_PATH }),
-            voice: schema.Optional(schema.Number({ description: "Send it as a voice message this many seconds long (an audio file)" })),
-          }), { description: "message: files to attach (10 at most, 20 MB each), as the person would in Discord; command: the files for its attachment options, in order; interaction: a form's file fields', in order" })),
+          ...flatPreview.properties,
+          bot: schema.Optional(botReference),
+          event: schema.Optional(schema.Unknown()),
+          events: schema.Optional(schema.Unknown()),
+          scenario: schema.Optional(schema.Unknown()),
+        }, {
+          // Flat calls still require bot. Only a wrapper can supply it instead.
+          if: { required: ["bot"] },
+          else: { anyOf: previewWrappers.map(field => ({ required: [field] })) },
         }),
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
-        execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
+        execute: async (args, context) => {
+          const { bot: ref, attachments, waitForAgent, ...event } = unwrapPreview(args);
           const { actor, bot: found } = await this.openBot(context.identity, ref);
           const { owner } = actor;
           await this.requireOwnTestServer(owner, found.id);
