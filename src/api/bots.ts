@@ -535,28 +535,31 @@ function noForm(manifest: Pick<BotManifest, "commands" | "modals">, customId: st
   ].filter(Boolean).join(" ");
 }
 
-type StandIn = { id: string; name: string; type: "role" | ChannelKind };
+type StandIn = { id: string; name: string; type: "role" | "user" | ChannelKind };
 
 /** Only this event sees the extra targets. Keep the shared copy and the bot's own made objects untouched. */
-function withStandIns(copy: ServerCopy, targets: Iterable<StandIn>): ServerCopy {
-  const channels = [...copy.channels], roles = [...copy.roles];
+function withStandIns(copy: ServerCopy | null, targets: Iterable<StandIn>) {
+  const channels = [...(copy?.channels ?? [])], roles = [...(copy?.roles ?? [])];
+  const people: { id: string; name: string }[] = [];
   for (const { id, name, type } of targets) {
-    if (type === "role") {
-      roles.push({ id, name, color: 0, position: Math.max(0, (copy.botRole?.position ?? 0) - 1),
+    if (type === "user") people.push({ id, name });
+    else if (type === "role") {
+      roles.push({ id, name, color: 0, position: copy ? Math.max(0, (copy.botRole?.position ?? 0) - 1) : PREVIEW_ROLES.length + 1,
         permissions: [], managed: false, hoist: false, mentionable: false });
     } else {
-      channels.push({ id, name, type, guild: copy.guild, topic: null, category: null, slowmode: 0,
+      channels.push({ id, name, type, guild: copy?.guild ?? PREVIEW_GUILD, topic: null, category: null, slowmode: 0,
         nsfw: false, position: channels.length, overwrites: [] });
     }
   }
-  return { ...copy, channels, roles: roles.sort((a, b) => b.position - a.position) };
+  return { people, channels, roles: roles.sort((a, b) => b.position - a.position) };
 }
 
 /**
  * Who or what a preview's value names in the test server: an id, a mention (`<@id>`, `<@&id>`, `<#id>`) or a name (you,
  * alex, sam; its roles; try, general). Its id, recorded in `resolved`; an id it doesn't know is passed on unresolved.
  */
-function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, resolved: Required<Resolved>, made: Made = NOTHING_MADE, channelTypes?: readonly ChannelKind[]): Snowflake {
+function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: string; name: string }, picks: ReturnType<typeof picked>, channelTypes?: readonly ChannelKind[]): Snowflake {
+  const { made, resolved, standIns, channelRestrictions } = picks;
   const people = [{ ...owner, keys: ["me", "you", owner.name.toLowerCase()] }, ...Object.entries(PREVIEW_PEOPLE).map(([key, person]) => ({ ...person, keys: [key] }))];
   const text = String(raw).trim();
   const id = /^<(?:@[!&]?|#)(\d{15,21})>$/.exec(text)?.[1] ?? text.replace(/^[@#]/, "");
@@ -569,20 +572,58 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
   if (person) resolved.users[person.id] = { id: person.id, name: person.name, avatar: discordAvatar(person) };
   else if (role) resolved.roles[role.id] = { id: role.id, name: role.name };
   else if (channel) resolved.channels[channel.id] = { id: channel.id, name: channel.name };
-  else if (!/^\d{15,21}$/.test(id)) {
-    // Never invent a user, reinterpret an ID or bypass a channel type restriction on a known name.
-    if (made.copy && (kind === "role" || kind === "channel") && typeof raw === "string" &&
-        id && id === id.trim() && !/^\d+$|[<>\r\n]|^[@#]/.test(id) && key !== "everyone" && key !== "here" &&
-        (kind !== "channel" || !allChannels.some(c => c.name.toLowerCase() === key))) {
-      const type: StandIn["type"] = kind === "role" ? "role" : channelTypes?.[0] ?? "text";
-      // Stable across runs and spelling variants, distinct across guilds and target types.
-      const hash = createHash("sha256").update(JSON.stringify([made.copy.guild, type, key])).digest();
-      const synthetic = String(8_000_000_000_000_000_000n + hash.readBigUInt64BE() % 1_000_000_000_000_000_000n);
-      if (![...roles, ...allChannels].some(target => target.id === synthetic) && synthetic !== made.copy.guild) {
-        const target = made.standIns?.get(synthetic) ?? { id: synthetic, name: id, type };
-        made.standIns?.set(synthetic, target);
-        resolved[kind === "role" ? "roles" : "channels"][synthetic] = { id: synthetic, name: target.name };
-        return synthetic;
+  else {
+    const guild = made.copy?.guild ?? PREVIEW_GUILD;
+    // A known channel that didn't match above is the wrong type, even when given by ID.
+    const incompatible = kind === "channel" && allChannels.some(c => c.id === id || c.name.toLowerCase() === key);
+    const restricted = kind === "channel" && channelTypes?.length && !channelTypes.includes("text");
+    const occupied = (value: string) => value === guild || value === made.copy?.botRole?.id
+      || [...roles, ...allChannels, ...people].some(target => target.id === value);
+    if (/^\d{15,21}$/.test(id)) {
+      if (kind === "role" && id === guild) throw badRequest(`${at}: @everyone isn't a selectable role`);
+      if (!incompatible) {
+        const previous = standIns.get(id);
+        if (previous && (previous.type === "role" || previous.type === "user")) {
+          if (kind === previous.type || kind === "mentionable") return id;
+          throw badRequest(`${at}: ${id} already identifies a ${previous.type} in this preview`);
+        }
+        if (previous && kind !== "channel") throw badRequest(`${at}: ${id} already identifies a channel in this preview`);
+        if (kind !== "channel" || !channelTypes?.length) return id;
+
+        // Several pickers can refer to one unknown ID. Intersect restrictions even when
+        // the first picker allowed the usual text fallback. Keep the ID unresolved.
+        const earlier = channelRestrictions.get(id);
+        const allowed = earlier ? earlier.filter(type => channelTypes.includes(type)) : channelTypes;
+        if (!allowed.length) throw badRequest(`${at}: incompatible channel types for ${id}`);
+        channelRestrictions.set(id, allowed);
+        if (previous && !earlier) {
+          if (allowed.some(type => type === previous.type)) return id;
+          throw badRequest(`${at}: ${id} already identifies a ${previous.type} in this preview`);
+        }
+        if (allowed.includes("text")) return id;
+        if (!occupied(id)) {
+          const type = allowed[0]!;
+          standIns.set(id, { id, name: type, type });
+          return id;
+        }
+      }
+    } else if (typeof raw === "string" && id && id === id.trim() && !/^\d+$|[<>\r\n]|^[@#]/.test(id)
+        && key !== "everyone" && key !== "here") {
+      // An unknown mentionable could be either a role or a person. Keep ordinary made-up
+      // text channels strict and never invent members of a copied server.
+      const type = kind === "role" ? "role" : kind === "user" && !made.copy ? "user"
+        : kind === "channel" && !incompatible && (made.copy || restricted) ? channelTypes?.[0] ?? "text" : undefined;
+      if (type) {
+        const hash = createHash("sha256").update(JSON.stringify([guild, type, key])).digest();
+        const synthetic = String(8_000_000_000_000_000_000n + hash.readBigUInt64BE() % 1_000_000_000_000_000_000n);
+        const target = standIns.get(synthetic) ?? { id: synthetic, name: id, type };
+        if (!occupied(synthetic) && target.type === type && target.name.toLowerCase() === key) {
+          standIns.set(synthetic, target);
+          const named = { id: synthetic, name: target.name };
+          if (type === "user") resolved.users[synthetic] = { ...named, avatar: discordAvatar(named) };
+          else resolved[type === "role" ? "roles" : "channels"][synthetic] = named;
+          return synthetic;
+        }
       }
     }
     const names = (list: string[]) => made.copy && list.length > 25 ? `${list.slice(0, 25).join(", ")} and ${list.length - 25} more`
@@ -591,10 +632,10 @@ function previewPick(kind: PickKind, raw: unknown, at: string, owner: { id: stri
     // An option for a kind of channel the test server has none of (category, forum…): say what it has, not "()".
     const lookup = made.copy && kind !== "user" ? ". Call read_test_server and retry with a listed id." : "";
     if (made.copy && kind === "channel" && !channels.length) {
-      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), which the preview passes on as it is${lookup}`);
+      throw badRequest(`${at}: ${made.copy.server.name} has no ${channelTypes!.join(" or ")} channel (only ${names(allChannels.map(channel => channel.name))}): give a Discord id (any 17–20 digits), or use a new name to simulate a ${channelTypes![0]} channel${lookup}`);
     }
     if (kind === "channel" && !channels.length) {
-      throw badRequest(`${at}: the test server has no ${channelTypes!.join(" or ")} channel (only text channels try and general, and voice channels lounge and games): give a Discord id (any 17–20 digits), which the preview passes on as it is`);
+      throw badRequest(`${at}: the test server has no ${channelTypes!.join(" or ")} channel (only text channels try and general, and voice channels lounge and games): give a Discord id (any 17–20 digits), which the preview passes on as it is, or use a new name to simulate a ${channelTypes![0]} channel`);
     }
     const known = { user: "you, alex or sam", role: roleNames, mentionable: made.copy ? names(["you", "alex", "sam", ...roles.map(role => role.name)]) : `you, alex, sam, ${roleNames}`, channel: names(channels.map(c => c.name)) }[kind];
     throw badRequest(`${at}: ${JSON.stringify(text)} isn't one of ${made.copy && kind !== "user" ? `${made.copy.server.name}'s` : "the test server's"} (${known}): give one of those, or a Discord id${lookup}`);
@@ -614,7 +655,7 @@ function previewTargets(made: Made): { roles: Array<{ id: Snowflake; name: strin
     ...Object.entries(PREVIEW_VOICE).map(([name, cid]) => ({ id: cid, name, kind: "voice" })),
     ...made.channels.map(channel => ({ ...channel, kind: channel.type ?? "text" })),
   ] : [
-    ...Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name, kind: "text" })), ...made.channels.map(c => ({ ...c, kind: "text" })),
+    ...Object.entries(PREVIEW_CHANNELS).map(([name, cid]) => ({ id: cid, name, kind: "text" })), ...made.channels.map(c => ({ ...c, kind: c.type ?? "text" })),
     ...Object.entries(PREVIEW_VOICE).map(([name, cid]) => ({ id: cid, name, kind: "voice" })),
   ];
   return { roles, channels };
@@ -640,7 +681,13 @@ function previewPrivate(copy: ServerCopy | undefined): Set<Snowflake> {
   return hidden;
 }
 
-const picked = () => ({ users: {}, roles: {}, channels: {} }) as Required<Resolved>;
+function picked(made: Made) {
+  return {
+    made, resolved: { users: {}, roles: {}, channels: {} } as Required<Resolved>,
+    standIns: made.standIns ?? new Map<string, StandIn>(),
+    channelRestrictions: new Map<string, readonly ChannelKind[]>(),
+  };
+}
 
 /** The roles and channels the bot made in earlier previews of its test data (#225): picked by name too. */
 type Made = { standIns?: Map<string, StandIn>; roles: ReadonlyArray<{ id: Snowflake; name: string }>; channels: ReadonlyArray<{ id: Snowflake; name: string; type?: ChannelInfo["type"] }>; copy?: ServerCopy };
@@ -656,20 +703,20 @@ export function previewMentions(
   spec: NonNullable<BotManifest["commands"]>[number] | undefined, values: Record<string, unknown>, owner: { id: string; name: string }, made: Made = NOTHING_MADE,
 ): { options: Record<string, unknown>; resolved?: Resolved } {
   const options = { ...values };
-  const resolved = picked();
+  const picks = picked(made);
   for (const option of spec?.options ?? []) {
     const kind = PICK_KINDS[option.type];
-    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, resolved, made, option.channelTypes);
+    if (values[option.name] !== undefined && kind) options[option.name] = previewPick(kind, values[option.name], option.name, owner, picks, option.channelTypes);
   }
-  return { options, ...found(resolved) };
+  return { options, ...found(picks.resolved) };
 }
 
 /** A member, role, mentionable or channel select's values, chosen in a preview: ids, and `resolved`. */
 export function previewPicks(type: string, values: string[], owner: { id: string; name: string }, made: Made = NOTHING_MADE, channelTypes?: ChannelKind[]): { values: string[]; resolved?: Resolved } {
   const kind = PICK_KINDS[type];
   if (!kind) return { values };
-  const resolved = picked();
-  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, resolved, made, channelTypes)), ...found(resolved) };
+  const picks = picked(made);
+  return { values: values.map((value, i) => previewPick(kind, value, `values[${i}]`, owner, picks, channelTypes)), ...found(picks.resolved) };
 }
 
 /**
@@ -703,7 +750,7 @@ export function previewForm(
   modal: BotModal, given: Pick<PreviewInput, "fields" | "selected" | "checked">, uploads: Attachment[], owner: { id: string; name: string }, made: Made = NOTHING_MADE,
 ): ModalValues {
   const out = { fields: {} as Record<string, string>, selected: {} as Record<string, string[]>, checked: {} as Record<string, boolean>, files: {} as Record<string, Attachment[]> };
-  const resolved = picked();
+  const picks = picked(made);
   const inputs = modal.fields.filter((field): field is Exclude<ModalField, { type: "text" }> => field.type !== "text");
   // Where each field's value goes: text and radio in fields, a checkbox in checked, a file in attachments, the rest in selected.
   const bucket = (field: (typeof inputs)[number]) => field.type === undefined || field.type === "input" || field.type === "radio" ? "fields"
@@ -768,7 +815,7 @@ export function previewForm(
           const bad = values.find(value => !f.options!.some(option => option.value === value));
           if (bad !== undefined) throw badRequest(`${f.label}: "${bad}" isn't one of its choices (${f.options.map(option => option.value).join(", ")})`);
           out.selected[f.id] = values;
-        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, resolved, made, f.channelTypes));
+        } else out.selected[f.id] = values.map((value, i) => previewPick(PICK_KINDS[f.type]!, value, `${f.label}[${i}]`, owner, picks, f.channelTypes));
       }
     }
   }
@@ -780,7 +827,7 @@ export function previewForm(
     ...(Object.keys(out.selected).length ? { selected: out.selected } : {}),
     ...(Object.keys(out.checked).length ? { checked: out.checked } : {}),
     ...(Object.keys(out.files).length ? { files: out.files } : {}),
-    ...found(resolved),
+    ...found(picks.resolved),
   };
 }
 
@@ -2717,10 +2764,12 @@ export class Bots {
       const pageSet = base.guild ? await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, base.guild) : { commands: [], forms: {} };
       pageCommandNames = new Set(mergeServerCommands(bundled.manifest, pageSet.commands).commands.map(command => command.name));
       const payload = event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) });
-      const server = copied?.copy && standIns.size ? { ...copied, copy: withStandIns(copied.copy, standIns.values()) } : copied;
+      const extra = standIns.size ? withStandIns(copy, standIns.values()) : undefined;
+      const server = copied?.copy && extra ? { ...copied, copy: { ...copied.copy, channels: extra.channels, roles: extra.roles } } : copied;
       const result = await this.deps.dispatcher.preview({
         bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, sourceMap: bundled.sourceMap, manifest: bundled.manifest, event: payload,
         ...(server ? { copied: server } : {}),
+        ...(!copy && extra ? { standIns: extra } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
       if (standIns.size) {
@@ -2765,8 +2814,9 @@ export class Bots {
     const state = await this.server.read(bot, generation);
     return {
       roles: state.roles.map(role => ({ id: role.id, name: role.name })),
-      channels: copy ? state.channels.filter(channel => channel.channel).map(channel => ({ id: channel.id, name: channel.label.replace(/^#/, ""), ...(channel.type ? { type: channel.type } : {}) }))
-        : state.channels.filter(channel => channel.channel && channel.label.startsWith("#")).map(channel => ({ id: channel.id, name: channel.label.slice(1) })),
+      channels: state.channels.filter(channel => channel.channel).map(channel => ({
+        id: channel.id, name: channel.label.replace(/^#/, ""), ...(channel.type ? { type: channel.type } : {}),
+      })),
       ...(copy ? { copy } : {}),
     };
   }

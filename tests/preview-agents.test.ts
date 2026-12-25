@@ -646,7 +646,10 @@ test("who and where: others in the server, the other channel, replies to the bot
   });
   const pinged = await tool("preview", { bot: "people", kind: "command", command: "give", options: { who: "@sam", role: "123456789012345678" } });
   assert.deepEqual(JSON.parse(pinged.actions[0].message.content), { options: { who: "200000000000000102", role: "123456789012345678" }, resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } } } });
-  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } }), /role: "admins" isn't one of the test server's \(Moderator or Member\): give one of those, or a Discord id/);
+  const admins = await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "admins" } });
+  const named = JSON.parse(admins.actions[0].message.content);
+  assert.equal(named.resolved.roles[named.options.role].name, "admins");
+  assert.match(await tool("preview", { bot: "people", kind: "command", command: "give", options: { role: "@everyone" } }), /role: "@everyone" isn't one of the test server's \(Moderator or Member\): give one of those, or a Discord id/);
   // Alex has no permissions in the test server: a command that requires some is refused, as Discord would. The run
   // says so as its outcome (#223: reason refused, not an error of the bot's or of the tool's), and that the preview
   // checked it (#227: builders told people previews can't check permissions).
@@ -1065,12 +1068,39 @@ test("the test data of a bot with per-server storage: one server's database or t
 const SERVER = `
   import type { Bot, Manifest } from "camel-bots";
   export const manifest = { storage: "server",
-    commands: [{ name: "setup", description: "Set up" }, { name: "check", description: "Check" }, { name: "pick", description: "Pick", options: [{ name: "role", description: "Role", type: "role" }, { name: "where", description: "Where", type: "channel" }] }, { name: "undo", description: "Undo" }],
+    commands: [
+      { name: "tickets", description: "Tickets", options: [
+        { name: "category", description: "Category", type: "channel", channelTypes: ["category"] },
+        { name: "destination", description: "Destination", type: "channel" },
+        { name: "staff", description: "Staff", type: "role" },
+        { name: "who", description: "Member", type: "user" },
+      ] },
+      { name: "setup", description: "Set up" }, { name: "check", description: "Check" }, { name: "pick", description: "Pick", options: [{ name: "role", description: "Role", type: "role" }, { name: "where", description: "Where", type: "channel" }] }, { name: "undo", description: "Undo" }],
     roles: true, channels: true,
   } satisfies Manifest;
   const ALEX = "200000000000000101";
   export default {
     async command(event, ctx) {
+      if (event.name === "tickets") {
+        const { category, destination, staff, who } = event.options as Record<string, string>;
+        const guild = event.guild!;
+        const parent = await ctx.discord.getChannel(category!);
+        const child = await ctx.discord.createChannel({ name: "ticket", category: category! });
+        const channels = await ctx.discord.listChannels();
+        const role = await ctx.discord.getRole(guild, staff!);
+        const listed = (await ctx.discord.listRoles(guild)).find(r => r.id === staff)!;
+        const top = await ctx.discord.botRole(guild);
+        await ctx.discord.addRole(guild, who!, staff!);
+        const member = await ctx.discord.fetchMember(guild, who!);
+        return void await ctx.reply(JSON.stringify({
+          category, staff, who, destination, type: parent.type, guild: parent.guild === guild,
+          child: channels.find(c => c.id === child.id)?.category === category,
+          listed: channels.find(c => c.id === category)?.type, name: parent.name,
+          below: listed.position < top!.position, permissions: listed.permissions, role: role?.name,
+          member: member?.name, granted: member?.roles.includes(staff!),
+          resolved: [event.resolved?.channels?.[category!]?.name, event.resolved?.roles?.[staff!]?.name, event.resolved?.users?.[who!]?.name],
+        }));
+      }
       if (event.name === "setup") {
         const role = await ctx.discord.createRole({ name: "Verified" });
         const room = await ctx.discord.createChannel({ name: "tickets" });
@@ -1109,6 +1139,26 @@ test("what a bot made of the test server is there in its later previews: roles, 
   };
 
   assert.deepEqual(JSON.parse((await run("check")).actions[0].message.content), { roles: ["Moderator", "Member", "@everyone"], alex: [] });
+  const tickets = async (category: string, staff: string) => {
+    const result = await run("tickets", { category, destination: "try", staff, who: "Taylor" });
+    const data = JSON.parse(result.actions.at(-1).message.content);
+    const { category: id, staff: role, who, ...details } = data;
+    const numeric = /^\d+$/.test(category);
+    assert.deepEqual(details, {
+      destination: "100000000000000001", type: "category", guild: true, child: true, listed: "category",
+      name: numeric ? "category" : category, below: true, permissions: [], role: staff,
+      member: "Taylor", granted: true, resolved: [numeric ? null : category, staff, "Taylor"],
+    });
+    const log = result.outcome.logs[0].message;
+    assert.match(log, /stand-ins/);
+    for (const value of [id, role, who, staff, "Taylor"]) assert.ok(log.includes(value), log);
+    return { id, role, who };
+  };
+  const first = await tickets("Tickets", "Test Member");
+  assert.deepEqual(await tickets("tickets", "Test Member"), first);
+  assert.equal((await tickets("12345678901234567", "Verified")).id, "12345678901234567");
+  assert.match(await tool("preview", { bot: "server", command: "tickets", options: { staff: "try", category: "try", destination: "try" } }), /category: .*new name/);
+  assert.deepEqual(JSON.parse((await run("check")).actions[0].message.content), { roles: ["Moderator", "Member", "@everyone"], alex: [] });
   await run("setup");
   // The next run finds the role it made, Alex with it, and its channel known: no "isn't added" warning.
   const checked = await run("check");
@@ -1118,7 +1168,9 @@ test("what a bot made of the test server is there in its later previews: roles, 
   const picked = JSON.parse((await run("pick", { role: "verified", where: "#tickets" })).actions[0].message.content);
   assert.equal(picked.where, checked.actions[0].channel, "the channel it made");
   assert.ok(/^\d{17,20}$/.test(picked.role) && picked.role !== "100000000000000011", "the role it made");
-  assert.match(await tool("preview", { bot: "server", kind: "command", command: "pick", options: { role: "admins" } }), /isn't one of the test server's \(Moderator, Member or Verified\)/);
+  const admins = await run("pick", { role: "admins" });
+  assert.match(JSON.parse(admins.actions[0].message.content).role, /^8\d{18}$/);
+  assert.match(await tool("preview", { bot: "server", kind: "command", command: "pick", options: { role: "@everyone" } }), /isn't one of the test server's \(Moderator, Member or Verified\)/);
   await run("undo");
   assert.deepEqual(JSON.parse((await run("check")).actions[1].message.content).alex, []);
 

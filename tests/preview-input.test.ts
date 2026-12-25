@@ -201,3 +201,61 @@ test("copied channel picks filter real types and cap the names in a refusal", ()
   const many = { ...madeCopy, copy: { ...copied, roles: Array.from({ length: 28 }, (_, i) => ({ ...copied.roles[0]!, id: String(600000000000000100n + BigInt(i)), name: `Role${i}` })) } };
   assert.throws(() => previewPicks("roleSelect", ["@everyone"], pickerOwner, many), /Role24 and 4 more\)/);
 });
+
+test("made-up previews resolve typed channels, roles and users across command and select inputs", () => {
+  for (const type of ["category", "voice", "announcement", "forum", "stage", "media", "thread"] as const) {
+    const spec = { name: "pick", description: "Pick", options: [{ name: "where", description: "Where", type: "channel" as const, channelTypes: [type] }] };
+    const pick = previewMentions(spec, { where: "Tickets" }, pickerOwner);
+    const id = String(pick.options.where);
+    assert.match(id, /^8\d{18}$/);
+    assert.equal(pick.resolved?.channels?.[id]?.name, "Tickets");
+    assert.deepEqual(previewPicks("channelSelect", ["#tickets"], pickerOwner, undefined, [type]).values, [id]);
+    for (const where of ["try", "100000000000000001", "<#100000000000000001>"]) {
+      assert.throws(() => previewMentions(spec, { where }, pickerOwner), /where:/);
+    }
+  }
+  const ids = previewPicks("channelSelect", ["teste-ocre", "teste-infinito", "teste-autrora"], pickerOwner, undefined, ["category"]).values;
+  assert.equal(new Set(ids).size, 3);
+  for (const [kind, name] of [["roleSelect", "Test Member"], ["roleSelect", "Verified"], ["userSelect", "Taylor"]] as const) {
+    const pick = previewPicks(kind, [name], pickerOwner);
+    assert.match(pick.values[0]!, /^8\d{18}$/);
+    assert.deepEqual(previewPicks(kind, ["@" + name.toLowerCase()], pickerOwner).values, pick.values);
+  }
+});
+
+test("temporary picks respect existing targets, type restrictions and invalid input", () => {
+  const made = { roles: [], channels: [{ id: "700000000000000001", name: "Fronteira", type: "category" as const }], standIns: new Map() };
+  assert.deepEqual(previewPicks("channelSelect", ["fronteira"], pickerOwner, made, ["category"]).values, ["700000000000000001"]);
+  assert.equal(made.standIns.size, 0);
+  const unknown = "12345678901234567";
+  assert.deepEqual(previewPicks("channelSelect", [unknown], pickerOwner, made, ["text"]), { values: [unknown] });
+  assert.equal(made.standIns.size, 0);
+  assert.deepEqual(previewPicks("channelSelect", [unknown], pickerOwner, made, ["stage", "voice"]), { values: [unknown] });
+  assert.equal(made.standIns.get(unknown).type, "stage");
+  assert.throws(() => previewPicks("channelSelect", [unknown], pickerOwner, made, ["category"]), /already identifies/);
+  assert.throws(() => previewPicks("channelSelect", ["600000000000000001"], pickerOwner, madeCopy, ["category"]), /Hangouts/);
+  assert.throws(() => previewPicks("roleSelect", ["<@&100000000000000000>"], pickerOwner), /@everyone/);
+  assert.throws(() => previewPicks("userSelect", ["Taylor"], pickerOwner, madeCopy), /you, alex or sam/);
+  assert.throws(() => previewPicks("mentionableSelect", ["Taylor"], pickerOwner), /you, alex, sam/);
+  for (const value of ["", " ", "123", "1234567890123456789012", "<#123>", "<@&123>", "@everyone", "@here", "##bad", "a\nb"]) {
+    for (const type of ["channelSelect", "roleSelect", "userSelect"]) {
+      assert.throws(() => previewPicks(type, [value], pickerOwner, undefined, ["category"]), /values\[0\]/);
+    }
+  }
+});
+
+test("one unknown channel ID must satisfy every option regardless of order", () => {
+  const id = "12345678901234567";
+  const category = { name: "category", description: "Parent", type: "channel" as const, channelTypes: ["category" as const] };
+  const destination = { ...category, name: "destination", channelTypes: ["text" as const] };
+  const values = { destination: id, category: id };
+  for (const options of [[category, destination], [destination, category]]) {
+    assert.throws(() => previewMentions({ name: "tickets", description: "Tickets", options }, values, pickerOwner), /incompatible channel types/);
+  }
+  const made = { roles: [], channels: [], standIns: new Map() };
+  const options = [{ ...destination, channelTypes: ["forum" as const, "category" as const] }, category];
+  assert.deepEqual(previewMentions({ name: "tickets", description: "Tickets", options }, values, pickerOwner, made).options, values);
+  assert.equal(made.standIns.get(id).type, "category");
+  const staff = previewPicks("roleSelect", ["try"], pickerOwner);
+  assert.equal(staff.resolved?.roles?.[staff.values[0]!]?.name, "try");
+});
