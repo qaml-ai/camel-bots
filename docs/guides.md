@@ -31,13 +31,13 @@ No capability needed; max 10 role ids (deduped; invalid fails; no `@everyone`/DM
 ## Previews
 <!-- index: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
 
-Send only fields for the tested event; read manifest/prior actions for names and ids.
+Use names and IDs from the manifest or prior actions.
 
 - Message: `{ kind: "message", content: "hello" }` (non-empty text, or `attachments`; `as: "pip"` only with `hearBots`).
 - Command: `{ kind: "command", command: "settings", options: { role: "Moderator" } }` (no `/`; omit `as` for owner, `alex`/`sam` for member paths).
 - Button/select: `{ kind: "interaction", customId: "ticket:open", messageId: "<id>" }` (+ `values` for selects; omit form maps).
 - Form: `{ kind: "interaction", customId: "apply", fields: { reason: "test" } }` (`fields`/`selected`/`checked` by manifest field ids; button forms add `modal` + `messageId`). Never send empty maps to open a form.
-- Test-server defaults: people `you`/`alex`/`sam`; roles `Moderator`/`Member`; channels `try`/`general` (never invent roles like Staff).
+- Made-up defaults include `you`/`alex`/`sam`, `Moderator`/`Member`, `try`/`general`. New user, role and category names get stand-ins for one run.
 - Schedule: name from `preview_transcript`; alarms fire once (re-set before re-testing). Fix missing inputs on refusal; never repeat invalid calls.
 
 ## Deciding with ctx.decide: moderation, classifying, routing

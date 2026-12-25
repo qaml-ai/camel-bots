@@ -79,6 +79,7 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
       commands: [
         { name: "pick", description: "Pick a channel and role", options: [
           { name: "channel", description: "Channel", type: "channel" },
+          { name: "category", description: "Category", type: "channel", channelTypes: ["category"] },
           { name: "role", description: "Role", type: "role" },
         ] },
         { name: "kick", description: "Needs kick permission", requires: ["kick"] },
@@ -140,6 +141,11 @@ test("Bots.preview uses copied event guilds, picks and permissions, and keeps th
   assert.ok(repeated.kind === "command");
   assert.deepEqual(repeated.options, { channel, role: roleId });
   assert.ok(!copy.channels.some(c => c.id === channel) && !copy.roles.some(r => r.id === roleId));
+
+  const unknown = "12345678901234567";
+  await bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { category: unknown } });
+  assert.equal(requests.at(-1)!.copied?.copy?.channels.find(c => c.id === unknown)?.type, "category");
+  assert.ok(!copy.channels.some(c => c.id === unknown));
 
   const beforeRefusals = requests.length;
   await assert.rejects(bots.preview(OWNER, BOT, { kind: "command", command: "pick", options: { channel: "123" } }), error =>

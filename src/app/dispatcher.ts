@@ -314,6 +314,8 @@ export interface PreviewRequest {
   sourceMap?: string;
   /** The copy already read for this event, also sent when another node runs it. */
   copied?: { source: CopySource; copy: ServerCopy | null };
+  /** Additional targets for this event on the made-up server. */
+  standIns?: Pick<ServerCopy, "roles" | "channels"> & { people: { id: string; name: string }[] };
   /** Which test data and code, and who ran it: what a turn its agent.send starts carries (src/app/agents.ts). */
   preview?: { generation: number; code: "saved" | "draft"; actor: "person" | "builder" };
 }
@@ -1674,8 +1676,11 @@ export class Dispatcher {
       count?.(copy ? (copied.source.chosen ? "run_copy_picked" : "run_copy_auto")
         : tried ? (tried.notManager ? "run_not_manager" : tried.gone ? "run_gone" : "run_failed") : "run_made_up");
     }
-    const copiedVoice = copy?.channels.filter(channel => channel.type === "voice" || channel.type === "stage") ?? [];
-    const labels = { [PREVIEW_CHANNELS.try]: "#try", ...(!copy || event.channel === PREVIEW_CHANNELS.general ? { [PREVIEW_CHANNELS.general]: "#general" } : {}), [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(copiedVoice.map(channel => [channel.id, `${channel.type} channel ${channel.name}`])), ...Object.fromEntries(Object.values(PREVIEW_PEOPLE).map(person => [person.id, person.name])) };
+    const standIns = copy ? undefined : request.standIns;
+    const people = [...Object.values(PREVIEW_PEOPLE), ...(standIns?.people ?? [])];
+    const serverRoles = copy?.roles ?? [...PREVIEW_ROLES, ...(standIns?.roles ?? [])];
+    const copiedVoice = (copy ?? standIns)?.channels.filter(channel => channel.type === "voice" || channel.type === "stage") ?? [];
+    const labels = { [PREVIEW_CHANNELS.try]: "#try", ...(!copy || event.channel === PREVIEW_CHANNELS.general ? { [PREVIEW_CHANNELS.general]: "#general" } : {}), [PREVIEW_VOICE.lounge]: "voice channel Lounge", [PREVIEW_VOICE.games]: "voice channel Games", ...Object.fromEntries(copiedVoice.map(channel => [channel.id, `${channel.type} channel ${channel.name}`])), ...Object.fromEntries(people.map(person => [person.id, person.name])) };
     const { directory } = this.options.discord;
     const previewLogs: EventOutcome["logs"] = [];
     if (copied?.source.kind === "made-up" && copied.source.problem) {
@@ -1684,7 +1689,7 @@ export class Dispatcher {
     // What earlier runs of its test data made of the test server (#225), and where this run's changes go.
     const generation = request.preview?.generation;
     const kept = new PreviewServer(this.options.db);
-    const server = generation !== undefined ? { state: await kept.read(bot, generation, copy ? copy.roles : PREVIEW_ROLES), writes: kept.writes(bot, generation) } : undefined;
+    const server = generation !== undefined ? { state: await kept.read(bot, generation, serverRoles), writes: kept.writes(bot, generation) } : undefined;
     // The copy's voice channels, Lounge, Games, and those the bot made; and the call it is in, as live: a
     // speech event's, else the one an earlier run since the last reset joined.
     const voiceChannels = [...Object.values(PREVIEW_VOICE) as string[], ...copiedVoice.map(channel => channel.id), ...(server?.state.channels ?? []).filter(made => made.type === "voice").map(made => made.id)];
@@ -1712,7 +1717,7 @@ export class Dispatcher {
       ...(server ? { server } : {}),
       ...(copy ? { copy, grant: grantUrl(profile?.app ?? this.options.discord.applicationId, copy.guild, botPermissions(request.manifest)) } : {}),
       warn: message => { previewLogs.push({ level: "warn", message: `camel: ${message}`, at: Date.now() }); },
-      manifest: request.manifest, labels, people: Object.values(PREVIEW_PEOPLE), ...(request.owner ? { owner: request.owner } : {}), history: (channel, options) => this.previewHistory(bot, channel, options),
+      manifest: request.manifest, labels, people, serverRoles, ...(standIns ? { channels: standIns.channels } : {}), ...(request.owner ? { owner: request.owner } : {}), history: (channel, options) => this.previewHistory(bot, channel, options),
       // A bot that hears every channel of a server may use any of its channels: one of them, as far as the preview knows.
       live: async channel => (await directory.isBoundChannel(bot, channel)) || (await directory.allChannelGuilds(bot)).length > 0 || (await directory.createdChannel(bot, channel)) !== null,
       sentLayout: messageId => previewLayout(this.options.db, bot, messageId),
